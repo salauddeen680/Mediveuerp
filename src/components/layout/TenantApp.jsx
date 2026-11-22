@@ -98,7 +98,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
 
   const page = (() => {
     switch (canAccessView(role, path) ? path : 'dashboard') {
-      case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} />;
+      case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onOpenBill={setEditBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} />;
       case 'inventory': return <Inventory user={user} showToast={showToast} canEdit={canEditInventory(role)} />;
       case 'customers': return <Customers user={user} showToast={showToast} canEdit={role !== 'accountant'} canManageBills={canManageBills(role)} />;
       case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={canManageStore(role)} />;
