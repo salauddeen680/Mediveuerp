@@ -1,4 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase';
+import { storeCollection } from '../lib/storeAccess';
 import { IndianRupee, FileText, Package, Users, AlertTriangle, ArrowRight, Plus, ShieldCheck, Clock } from 'lucide-react';
 import { Card, Button, Badge, cn } from './ui';
 import { formatMoney, formatDate, toMillis, toNumber } from '../lib/format';
@@ -33,9 +36,14 @@ function PlanBanner({ userData, go }) {
             <span className="font-bold text-white">{plan}</span>
             <Badge tone={status === 'Active' ? 'success' : 'danger'}>{status}</Badge>
           </div>
-          <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-1.5">
-            <Clock size={12} />
-            {timeLeft.isExpired ? 'Plan expired' : `${timeLeft.days}d ${timeLeft.hours}h left`} · valid till {expiryLabel}
+          <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+            <Clock size={12} aria-hidden="true" />
+            {timeLeft.isExpired ? <span>Plan expired</span> : (
+              <span className="font-mono font-semibold tabular text-brand-sky" aria-label={`${timeLeft.days} days, ${timeLeft.hours} hours, ${timeLeft.minutes} minutes and ${timeLeft.seconds} seconds remaining`}>
+                {timeLeft.days}d : {String(timeLeft.hours).padStart(2, '0')}h : {String(timeLeft.minutes).padStart(2, '0')}m : {String(timeLeft.seconds).padStart(2, '0')}s
+              </span>
+            )}
+            <span>· valid till {expiryLabel}</span>
           </div>
         </div>
       </div>
@@ -44,8 +52,20 @@ function PlanBanner({ userData, go }) {
   );
 }
 
-export default function Dashboard({ userData, data, go }) {
-  const { bills, inventory, customers } = data;
+export default function Dashboard({ userData = {}, data = {}, go = () => {} }) {
+  const [members, setMembers] = useState([]);
+  useEffect(() => {
+    if (userData.role !== 'owner' || !userData.storeId) {
+      setMembers([]);
+      return undefined;
+    }
+    return onSnapshot(collection(db, 'stores', userData.storeId, 'members'), (snapshot) => {
+      setMembers(snapshot.docs.map((member) => ({ id: member.id, ...member.data() })));
+    });
+  }, [userData.role, userData.storeId]);
+  const bills = Array.isArray(data?.bills) ? data.bills.filter(Boolean) : [];
+  const inventory = Array.isArray(data?.inventory) ? data.inventory.filter(Boolean) : [];
+  const customers = Array.isArray(data?.customers) ? data.customers.filter(Boolean) : [];
 
   const stats = useMemo(() => {
     const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
@@ -54,6 +74,7 @@ export default function Dashboard({ userData, data, go }) {
     let today = 0; let month = 0; let total = 0;
     const days = Array.from({ length: 7 }, (_, i) => ({ t: t0 - (6 - i) * DAY, v: 0 }));
     bills.forEach((b) => {
+      if (b.status === 'draft' || ['estimate', 'proforma'].includes(b.invoiceDetails?.docType)) return;
       const amt = toNumber(b.totals?.grandTotal);
       const ts = toMillis(b.createdAt) || toMillis(b.invoiceDetails?.date);
       total += amt;
@@ -72,6 +93,19 @@ export default function Dashboard({ userData, data, go }) {
     return { today, month, total, days, lowStock, expiring, recent };
   }, [bills, inventory]);
 
+  const workerSummary = members
+    .filter((member) => member.status === 'active' && member.role === 'worker')
+    .map((member) => {
+      const created = bills.filter((bill) => bill.createdBy === member.id);
+      const finalized = created.filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
+      return {
+        ...member,
+        billCount: created.length,
+        finalizedCount: finalized.length,
+        billedAmount: finalized.reduce((sum, bill) => sum + toNumber(bill.totals?.grandTotal), 0),
+      };
+    })
+    .sort((a, b) => b.billedAmount - a.billedAmount || String(a.email || a.id).localeCompare(String(b.email || b.id)));
   const max = Math.max(1, ...stats.days.map((d) => d.v));
   const storeName = userData?.settings?.general?.storeName;
 
@@ -82,10 +116,34 @@ export default function Dashboard({ userData, data, go }) {
           <p className="text-sm text-slate-400">Welcome back</p>
           <h1 className="text-2xl md:text-3xl font-extrabold text-white text-balance">{storeName || 'Your Store'}</h1>
         </div>
-        <Button onClick={() => go('billing')}><Plus size={16} /> New Bill</Button>
+        <Button onClick={() => go('billing')}>{userData?.role === 'accountant' ? <><FileText size={16} /> View invoices</> : <><Plus size={16} /> New Bill</>}</Button>
       </div>
 
-      <PlanBanner userData={userData} go={go} />
+      {userData?.role === 'owner' && <PlanBanner userData={userData} go={go} />}
+
+      {userData?.role === 'owner' && (
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] p-5 pb-4">
+            <div>
+              <h2 className="font-bold text-white">Worker activity</h2>
+              <p className="mt-1 text-xs text-slate-400">All active staff · finalized bills and billed totals</p>
+            </div>
+            <Badge tone="info">{workerSummary.length} workers</Badge>
+          </div>
+          <div className="divide-y divide-white/[0.06]">
+            {workerSummary.map((worker) => (
+              <div key={worker.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-white">{worker.email || worker.id}</p>
+                  <p className="mt-1 text-xs text-slate-400">{worker.billCount} bills created · {worker.finalizedCount} finalized</p>
+                </div>
+                <p className="text-sm font-bold tabular text-brand-green">{formatMoney(worker.billedAmount)}</p>
+              </div>
+            ))}
+            {!workerSummary.length && <p className="px-5 py-6 text-center text-sm text-slate-500">No active workers yet.</p>}
+          </div>
+        </Card>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
         <Stat icon={IndianRupee} label="Today" value={formatMoney(stats.today)} sub={`Month ${formatMoney(stats.month)}`} tone="bg-brand-green/15 text-brand-green" />
@@ -114,7 +172,7 @@ export default function Dashboard({ userData, data, go }) {
         <Card className="p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-bold text-white">Stock alerts</h2>
-            <button onClick={() => go('inventory')} className="text-xs text-brand-sky hover:underline">View stock</button>
+            {userData?.role !== 'accountant' && <button onClick={() => go('inventory')} className="text-xs text-brand-sky hover:underline">View stock</button>}
           </div>
           <ul className="space-y-2 max-h-48 overflow-y-auto">
             {stats.expiring.slice(0, 5).map((i) => (
@@ -137,14 +195,14 @@ export default function Dashboard({ userData, data, go }) {
       <Card className="overflow-hidden">
         <div className="flex items-center justify-between p-5 pb-3">
           <h2 className="font-bold text-white">Recent invoices</h2>
-          <button onClick={() => go('reports')} className="text-xs text-brand-sky hover:underline">All reports</button>
+          {userData?.role !== 'worker' && <button onClick={() => go('reports')} className="text-xs text-brand-sky hover:underline">All reports</button>}
         </div>
         <ul className="divide-y divide-white/5">
           {stats.recent.map((b) => (
             <li key={b.id} className="flex items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-white truncate">{b.buyerDetails?.name || 'Cash Customer'}</div>
-                <div className="text-xs text-slate-500">{b.invoiceDetails?.invoiceNumber} · {formatDate(b.createdAt || b.invoiceDetails?.date)}</div>
+                <button onClick={() => go('billing', b)} className="text-sm text-brand-sky hover:underline">{b.invoiceDetails?.invoiceNumber || 'Open invoice'} · {b.status === 'draft' ? 'Draft' : formatDate(b.createdAt || b.invoiceDetails?.date)}</button>
               </div>
               <span className="text-sm font-bold text-white tabular">{formatMoney(b.totals?.grandTotal)}</span>
             </li>

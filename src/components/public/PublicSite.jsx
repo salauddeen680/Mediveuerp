@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
-import { httpsCallable } from 'firebase/functions';
+import { Capacitor } from '@capacitor/core';
 import { Receipt, Package, WifiOff, Smartphone, LayoutTemplate, BarChart3, ShieldCheck, Users, Check, ArrowRight, Menu, X, Phone, Mail, Download, LockKeyhole, Sparkles } from 'lucide-react';
-import { auth, functions } from '../../firebase';
+import { auth } from '../../firebase';
+import { sessionStore } from '../../lib/sessionStore';
 import { BrandMark, Button, Card, Field, cn } from '../ui';
+import LegalDocuments from '../LegalDocuments';
 
 const FEATURES = [
   { icon: Receipt, title: 'Fast GST Billing', text: 'Keyboard-first billing (F2 save, F4 print) with barcode scan, CGST/SGST/IGST and auto amount in words.' },
@@ -16,20 +18,24 @@ const FEATURES = [
 
 const PLANS = [
   { name: 'Free Trial', price: '0', period: '7 days', text: 'All features, no card required.', cta: 'Start Free Trial' },
-  { name: 'Monthly', price: '249', period: 'month', text: 'Full ERP access with all updates.', cta: 'Choose Monthly', featured: true },
-  { name: 'Yearly', price: '2,799', period: 'year', text: 'Best value. Save over 6% yearly.', cta: 'Choose Yearly' },
+  { name: 'Monthly', price: '249', period: 'month', text: 'Secure checkout available after sign-in.', cta: 'Sign in to upgrade', featured: true },
+  { name: 'Yearly', price: '2,799', period: 'year', text: 'Secure checkout available after sign-in.', cta: 'Sign in to upgrade' },
 ];
 
 const TABS = ['home', 'features', 'pricing', 'contact'];
 
 function authError(err) {
   const map = {
-    'auth/invalid-credential': 'Invalid email or password',
-    'auth/user-not-found': 'No account found with this email',
-    'auth/wrong-password': 'Invalid email or password',
+    'auth/invalid-credential': 'Invalid email or password.',
+    'auth/user-not-found': 'No account found with this email.',
+    'auth/wrong-password': 'Invalid email or password.',
+    'auth/invalid-email': 'Enter a valid email address.',
     'auth/email-already-in-use': 'This email is already registered. Please log in.',
-    'auth/weak-password': 'Password must be at least 6 characters',
-    'auth/network-request-failed': 'No internet connection. Please connect to log in.',
+    'auth/weak-password': 'Password must be at least 6 characters.',
+    'auth/too-many-requests': 'Too many attempts. Wait a few minutes, then try again.',
+    'auth/user-disabled': 'This account is disabled. Contact MEDIVEU support.',
+    'auth/operation-not-allowed': 'Email and password sign-in is not enabled for this Firebase project. Contact MEDIVEU support.',
+    'auth/network-request-failed': 'No internet connection. Reconnect and try again.',
   };
   return map[err?.code] || String(err?.message || 'Something went wrong').replace('Firebase:', '').trim();
 }
@@ -68,7 +74,7 @@ function Home({ setTab }) {
 
 function InstallAppCard() {
   const [installPrompt, setInstallPrompt] = useState(null);
-  const [installed, setInstalled] = useState(() => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true);
+  const [installed, setInstalled] = useState(() => Capacitor.isNativePlatform() || window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true);
   const [showInstructions, setShowInstructions] = useState(false);
 
   useEffect(() => {
@@ -93,10 +99,15 @@ function InstallAppCard() {
       setShowInstructions((visible) => !visible);
       return;
     }
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    if (choice.outcome === 'accepted') setInstalled(true);
-    setInstallPrompt(null);
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === 'accepted') setInstalled(true);
+      setInstallPrompt(null);
+    } catch {
+      setInstallPrompt(null);
+      setShowInstructions(true);
+    }
   };
 
   return (
@@ -105,17 +116,17 @@ function InstallAppCard() {
         <span className="w-10 h-10 shrink-0 rounded-xl bg-brand-sky/10 text-brand-sky grid place-items-center"><Smartphone size={20} /></span>
         <div className="min-w-0">
           <h3 className="font-semibold text-white">{installed ? 'MEDIVEU ERP is installed' : 'Use MEDIVEU like an app'}</h3>
-          <p className="text-sm text-slate-400 mt-1">Install it on your phone or computer for a full-screen shortcut and offline access, or get the Android release.</p>
+          <p className="text-sm text-slate-400 mt-1">{installed ? 'You are using MEDIVEU as an installed app.' : 'Install it on your phone or computer for a full-screen shortcut and offline access, or download the Android release.'}</p>
           {showInstructions && !installed && (
-            <p className="text-sm text-slate-300 mt-2" role="status">On iPhone or iPad, tap Share then Add to Home Screen. On Android or desktop, open the browser menu and choose Install app or Add to Home screen.</p>
+            <p className="text-sm text-slate-300 mt-2" role="status">{/iPhone|iPad|iPod/.test(navigator.userAgent) ? 'Open Share and tap Add to Home Screen.' : 'Open your browser menu and choose Install app or Add to Home screen.'}</p>
           )}
         </div>
       </div>
       <div className="flex flex-col sm:flex-row w-full md:w-auto gap-2 shrink-0">
-        {!installed && <Button variant="secondary" className="w-full md:w-auto" onClick={install}><Download size={16} /> {installPrompt ? 'Install web app' : showInstructions ? 'Hide install steps' : 'Install web app'}</Button>}
-        <a href="https://github.com/salauddeen680/Mediveuerp/releases/latest" target="_blank" rel="noreferrer" className="btn-ghost justify-center" aria-label="Open MEDIVEU Android APK downloads on GitHub">
+        {!installed && <Button variant="secondary" className="w-full md:w-auto" onClick={install}><Download size={16} /> {showInstructions && !installPrompt ? 'Hide install steps' : 'Install web app'}</Button>}
+        {!installed && <a href="https://github.com/alauddinjp681-sudo/Mediveuerp/releases/latest/download/Mediveu-ERP.apk" className="btn-ghost justify-center" aria-label="Download the MEDIVEU Android APK">
           <Download size={16} /> Android APK
-        </a>
+        </a>}
       </div>
     </Card>
   );
@@ -151,10 +162,11 @@ function Pricing({ setTab }) {
             <h3 className="font-bold text-white text-lg">{p.name}</h3>
             <div className="mt-3 text-4xl font-extrabold text-white">₹{p.price}<span className="text-sm font-medium text-slate-400"> / {p.period}</span></div>
             <p className="text-sm text-slate-400 mt-2 flex-1">{p.text}</p>
-            <Button variant={p.featured ? 'primary' : 'secondary'} className="mt-6 w-full" onClick={() => setTab('register')}>{p.cta}</Button>
+            <Button variant={p.featured ? 'primary' : 'secondary'} className="mt-6 w-full" onClick={() => setTab(p.name === 'Free Trial' ? 'register' : 'login')}>{p.cta}</Button>
           </Card>
         ))}
       </div>
+      <p className="mt-5 text-center text-xs text-slate-500">Payments are verified securely before a subscription is activated. Sign in to manage or upgrade your store plan.</p>
     </section>
   );
 }
@@ -172,7 +184,7 @@ function Contact() {
   );
 }
 
-function AuthCard({ title, subtitle, children }) {
+function AuthCard({ title, subtitle, children, setTab }) {
   return (
     <section className="auth-scene">
       <div className="auth-layout">
@@ -192,6 +204,10 @@ function AuthCard({ title, subtitle, children }) {
           <p className="auth-subtitle">{subtitle}</p>
           {children}
           <div className="auth-footer"><ShieldCheck size={14} /> Secure access to your store workspace</div>
+          <nav aria-label="Legal information" className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs">
+            <button type="button" onClick={() => setTab?.('privacy')} className="text-slate-400 underline-offset-4 hover:text-brand-sky hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky rounded">Privacy Policy</button>
+            <button type="button" onClick={() => setTab?.('terms')} className="text-slate-400 underline-offset-4 hover:text-brand-sky hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky rounded">Terms &amp; Conditions</button>
+          </nav>
         </Card>
       </div>
     </section>
@@ -216,7 +232,7 @@ function Login({ setTab, showToast }) {
   };
 
   return (
-    <AuthCard title="Login to your store" subtitle="Welcome back to MEDIVEU ERP">
+    <AuthCard title="Login to your store" subtitle="Welcome back to MEDIVEU ERP" setTab={setTab}>
       <form onSubmit={submit} className="space-y-4">
         <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
         <Field label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
@@ -249,7 +265,7 @@ function ForgotPassword({ setTab, showToast }) {
   };
 
   return (
-    <AuthCard title="Reset your password" subtitle="We will email a secure link to get you back into your store.">
+    <AuthCard title="Reset your password" subtitle="We will email a secure link to get you back into your store." setTab={setTab}>
       <form onSubmit={submit} className="space-y-4">
         <Field label="Account email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" />
         <Button type="submit" className="w-full" disabled={busy}>{busy ? 'Sending secure link...' : 'Send reset link'} <ArrowRight size={16} /></Button>
@@ -260,36 +276,35 @@ function ForgotPassword({ setTab, showToast }) {
 }
 
 function Register({ setTab, showToast }) {
-  const [form, setForm] = useState({ storeName: '', phone: '', email: '', password: '', invitationCode: '' });
+  const [form, setForm] = useState(() => ({
+    storeName: '', phone: '', email: '', password: '', invitationCode: '',
+    ownerReferralCode: new URLSearchParams(window.location.search).get('ref') || '',
+  }));
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
+    const invitationCode = form.invitationCode.trim();
+    const ownerReferralCode = invitationCode ? '' : form.ownerReferralCode.trim();
     const registration = {
       storeName: form.storeName.trim(),
       phone: form.phone.trim(),
-      invitationCode: form.invitationCode.trim(),
+      invitationCode,
     };
-    sessionStorage.setItem('mediveu-registration', JSON.stringify(registration));
+    sessionStore.setItem('mediveu-registration', JSON.stringify(registration));
+    if (ownerReferralCode) {
+      sessionStore.setItem('mediveu-owner-referral-code', JSON.stringify({ email: form.email.trim().toLowerCase(), code: ownerReferralCode }));
+    } else {
+      sessionStore.removeItem('mediveu-owner-referral-code');
+    }
     try {
       await createUserWithEmailAndPassword(auth, form.email.trim(), form.password);
-      const ensureStore = httpsCallable(functions, 'ensureStore');
-      await ensureStore({ invitationCode: registration.invitationCode, registration });
-      sessionStorage.removeItem('mediveu-registration');
-      const referrerUid = new URLSearchParams(window.location.search).get('ref');
-      if (referrerUid) {
-        try {
-          await httpsCallable(functions, 'attachReferral')({ referrerUid });
-          showToast('Account created with referral linked. Your 7-day trial has started.');
-        } catch {
-          showToast('Account created, but the referral link could not be verified. Contact support before subscribing.', 'error');
-        }
-      } else {
-        showToast('Account created. Your 7-day trial has started.');
-      }
+      showToast('Account created. Your store is being set up now.');
     } catch (err) {
+      sessionStore.removeItem('mediveu-registration');
+      sessionStore.removeItem('mediveu-owner-referral-code');
       showToast(authError(err), 'error');
     } finally {
       setBusy(false);
@@ -297,9 +312,13 @@ function Register({ setTab, showToast }) {
   };
 
   return (
-    <AuthCard title="Create your store account" subtitle="7 days free. No card required.">
+    <AuthCard title="Create your store account" subtitle="7 days free. No card required." setTab={setTab}>
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Store invitation code (optional)" value={form.invitationCode} onChange={set('invitationCode')} autoComplete="off" placeholder="Paste the code shared by your store owner" />
+        <Field label="Staff / team invitation code (optional)" id="team-invitation-code" value={form.invitationCode} onChange={set('invitationCode')} autoComplete="off" placeholder="For joining an existing store as a teammate" />
+        {!form.invitationCode.trim() && <>
+          <Field label="Owner referral code (optional)" id="owner-referral-code" value={form.ownerReferralCode} onChange={set('ownerReferralCode')} autoComplete="off" placeholder="MEDI-…" />
+          <p className="-mt-2 text-xs text-slate-500">For tracking owner referrals and rewards only. It never signs you in or grants store access.</p>
+        </>}
         <Field label="Store Name" value={form.storeName} onChange={set('storeName')} required={!form.invitationCode.trim()} placeholder={form.invitationCode.trim() ? 'Not needed when joining a store' : ''} />
         <Field label="Mobile" type="tel" inputMode="tel" value={form.phone} onChange={set('phone')} />
         <Field label="Email" type="email" value={form.email} onChange={set('email')} required autoComplete="email" />
@@ -316,7 +335,7 @@ export default function PublicSite({ showToast, tab, setTab }) {
   useEffect(() => {
     if (new URLSearchParams(window.location.search).has('ref') && window.location.hash === '#register' && tab !== 'register') setTab('register');
   }, [tab, setTab]);
-  const current = ['home', 'features', 'pricing', 'contact', 'login', 'register', 'forgot'].includes(tab) ? tab : 'home';
+  const current = ['home', 'features', 'pricing', 'contact', 'login', 'register', 'forgot', 'privacy', 'terms'].includes(tab) ? tab : 'home';
   const goTab = (t) => { setTab(t); setMenu(false); window.scrollTo(0, 0); };
 
   const page = {
@@ -327,11 +346,13 @@ export default function PublicSite({ showToast, tab, setTab }) {
     login: <Login setTab={goTab} showToast={showToast} />,
     register: <Register setTab={goTab} showToast={showToast} />,
     forgot: <ForgotPassword setTab={goTab} showToast={showToast} />,
+    privacy: <LegalDocuments type="privacy" onBack={goTab} />,
+    terms: <LegalDocuments type="terms" onBack={goTab} />,
   }[current];
 
   return (
     <div className="min-h-dvh flex flex-col bg-ink-950">
-      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur">
+      <header className="site-header sticky top-0 z-40 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
           <button onClick={() => goTab('home')} aria-label="MEDIVEU ERP home"><BrandMark size="sm" /></button>
           <nav className="hidden md:flex items-center gap-1" aria-label="Website">
@@ -361,6 +382,10 @@ export default function PublicSite({ showToast, tab, setTab }) {
         <div className="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-slate-500">
           <BrandMark size="sm" />
           <span>&copy; {new Date().getFullYear()} MEDIVEU ERP. All rights reserved.</span>
+          <nav aria-label="Legal information" className="flex gap-4">
+            <button type="button" onClick={() => goTab('privacy')} className="hover:text-brand-sky focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky rounded">Privacy Policy</button>
+            <button type="button" onClick={() => goTab('terms')} className="hover:text-brand-sky focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky rounded">Terms &amp; Conditions</button>
+          </nav>
         </div>
       </footer>
     </div>
