@@ -75,6 +75,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const [drawer, setDrawer] = useState(false);
   const [editBill, setEditBill] = useState(null);
   const [activeSupplier, setActiveSupplier] = useState(null);
+  const [inventoryBarcode, setInventoryBarcode] = useState('');
   const online = useOnline();
   const role = user?.role || 'worker';
   const visibleBottom = (role === 'worker' ? WORKER_BOTTOM : BOTTOM).filter((id) => canAccessView(role, id));
@@ -88,6 +89,8 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const go = (id, extra) => {
     if (!['privacy', 'terms'].includes(id) && !canAccessView(role, id)) return;
     if (id === 'billing') setEditBill(extra || null);
+    if (id === 'inventory') setInventoryBarcode(extra?.barcode || '');
+    else setInventoryBarcode('');
     if (id === 'purchaseEntry' || id === 'supplierLedger') setActiveSupplier(extra || null);
     setPath(id);
     setDrawer(false);
@@ -99,7 +102,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const page = (() => {
     switch (canAccessView(role, path) ? path : 'dashboard') {
       case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onOpenBill={setEditBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} />;
-      case 'inventory': return <Inventory user={user} showToast={showToast} canEdit={canEditInventory(role)} />;
+      case 'inventory': return <Inventory user={user} showToast={showToast} canEdit={canEditInventory(role)} initialBarcode={inventoryBarcode} />;
       case 'customers': return <Customers user={user} showToast={showToast} canEdit={role !== 'accountant'} canManageBills={canManageBills(role)} />;
       case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={canManageStore(role)} />;
       case 'supplierLedger': return <SupplierLedger user={user} supplier={activeSupplier} onBack={() => go('suppliers')} showToast={showToast} canEdit={canManageStore(role)} />;
@@ -180,8 +183,8 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
           </div>
         </header>
         {!online && (
-          <div className="sm:hidden bg-amber-400/10 text-amber-200 text-xs text-center py-1.5 no-print" role="status">
-            Offline mode: changes will sync automatically
+          <div className="shrink-0 border-b border-amber-300/15 bg-amber-300/[0.07] px-4 py-2 text-center text-xs font-medium text-amber-100 sm:text-sm no-print" role="status" aria-live="polite">
+            Offline Mode — Changes will sync automatically when online
           </div>
         )}
         <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-6">
