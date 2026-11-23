@@ -1,10 +1,14 @@
 import { Capacitor } from '@capacitor/core';
 
-const nativeApiOrigin = (import.meta.env?.VITE_API_BASE_URL || 'https://v0-mediveuerp.vercel.app').replace(/\/+$/, '');
+const apiOrigin = (import.meta.env?.VITE_API_BASE_URL || 'https://mediveu.site').replace(/\/+$/, '');
+const productionOrigin = 'https://mediveu.site';
 
 export function apiUrl(path) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return Capacitor.isNativePlatform() ? `${nativeApiOrigin}${normalizedPath}` : normalizedPath;
+  const isNonProductionOrigin = typeof window !== 'undefined' && window.location.origin !== productionOrigin;
+  return Capacitor.isNativePlatform() || isNonProductionOrigin
+    ? `${apiOrigin}${normalizedPath}`
+    : normalizedPath;
 }
 
 export async function parseApiResponse(response, invalidResponseMessage) {

@@ -28,8 +28,9 @@ export const db = getFirestore(firebaseApp);
 
 const allowedOrigins = new Set([
   'https://localhost',
-  'capacitor://localhost',
   'http://localhost',
+  'capacitor://localhost',
+  'https://mediveu.site',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
 ]);
