@@ -180,8 +180,8 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
           </div>
         </header>
         {!online && (
-          <div className="sm:hidden bg-amber-400/10 text-amber-200 text-xs text-center py-1.5 no-print" role="status">
-            Offline mode: changes will sync automatically
+          <div className="shrink-0 border-b border-amber-300/15 bg-amber-300/[0.07] px-4 py-2 text-center text-xs font-medium text-amber-100 sm:text-sm no-print" role="status" aria-live="polite">
+            Offline Mode — Changes will sync automatically when online
           </div>
         )}
         <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-6">

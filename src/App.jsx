@@ -139,11 +139,31 @@ function AuthenticatedApp() {
         } catch {
           registration = {};
         }
-        const context = await setupStoreForUser(user, {
-          invitationCode: registration.invitationCode || '',
-          storeName: registration.storeName || '',
-          phone: registration.phone || '',
-        });
+        let context;
+        let cachedStoreSession = null;
+        try {
+          cachedStoreSession = JSON.parse(persistentStore.getItem('mediveu-store-session') || 'null');
+        } catch {
+          cachedStoreSession = null;
+        }
+
+        if (!navigator.onLine && cachedStoreSession?.uid === user.uid && cachedStoreSession.storeId) {
+          context = { storeId: cachedStoreSession.storeId, role: cachedStoreSession.role || 'worker' };
+          setMembership({ status: 'active', role: context.role });
+        } else {
+          context = await setupStoreForUser(user, {
+            invitationCode: registration.invitationCode || '',
+            storeName: registration.storeName || '',
+            phone: registration.phone || '',
+          });
+          if (context?.storeId) {
+            persistentStore.setItem('mediveu-store-session', JSON.stringify({
+              uid: user.uid,
+              storeId: context.storeId,
+              role: context.role || 'worker',
+            }));
+          }
+        }
         if (!active) return;
         if (!context?.storeId) throw Object.assign(new Error('Client-side store setup returned no store.'), { code: 'failed-precondition' });
         sessionStore.removeItem('mediveu-registration');
