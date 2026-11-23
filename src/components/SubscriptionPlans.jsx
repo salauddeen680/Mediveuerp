@@ -11,16 +11,28 @@ const PLAN_CARDS = [
   { id: 'yearly', name: 'Yearly', price: 2799, display: '₹2,799', period: 'year', text: 'Best value for stores using MEDIVEU all year.', features: ['Everything in Monthly', 'One annual payment', 'Priority support'], featured: false },
 ];
 
+let razorpayScriptPromise;
+
 function loadRazorpay() {
   if (window.Razorpay) return Promise.resolve();
-  return new Promise((resolve, reject) => {
+  if (razorpayScriptPromise) return razorpayScriptPromise;
+
+  razorpayScriptPromise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
     script.async = true;
-    script.onload = resolve;
+    script.onload = () => {
+      if (window.Razorpay) resolve();
+      else reject(new Error('Secure checkout did not initialize. Please retry.'));
+    };
     script.onerror = () => reject(new Error('Secure checkout could not be loaded. Check your connection and retry.'));
     document.head.appendChild(script);
+  }).catch((error) => {
+    razorpayScriptPromise = undefined;
+    throw error;
   });
+
+  return razorpayScriptPromise;
 }
 
 export default function SubscriptionPlans({ user, userData, showToast, navigate }) {
