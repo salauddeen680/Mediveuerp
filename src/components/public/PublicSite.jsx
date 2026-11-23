@@ -377,7 +377,11 @@ export default function PublicSite({ showToast, tab, setTab }) {
           </div>
         )}
       </header>
-      <main className="flex-1">{page}</main>
+      <main className="flex-1">
+        <div key={current} className={['login', 'register', 'forgot'].includes(current) ? 'auth-screen-enter' : undefined}>
+          {page}
+        </div>
+      </main>
       <footer className="border-t border-white/[0.07] py-8">
         <div className="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-slate-500">
           <BrandMark size="sm" />
