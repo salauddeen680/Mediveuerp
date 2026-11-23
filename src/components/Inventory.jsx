@@ -4,8 +4,9 @@ import { storeCollection, storeDocument } from '../lib/storeAccess';
 import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
 import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert } from 'lucide-react';
 import { readableFirebaseError } from '../lib/firebaseError';
+import BarcodeScanner from './BarcodeScanner';
 
-export default function Inventory({ user, canEdit = true, showToast }) {
+export default function Inventory({ user, canEdit = true, showToast, initialBarcode = '' }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -17,6 +18,7 @@ export default function Inventory({ user, canEdit = true, showToast }) {
   const [editItemId, setEditItemId] = useState(null);
   const [formData, setFormData] = useState({
     name: '',
+    barcode: '',
     hsn: '',
     batchNo: '',
     expiryDate: '',
@@ -25,6 +27,13 @@ export default function Inventory({ user, canEdit = true, showToast }) {
     mrp: '',
     gstPercent: 12
   });
+
+  useEffect(() => {
+    if (!initialBarcode) return;
+    setEditItemId(null);
+    setFormData({ name: '', barcode: initialBarcode, hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 });
+    setShowModal(true);
+  }, [initialBarcode]);
 
   // Firebase Realtime Listener
   useEffect(() => {
@@ -48,6 +57,7 @@ export default function Inventory({ user, canEdit = true, showToast }) {
     try {
       const payload = {
         name: formData.name.toUpperCase(),
+        barcode: String(formData.barcode || '').trim(),
         hsn: formData.hsn || '',
         batchNo: formData.batchNo.toUpperCase() || 'N/A',
         expiryDate: formData.expiryDate || '',
@@ -69,7 +79,7 @@ export default function Inventory({ user, canEdit = true, showToast }) {
 
       setShowModal(false);
       setEditItemId(null);
-      setFormData({ name: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 });
+      setFormData({ name: '', barcode: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 });
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'Inventory item could not be saved.'), 'error');
     }
@@ -79,6 +89,7 @@ export default function Inventory({ user, canEdit = true, showToast }) {
     setEditItemId(item.id);
     setFormData({
       name: item.name || '',
+      barcode: item.barcode || '',
       hsn: item.hsn || '',
       batchNo: item.batchNo || '',
       expiryDate: item.expiryDate || '',
@@ -119,7 +130,8 @@ export default function Inventory({ user, canEdit = true, showToast }) {
 
   const filteredItems = items.filter(item => 
     item.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.batchNo?.toLowerCase().includes(searchTerm.toLowerCase())
+    item.batchNo?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    item.barcode?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
@@ -146,7 +158,7 @@ export default function Inventory({ user, canEdit = true, showToast }) {
             />
           </div>
           {canEdit && <button
-            onClick={() => { setEditItemId(null); setFormData({ name: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 }); setShowModal(true); }}
+            onClick={() => { setEditItemId(null); setFormData({ name: '', barcode: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 }); setShowModal(true); }}
             className="flex items-center bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-bold shadow-md transition-colors shrink-0"
           >
             <Plus size={18} className="mr-2"/> Add Medicine
@@ -161,6 +173,7 @@ export default function Inventory({ user, canEdit = true, showToast }) {
             <thead className="bg-slate-900 text-slate-400 text-xs uppercase tracking-wider">
               <tr>
                 <th className="p-4 font-bold border-b border-slate-700">Medicine Name</th>
+                <th className="p-4 font-bold border-b border-slate-700">Barcode</th>
                 <th className="p-4 font-bold border-b border-slate-700">Batch No</th>
                 <th className="p-4 font-bold border-b border-slate-700">Expiry Date</th>
                 <th className="p-4 font-bold border-b border-slate-700 text-center">Stock (Qty)</th>
@@ -172,11 +185,11 @@ export default function Inventory({ user, canEdit = true, showToast }) {
             </thead>
             <tbody className="divide-y divide-slate-700/50 text-sm">
               {loading ? (
-                <tr><td colSpan="8" className="p-8 text-center text-slate-500 font-bold">Loading Inventory...</td></tr>
+                <tr><td colSpan="9" className="p-8 text-center text-slate-500 font-bold">Loading Inventory...</td></tr>
               ) : loadError ? (
-                <tr><td colSpan="8" role="alert" className="p-8 text-center text-red-300">{loadError} <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="ml-2 text-brand-sky underline">Retry</button></td></tr>
+                <tr><td colSpan="9" role="alert" className="p-8 text-center text-red-300">{loadError} <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="ml-2 text-brand-sky underline">Retry</button></td></tr>
               ) : filteredItems.length === 0 ? (
-                <tr><td colSpan="8" className="p-8 text-center text-slate-500 font-bold">No medicines found. Click "Add Medicine" to add stock.</td></tr>
+                <tr><td colSpan="9" className="p-8 text-center text-slate-500 font-bold">No medicines found. Click "Add Medicine" to add stock.</td></tr>
               ) : (
                 filteredItems.map((item) => {
                   const expInfo = getExpiryStatus(item.expiryDate);
@@ -185,6 +198,7 @@ export default function Inventory({ user, canEdit = true, showToast }) {
                   return (
                     <tr key={item.id} className="hover:bg-slate-700/20 transition-colors">
                       <td className="p-4 font-black text-white">{item.name}</td>
+                      <td className="p-4 font-mono text-xs text-slate-400">{item.barcode || '—'}</td>
                       <td className="p-4 font-bold text-slate-300 uppercase">{item.batchNo || 'N/A'}</td>
                       <td className="p-4">
                         <span className={`px-2.5 py-1 rounded text-xs font-bold ${expInfo.badgeClass}`}>
@@ -238,6 +252,33 @@ export default function Inventory({ user, canEdit = true, showToast }) {
                   onChange={e => setFormData({...formData, name: e.target.value})} 
                   placeholder="e.g. PARACETAMOL 650MG"
                 />
+              </div>
+
+              <div>
+                <label htmlFor="inventory-barcode" className="block text-xs font-bold text-slate-400 uppercase mb-1">Barcode</label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="inventory-barcode"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    className="min-w-0 flex-1 bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-white font-mono outline-none focus:border-blue-500"
+                    value={formData.barcode}
+                    onChange={(e) => setFormData({ ...formData, barcode: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (!e.nativeEvent.isComposing && e.keyCode !== 229) setFormData((current) => ({ ...current, barcode: e.currentTarget.value.trim() }));
+                      }
+                    }}
+                    placeholder="Scan or enter barcode"
+                  />
+                  <BarcodeScanner
+                    buttonLabel="Scan Barcode"
+                    onScan={(barcode) => setFormData((current) => ({ ...current, barcode: barcode.trim() }))}
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">Barcode readers enter the code automatically when they send Enter.</p>
               </div>
 
               <div className="grid grid-cols-2 gap-4">

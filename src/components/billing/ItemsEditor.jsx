@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2, Search, Camera, CameraOff } from 'lucide-react';
+import { Plus, Trash2, Search } from 'lucide-react';
 import { calcLine, emptyItem } from '../../lib/invoice';
 import { formatINR, toNumber } from '../../lib/format';
 import { isComposing } from '../ui';
+import BarcodeScanner from '../BarcodeScanner';
 
 export const fromInventory = (inv) => ({
   ...emptyItem(),
@@ -35,65 +36,76 @@ function qrLookupValues(rawValue) {
   return [...new Set(values.filter(Boolean))];
 }
 
-function ProductSearch({ inventory, onPick }) {
+function playBarcodeBeep() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    const audio = new AudioContextClass();
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    oscillator.frequency.value = 740;
+    gain.gain.setValueAtTime(0.045, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.12);
+    oscillator.connect(gain);
+    gain.connect(audio.destination);
+    oscillator.start();
+    oscillator.stop(audio.currentTime + 0.12);
+    oscillator.onended = () => audio.close();
+  } catch {}
+}
+
+function ProductSearch({ inventory, items, onPick, onBarcodeNotFound }) {
   const [term, setTerm] = useState('');
   const [active, setActive] = useState(0);
-  const [scanning, setScanning] = useState(false);
-  const [scanError, setScanError] = useState('');
+  const [scanNotice, setScanNotice] = useState('');
   const inputRef = useRef(null);
-  const videoRef = useRef(null);
+  const scanHandlerRef = useRef(null);
+  const idleScannerRef = useRef({ value: '', lastKeyAt: 0 });
+
+  const handleBarcode = (rawValue) => {
+    const values = qrLookupValues(rawValue).map((value) => value.trim().toLowerCase());
+    const medicine = inventory.find((item) => item.barcode && values.includes(String(item.barcode).trim().toLowerCase()));
+    if (medicine) {
+      const alreadyInBill = items.some((item) => item.inventoryId === medicine.id);
+      setScanNotice('');
+      setTerm('');
+      onPick(fromInventory(medicine));
+      if (alreadyInBill) playBarcodeBeep();
+      inputRef.current?.focus();
+      return;
+    }
+    const missingCode = values[1] || values[0];
+    setTerm('');
+    setScanNotice(missingCode);
+    inputRef.current?.focus();
+  };
+
+  scanHandlerRef.current = handleBarcode;
 
   useEffect(() => {
-    if (!scanning) return undefined;
-    let stopped = false;
-    let stream;
-    let timer;
-    const video = videoRef.current;
-    const start = async () => {
-      if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
-        setScanError('QR scanning is not supported here. Enter the code in search instead.');
+    const captureKeyboardScanner = (event) => {
+      if (event.target === inputRef.current) return;
+      if (event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable="true"]')) return;
+      const now = Date.now();
+      const scanner = idleScannerRef.current;
+      if (event.key === 'Enter') {
+        const value = scanner.value;
+        scanner.value = '';
+        if (value.length >= 4 && now - scanner.lastKeyAt < 1000) {
+          event.preventDefault();
+          scanHandlerRef.current?.(value);
+        }
         return;
       }
-      try {
-        const detector = new window.BarcodeDetector();
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-        if (stopped) { stream.getTracks().forEach((track) => track.stop()); return; }
-        video.srcObject = stream;
-        await video.play();
-        const scan = async () => {
-          if (stopped || video.readyState < 2) return;
-          try {
-            const [result] = await detector.detect(video);
-            if (result?.rawValue) {
-              const values = qrLookupValues(result.rawValue).map((value) => value.toLowerCase());
-              const medicine = inventory.find((item) => [item.id, item.name, item.barcode, item.batchNo].some((field) => values.includes(String(field || '').trim().toLowerCase())));
-              if (medicine) {
-                onPick(fromInventory(medicine));
-                setTerm('');
-              } else {
-                setTerm(result.rawValue);
-                setActive(0);
-              }
-              setScanning(false);
-              return;
-            }
-          } catch { setScanError('Could not read that code. Adjust the camera and try again.'); }
-          timer = window.setTimeout(scan, 250);
-        };
-        scan();
-      } catch {
-        setScanError('Camera access was unavailable. Allow camera access or enter the code manually.');
+      if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (now - scanner.lastKeyAt > 100) scanner.value = '';
+        scanner.value = `${scanner.value}${event.key}`.slice(-128);
+        scanner.lastKeyAt = now;
       }
     };
-    setScanError('');
-    start();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-      stream?.getTracks().forEach((track) => track.stop());
-      if (video) video.srcObject = null;
-    };
-  }, [scanning]);
+    window.addEventListener('keydown', captureKeyboardScanner);
+    return () => window.removeEventListener('keydown', captureKeyboardScanner);
+  }, []);
 
   const results = useMemo(() => {
     const q = term.trim().toLowerCase();
@@ -117,35 +129,47 @@ function ProductSearch({ inventory, onPick }) {
       e.preventDefault();
       if (!term.trim()) return;
       const codes = qrLookupValues(term).map((value) => value.toLowerCase());
-      const exact = inventory.find((i) => [i.id, i.name, i.barcode, i.batchNo].some((value) => codes.includes(String(value || '').trim().toLowerCase())));
-      pick(exact || results[active] || null);
+      const exactBarcode = inventory.find((item) => item.barcode && codes.includes(String(item.barcode).trim().toLowerCase()));
+      if (exactBarcode) {
+        handleBarcode(term);
+        return;
+      }
+      const exact = inventory.find((i) => [i.id, i.name, i.batchNo].some((value) => codes.includes(String(value || '').trim().toLowerCase())));
+      if (exact || results[active]) pick(exact || results[active]);
+      else handleBarcode(term);
     }
-    if (e.key === 'Escape') setTerm('');
+    if (e.key === 'Escape') { setTerm(''); setScanNotice(''); }
   };
 
   return (
     <div className="relative">
-      <label htmlFor="product-search" className="sr-only">Search product or scan barcode</label>
-      <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-      <input
-        id="product-search"
-        ref={inputRef}
-        value={term}
-        onChange={(e) => { setTerm(e.target.value); setActive(0); }}
-        onKeyDown={onKeyDown}
-        placeholder="Search medicine / scan barcode, press Enter"
-        className="field pl-10 pr-10 py-3"
-        autoComplete="off"
-        role="combobox"
-        aria-expanded={Boolean(term)}
-        aria-activedescendant={results[active] ? `result-${results[active].id}` : undefined}
-        aria-controls="product-results"
-      />
-      <button type="button" onClick={() => setScanning((value) => !value)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white" aria-label={scanning ? 'Stop QR scanner' : 'Scan medicine QR code'} title={scanning ? 'Stop scanner' : 'Scan QR code'}>
-        {scanning ? <CameraOff size={18} aria-hidden="true" /> : <Camera size={18} aria-hidden="true" />}
-      </button>
-      {scanning && <div className="mt-2 overflow-hidden rounded-xl border border-white/10 bg-black"><video ref={videoRef} muted playsInline className="max-h-64 w-full object-cover" aria-label="Camera view for QR scanning" /></div>}
-      {scanError && <p role="status" className="mt-2 text-xs text-amber-300">{scanError}</p>}
+      <div className="flex items-start gap-2">
+        <div className="relative min-w-0 flex-1">
+          <label htmlFor="product-search" className="sr-only">Search product or scan barcode</label>
+          <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+          <input
+            id="product-search"
+            ref={inputRef}
+            value={term}
+            onChange={(e) => { setTerm(e.target.value); setActive(0); setScanNotice(''); }}
+            onKeyDown={onKeyDown}
+            placeholder="Search medicine or scan barcode, press Enter"
+            className="field py-3 pl-10 pr-3"
+            autoComplete="off"
+            role="combobox"
+            aria-expanded={Boolean(term)}
+            aria-activedescendant={results[active] ? `result-${results[active].id}` : undefined}
+            aria-controls="product-results"
+          />
+        </div>
+        <BarcodeScanner buttonLabel="Scan" onScan={handleBarcode} className="shrink-0" />
+      </div>
+      {scanNotice && (
+        <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">
+          <span>Barcode not found{scanNotice ? `: ${scanNotice}` : ''}</span>
+          {onBarcodeNotFound && <button type="button" onClick={() => { const code = scanNotice; setScanNotice(''); onBarcodeNotFound(code); }} className="rounded-md bg-amber-300 px-3 py-1.5 text-xs font-bold text-ink-950 hover:bg-amber-200">Add to Inventory</button>}
+        </div>
+      )}
       {term && (
         <ul id="product-results" role="listbox" className="absolute z-30 mt-1 w-full card p-1 shadow-2xl max-h-80 overflow-y-auto bg-ink-850">
           {results.map((inv, idx) => (
@@ -241,7 +265,7 @@ function ItemRow({ item, index, onChange, onRemove }) {
   );
 }
 
-export default function ItemsEditor({ items, setItems, inventory }) {
+export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFound }) {
   const onChange = (index, key, value) => {
     setItems((prev) => prev.map((it, i) => {
       if (i !== index) return it;
@@ -264,7 +288,7 @@ export default function ItemsEditor({ items, setItems, inventory }) {
 
   return (
     <div className="space-y-3">
-      <ProductSearch inventory={inventory} onPick={onPick} />
+      <ProductSearch inventory={inventory} items={items} onPick={onPick} onBarcodeNotFound={onBarcodeNotFound} />
       <div className="space-y-2">
         {items.map((item, idx) => (
           <ItemRow key={item.id} item={item} index={idx} onChange={onChange} onRemove={onRemove} />

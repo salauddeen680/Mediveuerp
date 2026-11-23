@@ -528,7 +528,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
           <Card className="p-4">
             <h2 className="text-sm font-semibold text-white mb-3">Items</h2>
-            <ItemsEditor items={items} setItems={setItems} inventory={inventory} />
+            <ItemsEditor items={items} setItems={setItems} inventory={inventory} onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
           </Card>
 
           <Card className="p-4">
