@@ -6,20 +6,10 @@ def generatedVersionCode = githubRunNumber
     ? (Integer.parseInt(githubRunNumber) * 100 + githubRunAttempt)
     : ((System.currentTimeMillis() - 1577836800000L) / 1000L).toInteger()
 def signingEnvironment = System.getenv()
-def hasReleaseSigningSecrets = signingEnvironment['ANDROID_KEYSTORE_PATH'] &&
-    ['ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD'].every { signingEnvironment[it] }
-def releaseKeystore = hasReleaseSigningSecrets
-    ? file(signingEnvironment['ANDROID_KEYSTORE_PATH'])
-    : file('mediveu-fallback.keystore')
-def releaseStorePassword = hasReleaseSigningSecrets
-    ? signingEnvironment['ANDROID_KEYSTORE_PASSWORD']
-    : 'mediveu-fallback-2026'
-def releaseKeyAlias = hasReleaseSigningSecrets
-    ? signingEnvironment['ANDROID_KEY_ALIAS']
-    : 'mediveu-release'
-def releaseKeyPassword = hasReleaseSigningSecrets
-    ? signingEnvironment['ANDROID_KEY_PASSWORD']
-    : 'mediveu-fallback-2026'
+def releaseKeystore = file(signingEnvironment['ANDROID_KEYSTORE_PATH'] ?: 'mediveu-release.keystore')
+def releaseStorePassword = signingEnvironment['ANDROID_KEYSTORE_PASSWORD'] ?: 'mediveu123456'
+def releaseKeyAlias = signingEnvironment['ANDROID_KEY_ALIAS'] ?: 'mediveu'
+def releaseKeyPassword = signingEnvironment['ANDROID_KEY_PASSWORD'] ?: 'mediveu123456'
 
 android {
     namespace = "com.mediveuerp.app"

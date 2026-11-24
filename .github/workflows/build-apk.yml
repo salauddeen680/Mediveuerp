@@ -63,23 +63,63 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          fallback_keystore="$GITHUB_WORKSPACE/android/app/mediveu-release.keystore"
+          selected_keystore=""
+          store_password="mediveu123456"
+          key_alias="mediveu"
+          key_password="mediveu123456"
+
+          valid_keystore() {
+            local path="$1" password="$2" alias="$3"
+            [[ -s "$path" ]] && keytool -list -keystore "$path" -storetype PKCS12 -storepass "$password" -alias "$alias" >/dev/null 2>&1
+          }
+
           if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/mediveu-release.keystore"
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/mediveu-release.keystore" >> "$GITHUB_ENV"
-            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "Using the GitHub Secrets release keystore."
-          else
-            echo "ANDROID_KEYSTORE_PATH=$GITHUB_WORKSPACE/android/app/mediveu-fallback.keystore" >> "$GITHUB_ENV"
-            echo "Using the repository fallback signing key. Configure all four ANDROID_KEYSTORE_* secrets for production signing."
+            secret_keystore="$RUNNER_TEMP/mediveu-release-secrets.keystore"
+            if printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$secret_keystore" && valid_keystore "$secret_keystore" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS"; then
+              selected_keystore="$secret_keystore"
+              store_password="$ANDROID_KEYSTORE_PASSWORD"
+              key_alias="$ANDROID_KEY_ALIAS"
+              key_password="$ANDROID_KEY_PASSWORD"
+              echo "Using the verified GitHub Secrets release keystore."
+            else
+              rm -f "$secret_keystore"
+              echo "GitHub signing secrets were invalid; falling back to the committed release keystore."
+            fi
           fi
+
+          if [[ -z "$selected_keystore" ]] && valid_keystore "$fallback_keystore" "mediveu123456" "mediveu"; then
+            selected_keystore="$fallback_keystore"
+            echo "Using the verified committed release keystore."
+          fi
+
+          if [[ -z "$selected_keystore" ]]; then
+            selected_keystore="$RUNNER_TEMP/mediveu-generated-release.keystore"
+            echo "No valid keystore was found; a release keystore will be generated immediately before Gradle builds."
+          fi
+
+          {
+            echo "ANDROID_KEYSTORE_PATH=$selected_keystore"
+            echo "ANDROID_KEYSTORE_PASSWORD=$store_password"
+            echo "ANDROID_KEY_ALIAS=$key_alias"
+            echo "ANDROID_KEY_PASSWORD=$key_password"
+          } >> "$GITHUB_ENV"
 
       - name: Build signed release APK
         working-directory: android
         run: |
           set -euo pipefail
           chmod +x gradlew
+          if [[ ! -s "$ANDROID_KEYSTORE_PATH" ]] || ! keytool -list -keystore "$ANDROID_KEYSTORE_PATH" -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "Generating a PKCS12 release keystore as the final safety fallback."
+            keytool -genkeypair -noprompt -storetype PKCS12 \
+              -keystore "$ANDROID_KEYSTORE_PATH" \
+              -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+              -keypass "$ANDROID_KEY_PASSWORD" \
+              -alias "$ANDROID_KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=MEDIVEU ERP Release, OU=Android, O=MEDIVEU, C=IN"
+          fi
           ./gradlew --no-daemon --stacktrace assembleRelease
 
       - name: Prepare APK download asset
