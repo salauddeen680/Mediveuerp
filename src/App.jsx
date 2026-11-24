@@ -11,6 +11,7 @@ import { persistentStore, sessionStore } from './lib/sessionStore';
 import { Toast, Spinner, BrandMark } from './components/ui';
 import PublicSite from './components/public/PublicSite';
 import StoreSetupError from './components/StoreSetupError';
+import { ApkUpdateModal, UpdateBanner } from './components/UpdatePrompt';
 
 const PromotionHub = lazy(() => import('./components/PromotionHub'));
 const TenantApp = lazy(() => import('./components/layout/TenantApp'));
@@ -348,6 +349,8 @@ function AuthenticatedApp() {
       )}
       {!showViewToggle && <button type="button" className="view-mode-restore no-print" onClick={() => { persistentStore.removeItem('mediveu-view-toggle'); sessionStore.removeItem('mediveu-view-toggle'); setShowViewToggle(true); }} aria-label="Restore view switcher" title="Restore view switcher"><Eye size={16} aria-hidden="true" /><span>View</span></button>}
       {toast && <Toast key={toast.key} message={toast.message} type={toast.type} onClose={closeToast} />}
+      <UpdateBanner />
+      <ApkUpdateModal />
     </>
   );
 }

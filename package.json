@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/browser": "^8.0.5",
     "@capacitor/core": "^8.6.2",
     "@capgo/capacitor-speech-recognition": "^8.6.0",
     "@capgo/capacitor-updater": "^8.54.2",

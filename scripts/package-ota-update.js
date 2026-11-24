@@ -7,6 +7,12 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const distDirectory = path.join(projectRoot, 'dist');
 const publicDirectory = path.join(projectRoot, 'public');
 const bundleUrl = 'https://mediveu.site/app-bundle.zip';
+const apkUrl = 'https://mediveu.site/mediveu.apk';
+const githubRunNumber = process.env.GITHUB_RUN_NUMBER;
+const githubRunAttempt = Number.parseInt(process.env.GITHUB_RUN_ATTEMPT || '1', 10);
+const latestApkVersion = githubRunNumber
+  ? Number.parseInt(githubRunNumber, 10) * 100 + githubRunAttempt
+  : Math.floor((Date.now() - 1577836800000) / 1000);
 
 function timestampVersion(date = new Date()) {
   const iso = date.toISOString();
@@ -38,7 +44,7 @@ const indexPath = path.join(distDirectory, 'index.html');
 await readFile(indexPath);
 
 const version = timestampVersion();
-const versionManifest = JSON.stringify({ version, bundleUrl }, null, 2);
+const versionManifest = JSON.stringify({ webVersion: version, version, bundleUrl, latestApkVersion, apkUrl }, null, 2);
 const zip = new JSZip();
 await addDirectoryToZip(zip, distDirectory);
 const bundle = await zip.generateAsync({
