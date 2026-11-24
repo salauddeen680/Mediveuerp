@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build && node scripts/package-ota-update.js",
     "preview": "vite preview",
-    "android:sync": "pnpm build && cap sync android"
+    "android:sync": "pnpm build && node scripts/android-sync.js"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
