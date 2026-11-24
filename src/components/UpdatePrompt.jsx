@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Download, RefreshCw, Smartphone, X } from 'lucide-react';
 import { applyOtaUpdate, checkForUpdates, getUpdateState, openApkUpdate, subscribeToUpdates } from '../lib/otaUpdates';
 import { Button, Modal } from './ui';
 
+const isNativeAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+
 export function UpdateBanner() {
   const [state, setState] = useState(getUpdateState());
   useEffect(() => subscribeToUpdates(setState), []);
-  if (!state.otaReady) return null;
+  if (!isNativeAndroid() || !state.otaReady) return null;
   return (
     <aside className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-3 right-3 z-[55] mx-auto flex max-w-lg items-center gap-3 rounded-2xl border border-brand-sky/30 bg-ink-900/95 p-4 shadow-2xl backdrop-blur sm:bottom-6" role="status" aria-live="polite">
       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-sky/10 text-brand-sky"><Download size={19} /></span>
@@ -19,6 +22,7 @@ export function UpdateBanner() {
 export function ApkUpdateModal() {
   const [state, setState] = useState(getUpdateState());
   useEffect(() => subscribeToUpdates(setState), []);
+  if (!isNativeAndroid() || !state.apkUpdate) return null;
   return (
     <Modal isOpen={Boolean(state.apkUpdate)} onClose={() => setState((current) => ({ ...current, apkUpdate: false }))} title="Update MEDIVEU ERP" size="sm">
       <div className="text-center">

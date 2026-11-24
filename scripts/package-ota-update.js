@@ -6,8 +6,8 @@ import JSZip from 'jszip';
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDirectory = path.join(projectRoot, 'dist');
 const publicDirectory = path.join(projectRoot, 'public');
-const bundleUrl = 'https://mediveu.site/app-bundle.zip';
-const apkUrl = 'https://mediveu.site/mediveu.apk';
+const bundleUrl = 'https://www.mediveu.site/app-bundle.zip';
+const apkUrl = 'https://www.mediveu.site/mediveu.apk';
 const githubRunNumber = process.env.GITHUB_RUN_NUMBER;
 const githubRunAttempt = Number.parseInt(process.env.GITHUB_RUN_ATTEMPT || '1', 10);
 const latestApkVersion = githubRunNumber

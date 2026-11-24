@@ -23,6 +23,7 @@ const PLANS = [
 ];
 
 const TABS = ['home', 'features', 'pricing', 'contact'];
+const isNativeAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
 function authError(err) {
   const map = {
@@ -110,6 +111,8 @@ function InstallAppCard() {
     }
   };
 
+  if (isNativeAndroid()) return null;
+
   return (
     <Card className="mt-6 p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center gap-4 justify-between">
       <div className="flex items-start gap-3 min-w-0">
@@ -124,7 +127,7 @@ function InstallAppCard() {
       </div>
       <div className="flex flex-col sm:flex-row w-full md:w-auto gap-2 shrink-0">
         {!installed && <Button variant="secondary" className="w-full md:w-auto" onClick={install}><Download size={16} /> {showInstructions && !installPrompt ? 'Hide install steps' : 'Install web app'}</Button>}
-        {!installed && <a href="https://mediveu.site/mediveu.apk" className="btn-ghost justify-center" aria-label="Download the MEDIVEU Android APK">
+        {!installed && <a href="https://www.mediveu.site/mediveu.apk" download="mediveu.apk" className="btn-ghost justify-center" aria-label="Download the MEDIVEU Android APK">
           <Download size={16} /> Android APK
         </a>}
       </div>

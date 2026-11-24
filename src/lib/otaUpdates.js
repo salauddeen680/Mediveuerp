@@ -3,8 +3,8 @@ import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
-export const UPDATE_MANIFEST_URL = 'https://mediveu.site/app-version.json';
-const APK_URL = 'https://mediveu.site/mediveu.apk';
+export const UPDATE_MANIFEST_URL = 'https://www.mediveu.site/app-version.json';
+const APK_URL = 'https://www.mediveu.site/mediveu.apk';
 let updateState = { checking: false, currentVersion: '1.0.0', status: 'idle', otaReady: false, apkUpdate: false };
 let checkPromise;
 const listeners = new Set();
@@ -45,7 +45,7 @@ async function queueBundle(manifest, currentVersion) {
   const webVersion = manifest?.webVersion || manifest?.version;
   if (!webVersion || !manifest?.bundleUrl || !isNewerVersion(webVersion, currentVersion)) return false;
   const url = new URL(manifest.bundleUrl);
-  if (url.origin !== 'https://mediveu.site') return false;
+  if (url.origin !== 'https://www.mediveu.site') return false;
   const downloaded = await CapacitorUpdater.download({ url: url.href, version: webVersion });
   publish({ otaReady: true, bundleId: downloaded.id, availableWebVersion: webVersion, status: 'ready' });
   return true;
