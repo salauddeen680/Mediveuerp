@@ -55,6 +55,7 @@ captures/
 # Never commit Android signing keys.
 *.jks
 *.keystore
+!app/mediveu-fallback.keystore
 
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild
