@@ -55,15 +55,35 @@ jobs:
       - name: Set up Gradle with caching
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build standard debug APK
+      - name: Configure persistent APK signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/mediveu-release.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/mediveu-release.keystore" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Using the GitHub Secrets release keystore."
+          else
+            echo "ANDROID_KEYSTORE_PATH=$GITHUB_WORKSPACE/android/app/mediveu-fallback.keystore" >> "$GITHUB_ENV"
+            echo "Using the repository fallback signing key. Configure all four ANDROID_KEYSTORE_* secrets for production signing."
+          fi
+
+      - name: Build signed release APK
         working-directory: android
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          ./gradlew --no-daemon --stacktrace assembleRelease
 
       - name: Prepare APK download asset
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Mediveu-ERP.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk Mediveu-ERP.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -78,4 +98,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: android-${{ github.run_number }}-${{ github.run_attempt }}
-        run: gh release create "$TAG_NAME" Mediveu-ERP.apk --repo "$GITHUB_REPOSITORY" --title "MEDIVEU Android APK" --notes "Debug-signed APK built from commit $GITHUB_SHA. This build does not require release keystore secrets." --latest
+        run: gh release create "$TAG_NAME" Mediveu-ERP.apk --repo "$GITHUB_REPOSITORY" --title "MEDIVEU Android APK" --notes "Signed release APK built from commit $GITHUB_SHA. Use the same release signing key for future over-install updates." --latest

@@ -1,3 +1,5 @@
 node_modules
 dist
+public/app-bundle.zip
+public/app-version.json
 .env*.local

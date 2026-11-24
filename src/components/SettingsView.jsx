@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { collection, doc, writeBatch } from 'firebase/firestore';
 import { Download, Upload, Save } from 'lucide-react';
+import { UpdateActions } from './UpdatePrompt';
 import { db } from '../firebase';
 import { Button, Card, Field, PageHeader } from './ui';
 import { TEMPLATES } from './invoice-templates';
@@ -155,6 +156,12 @@ export default function SettingsView({ user, userData, data, showToast, navigate
           <Button type="button" variant="secondary" onClick={() => navigate?.('privacy')}>Privacy Policy</Button>
           <Button type="button" variant="secondary" onClick={() => navigate?.('terms')}>Terms &amp; Conditions</Button>
         </div>
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="font-bold text-white mb-1">App updates</h2>
+        <p className="text-sm text-slate-400">Check for the latest web and Android app updates.</p>
+        <UpdateActions />
       </Card>
 
       <Card className="p-5">

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { collection, doc, increment, onSnapshot, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, increment, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, Eye, PencilLine, Keyboard, Mic, PenLine, FileText } from 'lucide-react';
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
@@ -9,7 +9,7 @@ import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
 import InvoicePreview from '../invoice-templates/InvoicePreview';
 import { getTemplate, ACCENTS } from '../invoice-templates';
-import { calcTotals, emptyItem, nextInvoiceNumber, DOCUMENT_TYPES, documentLabel } from '../../lib/invoice';
+import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, DOCUMENT_TYPES, documentLabel } from '../../lib/invoice';
 import { formatMoney, todayISO, toNumber } from '../../lib/format';
 import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
@@ -42,8 +42,11 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [templateId, setTemplateId] = useState(invoiceSettings.defaultTemplate || 'pharma');
   const [accent, setAccent] = useState(invoiceSettings.accent || ACCENTS[0]);
   const [taxMode, setTaxMode] = useState('intra');
+  const getInvoiceNumber = () => (navigator.onLine
+    ? nextInvoiceNumber(bills, prefix)
+    : nextOfflineInvoiceNumber(bills, prefix, user?.storeId));
   const [invoice, setInvoice] = useState(() => ({
-    invoiceNumber: nextInvoiceNumber(bills, prefix),
+    invoiceNumber: getInvoiceNumber(),
     date: todayISO(),
     dueDate: '',
     paymentMode: 'Cash',
@@ -88,7 +91,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }, [savedId, user?.storeId]);
 
   useEffect(() => {
-    if (savedId || numberTouched.current) return;
+    if (savedId || numberTouched.current || !navigator.onLine) return;
     setInvoice((prev) => ({ ...prev, invoiceNumber: nextInvoiceNumber(bills, prefix) }));
   }, [bills, prefix, savedId]);
 
@@ -153,26 +156,22 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setBuyer(blankBuyer());
     setItems([emptyItem()]);
     setExtraDiscount('');
-    setInvoice((prev) => ({ ...prev, invoiceNumber: nextInvoiceNumber(bills, prefix), date: todayISO(), dueDate: '', notes: '' }));
+    setInvoice((prev) => ({
+      ...prev,
+      invoiceNumber: navigator.onLine
+        ? nextInvoiceNumber(bills, prefix)
+        : nextOfflineInvoiceNumber(bills, prefix, user?.storeId),
+      date: todayISO(),
+      dueDate: '',
+      notes: '',
+    }));
     onClearEdit?.();
     setMobileTab('edit');
-  }, [bills, prefix, onClearEdit]);
+  }, [bills, prefix, onClearEdit, user?.storeId]);
 
   const fail = (err) => {
     console.error(err);
     showToast('Sync failed: please check your connection or permissions', 'error');
-  };
-
-  const addBillEvent = (billId, action) => {
-    const eventRef = doc(collection(storeDocument(user.storeId, 'bills', billId), 'events'));
-    setDoc(eventRef, {
-      action,
-      actorUid: user.uid,
-      actorEmail: user.email || '',
-      actorRole: role,
-      invoiceNumber: invoice.invoiceNumber,
-      changedAt: serverTimestamp(),
-    }).catch(fail);
   };
 
   const handleSave = useCallback(() => {
@@ -181,31 +180,38 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       showToast('This role can view invoices but cannot edit this saved bill.', 'error');
       return null;
     }
-    const validItems = items.filter((i) => String(i.description).trim() && toNumber(i.qty) > 0);
+    const validItems = items.filter((item) => String(item.description).trim() && toNumber(item.qty) > 0);
     if (!validItems.length) {
       showToast('Add at least one item with quantity', 'error');
       return null;
     }
-    if (bills.some((b) => b.id !== savedId && b.invoiceDetails?.invoiceNumber === invoice.invoiceNumber)) {
+    if (bills.some((bill) => bill.id !== savedId && bill.invoiceDetails?.invoiceNumber === invoice.invoiceNumber)) {
       showToast(`Invoice no. ${invoice.invoiceNumber} already exists`, 'error');
       return null;
     }
 
     const uid = user.uid;
+    const existing = savedId ? bills.find((bill) => bill.id === savedId) : null;
+    const billRef = savedId
+      ? storeDocument(user.storeId, 'bills', savedId)
+      : doc(storeCollection(user.storeId, 'bills'));
     const buyerName = buyer.name.trim();
-    let customerId = '';
-    if (buyerName && buyerName.toLowerCase() !== 'cash') {
-      const existing = customers.find((c) => c.name?.toLowerCase() === buyerName.toLowerCase());
-      if (existing) {
-        customerId = existing.id;
-      } else {
-        const ref = doc(storeCollection(user.storeId, 'customers'));
-        customerId = ref.id;
-        setDoc(ref, { ...buyer, name: buyerName, createdAt: serverTimestamp() }).catch(fail);
-      }
+    const customer = buyerName && buyerName.toLowerCase() !== 'cash'
+      ? customers.find((entry) => entry.name?.toLowerCase() === buyerName.toLowerCase())
+      : null;
+    let customerId = customer?.id || '';
+    const batch = writeBatch(db);
+
+    if (buyerName && buyerName.toLowerCase() !== 'cash' && !customerId) {
+      const customerRef = doc(storeCollection(user.storeId, 'customers'));
+      customerId = customerRef.id;
+      batch.set(customerRef, { ...buyer, name: buyerName, createdAt: serverTimestamp() });
     }
 
     const isCredit = invoice.paymentMode === 'Credit';
+    const shouldPostLedger = Boolean(customerId && !['estimate', 'proforma'].includes(invoice.docType));
+    let ledgerTxnId = existing?.ledgerTxnId || '';
+    let paymentTxnId = existing?.paymentTxnId || '';
     const billPayload = {
       invoiceDetails: invoice,
       buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
@@ -216,75 +222,30 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       options: { accent, taxMode, extraDiscount: toNumber(extraDiscount) },
       paymentStatus: isCredit ? 'Unpaid' : 'Paid',
       status: 'final',
+      createdBy: existing?.createdBy || uid,
       lastEditedBy: uid,
+      updatedAt: serverTimestamp(),
     };
 
-    if (savedId) {
-      const existing = bills.find((b) => b.id === savedId);
-      let ledgerTxnId = existing?.ledgerTxnId || '';
-      if (existing?.status === 'draft' && customerId && !ledgerTxnId) {
-        const txnRef = doc(storeCollection(user.storeId, 'transactions'));
-        ledgerTxnId = txnRef.id;
-        setDoc(txnRef, {
+    if (shouldPostLedger && (!existing || existing.status === 'draft')) {
+      if (!ledgerTxnId) {
+        const debitRef = doc(storeCollection(user.storeId, 'transactions'));
+        ledgerTxnId = debitRef.id;
+        batch.set(debitRef, {
           customerId,
           customerName: buyerName,
           type: 'DEBIT',
           amount: totals.grandTotal,
           description: `${documentLabel(invoice.docType)} ${invoice.invoiceNumber}`,
-          billId: savedId,
+          billId: billRef.id,
           date: new Date().toISOString(),
           timestamp: serverTimestamp(),
-        }).catch(fail);
-        if (!isCredit) {
-          const paymentRef = doc(storeCollection(user.storeId, 'transactions'));
-          setDoc(paymentRef, {
-            customerId,
-            customerName: buyerName,
-            type: 'CREDIT',
-            amount: totals.grandTotal,
-            description: `Payment received (${invoice.paymentMode}) - ${invoice.invoiceNumber}`,
-            billId: savedId,
-            date: new Date().toISOString(),
-            timestamp: serverTimestamp(),
-          }).catch(fail);
-        }
-      }
-      updateDoc(storeDocument(user.storeId, 'bills', savedId), {
-        ...billPayload,
-        ...(existing?.status === 'draft' ? { createdBy: existing.createdBy || uid, ledgerTxnId } : {}),
-        updatedAt: serverTimestamp(),
-      }).catch(fail);
-      if (existing?.ledgerTxnId) {
-        updateDoc(storeDocument(user.storeId, 'transactions', existing.ledgerTxnId), { amount: totals.grandTotal, customerId, customerName: buyerName }).catch(fail);
-      }
-      if (existing?.status === 'draft' && !['estimate', 'proforma'].includes(invoice.docType)) {
-        validItems.forEach((item) => {
-          const inv = inventory.find((entry) => entry.id === item.inventoryId) || inventory.find((entry) => entry.name === item.description);
-          if (inv) updateDoc(storeDocument(user.storeId, 'inventory', inv.id), { qty: increment(-(toNumber(item.qty) + toNumber(item.free))) }).catch(fail);
         });
       }
-      addBillEvent(savedId, existing?.status === 'draft' ? 'draft_finalized' : 'updated');
-      showToast('Invoice updated');
-      return savedId;
-    }
-
-    const billRef = doc(storeCollection(user.storeId, 'bills'));
-    let ledgerTxnId = '';
-    if (customerId) {
-      const txnRef = doc(storeCollection(user.storeId, 'transactions'));
-      ledgerTxnId = txnRef.id;
-      setDoc(txnRef, {
-        customerId,
-        customerName: buyerName,
-        type: 'DEBIT',
-        amount: totals.grandTotal,
-        description: `${documentLabel(invoice.docType)} ${invoice.invoiceNumber}`,
-        billId: billRef.id,
-        date: new Date().toISOString(),
-        timestamp: serverTimestamp(),
-      }).catch(fail);
-      if (!isCredit) {
-        setDoc(doc(storeCollection(user.storeId, 'transactions')), {
+      if (!isCredit && !paymentTxnId) {
+        const paymentRef = doc(storeCollection(user.storeId, 'transactions'));
+        paymentTxnId = paymentRef.id;
+        batch.set(paymentRef, {
           customerId,
           customerName: buyerName,
           type: 'CREDIT',
@@ -293,27 +254,71 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           billId: billRef.id,
           date: new Date().toISOString(),
           timestamp: serverTimestamp(),
-        }).catch(fail);
+        });
       }
     }
-    setDoc(billRef, { ...billPayload, ledgerTxnId, createdBy: uid, createdAt: serverTimestamp() }).catch(fail);
-    addBillEvent(billRef.id, 'created');
 
-    const deductsStock = !['estimate', 'proforma'].includes(invoice.docType);
-    if (deductsStock) {
-      validItems.forEach((item) => {
-        const inv = inventory.find((i) => i.id === item.inventoryId) || inventory.find((i) => i.name === item.description);
-        if (inv) {
-          const qty = toNumber(item.qty) + toNumber(item.free);
-          updateDoc(storeDocument(user.storeId, 'inventory', inv.id), { qty: increment(-qty) }).catch(fail);
-        }
+    if (existing?.ledgerTxnId && shouldPostLedger) {
+      batch.update(storeDocument(user.storeId, 'transactions', existing.ledgerTxnId), {
+        amount: totals.grandTotal,
+        customerId,
+        customerName: buyerName,
+      });
+    }
+    if (existing?.paymentTxnId && !isCredit && shouldPostLedger) {
+      batch.update(storeDocument(user.storeId, 'transactions', existing.paymentTxnId), {
+        amount: totals.grandTotal,
+        customerId,
+        customerName: buyerName,
       });
     }
 
+    if (!existing) billPayload.createdAt = serverTimestamp();
+    billPayload.ledgerTxnId = ledgerTxnId;
+    billPayload.paymentTxnId = paymentTxnId;
+    batch.set(billRef, billPayload, { merge: Boolean(existing) });
+
+    const deductsStock = !['estimate', 'proforma'].includes(invoice.docType)
+      && (!existing || existing.status === 'draft');
+    if (deductsStock) {
+      const stockDeltas = new Map();
+      validItems.forEach((item) => {
+        const stockItem = inventory.find((entry) => entry.id === item.inventoryId)
+          || inventory.find((entry) => entry.name === item.description);
+        if (!stockItem) return;
+        const quantity = toNumber(item.qty) + toNumber(item.free);
+        stockDeltas.set(stockItem.id, (stockDeltas.get(stockItem.id) || 0) - quantity);
+      });
+      for (const [id, delta] of stockDeltas) {
+        const stockItem = inventory.find((entry) => entry.id === id);
+        if (navigator.onLine && Number(stockItem?.qty || 0) + delta < 0) {
+          showToast(`Insufficient stock: ${stockItem?.name || id}`, 'error');
+          return null;
+        }
+        batch.update(storeDocument(user.storeId, 'inventory', id), { qty: increment(delta) });
+      }
+    }
+
+    const action = !existing ? 'created' : existing.status === 'draft' ? 'draft_finalized' : 'updated';
+    batch.set(doc(collection(billRef, 'events')), {
+      action,
+      actorUid: uid,
+      actorEmail: user.email || '',
+      actorRole: role,
+      invoiceNumber: invoice.invoiceNumber,
+      changedAt: serverTimestamp(),
+    });
+
+    batch.commit().catch(fail);
     setSavedId(billRef.id);
-    showToast(navigator.onLine ? 'Invoice saved' : 'Saved offline. Will sync when online');
+    if (!navigator.onLine) {
+      resetBill();
+      showToast('Bill saved offline — will sync automatically when online');
+    } else {
+      showToast(existing ? 'Invoice updated' : 'Invoice saved');
+    }
     return billRef.id;
-  }, [user, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, addBillEvent]);
+  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill]);
 
   const handleSaveDraft = async () => {
     if (!user || locked || !canWrite) return;

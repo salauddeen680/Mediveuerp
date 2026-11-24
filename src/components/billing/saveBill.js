@@ -1,7 +1,7 @@
 import {
   collection,
   doc,
-  getDocsFromServer,
+  getDocsFromCache,
   increment,
   query,
   serverTimestamp,
@@ -101,35 +101,45 @@ export async function saveBill({
   if (!previous) next.createdAt = serverTimestamp();
   if (status === 'final') {
     for (const [id, delta] of stockChanges(previous, next, inventory)) {
-      const item = inventory.find((i) => i.id === id);
-      if (!item || Number(item.qty || 0) + delta < 0)
+      const item = inventory.find((entry) => entry.id === id);
+      if (navigator.onLine && (!item || Number(item.qty || 0) + delta < 0))
         throw Error(`Insufficient or missing stock: ${item?.name || id}`);
       batch.update(refFor('inventory', id), { qty: increment(delta) });
     }
     const oldDebit = previous?.ledgerTxnId;
     let oldCredit = previous?.paymentTxnId;
+    let legacyReceiptLookupSkipped = false;
     if (
       previous &&
       previous.status !== 'draft' &&
       oldDebit &&
       oldCredit === undefined
     ) {
-      const legacy = await getDocsFromServer(
-        query(
-          storeCollection(user.storeId, 'transactions'),
-          where('billId', '==', previous.id),
-        ),
-      );
-      const receipts = legacy.docs.filter(
-        (d) =>
-          d.data().type === 'CREDIT' &&
-          String(d.data().description).startsWith('Payment received ('),
-      );
-      if (receipts.length > 1)
-        throw Error(
-          'Multiple linked receipts found. Review this invoice in the ledger first.',
-        );
-      oldCredit = receipts[0]?.id;
+      if (!navigator.onLine) {
+        legacyReceiptLookupSkipped = true;
+      } else {
+        try {
+          const legacy = await getDocsFromCache(
+            query(
+              storeCollection(user.storeId, 'transactions'),
+              where('billId', '==', previous.id),
+            ),
+          );
+          const receipts = legacy.docs.filter(
+            (document) =>
+              document.data().type === 'CREDIT' &&
+              String(document.data().description).startsWith('Payment received ('),
+          );
+          if (receipts.length > 1)
+            throw Error(
+              'Multiple linked receipts found. Review this invoice in the ledger first.',
+            );
+          oldCredit = receipts[0]?.id;
+        } catch (error) {
+          if (error.message?.startsWith('Multiple linked receipts')) throw error;
+          legacyReceiptLookupSkipped = true;
+        }
+      }
     }
     const post =
       customerId && !['estimate', 'proforma'].includes(invoice.docType);
@@ -142,6 +152,10 @@ export async function saveBill({
         'CREDIT',
       ],
     ]) {
+      if (key === 'paymentTxnId' && legacyReceiptLookupSkipped) {
+        next[key] = oldId || '';
+        continue;
+      }
       next[key] = '';
       if (!needed) {
         if (oldId) batch.delete(refFor('transactions', oldId));
@@ -194,6 +208,11 @@ export async function saveBill({
     previousTotal: previous?.totals?.grandTotal ?? null,
     total: totals.grandTotal,
   });
-  await batch.commit();
+  const commit = batch.commit();
+  if (!navigator.onLine) {
+    commit.catch((error) => console.error('Offline bill sync failed:', error));
+  } else {
+    await commit;
+  }
   return { ...previous, ...next, id: bill.id };
 }

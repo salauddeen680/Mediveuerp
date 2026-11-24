@@ -1,4 +1,4 @@
-import { toNumber } from './format';
+import { toNumber } from './format.js';
 
 export const emptyItem = () => ({
   id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -78,6 +78,28 @@ export function nextInvoiceNumber(bills, prefix = 'INV') {
     return m ? Math.max(acc, Number(m[1])) : acc;
   }, 0);
   return `${prefix}-${year}-${String(max + 1).padStart(4, '0')}`;
+}
+
+const offlineInvoiceCounters = new Map();
+
+export function nextOfflineInvoiceNumber(bills, prefix = 'INV', storeId = 'default') {
+  const year = new Date().getFullYear().toString().slice(2);
+  const nextFromBills = Number(nextInvoiceNumber(bills, prefix).match(/-(\\d+)$/)?.[1] || 1);
+  const key = `mediveu-offline-invoice:${storeId}:${year}:${prefix}`;
+  let lastReserved = offlineInvoiceCounters.get(key) || 0;
+  try {
+    lastReserved = Math.max(lastReserved, Number(globalThis.localStorage?.getItem(key) || 0));
+  } catch {
+    // Use the in-memory counter when browser storage is unavailable.
+  }
+  const sequence = Math.max(nextFromBills, lastReserved + 1);
+  offlineInvoiceCounters.set(key, sequence);
+  try {
+    globalThis.localStorage?.setItem(key, String(sequence));
+  } catch {
+    // The in-memory counter still prevents duplicates during this app session.
+  }
+  return `${prefix}-${year}-${String(sequence).padStart(4, '0')}`;
 }
 
 export const DOCUMENT_TYPES = [
