@@ -27,9 +27,9 @@ async function addDirectoryToZip(zip, directory, relativeDirectory = '') {
   for (const entry of entries) {
     const relativePath = path.posix.join(relativeDirectory, entry.name);
     if (
-      relativePath === 'app-bundle.zip'
-      || relativePath === 'app-version.json'
-      || /\.(?:apk|aab)$/i.test(relativePath)
+      path.posix.basename(relativePath) === 'app-bundle.zip'
+      || path.posix.basename(relativePath) === 'app-version.json'
+      || /\.(?:apk|aab)$/i.test(path.posix.basename(relativePath))
     ) continue;
     const absolutePath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
