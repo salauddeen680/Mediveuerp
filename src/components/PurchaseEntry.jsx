@@ -4,6 +4,7 @@ import { storeCollection, storeDocument } from '../lib/storeAccess';
 import { collection, onSnapshot, doc, serverTimestamp, query, where, runTransaction } from 'firebase/firestore';
 import { readableFirebaseError } from '../lib/firebaseError';
 import { ShoppingCart, Save, Plus, Trash2, ArrowLeft } from 'lucide-react';
+import ImportPurchaseBill from './ImportPurchaseBill';
 
 export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, showToast }) {
   const [suppliers, setSuppliers] = useState([]);
@@ -212,9 +213,12 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
           </h2>
         </div>
         
-        <div className="mt-4 md:mt-0 text-right">
-          <p className="text-sm font-bold text-slate-400 uppercase tracking-widest mb-1">Total Bill Value</p>
-          <div className="text-3xl font-black text-emerald-400">₹{totals.grandTotal.toFixed(2)}</div>
+        <div className="mt-4 flex flex-col items-end gap-3 md:mt-0">
+          <ImportPurchaseBill user={user} showToast={showToast} canEdit={canEdit} />
+          <div className="text-right">
+            <p className="text-sm font-bold text-slate-400 uppercase tracking-widest mb-1">Total Bill Value</p>
+            <div className="text-3xl font-black text-emerald-400">₹{totals.grandTotal.toFixed(2)}</div>
+          </div>
         </div>
       </div>
 

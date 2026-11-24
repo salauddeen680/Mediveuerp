@@ -5,6 +5,7 @@ import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimest
 import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert } from 'lucide-react';
 import { readableFirebaseError } from '../lib/firebaseError';
 import BarcodeScanner from './BarcodeScanner';
+import ImportPurchaseBill from './ImportPurchaseBill';
 
 export default function Inventory({ user, canEdit = true, showToast, initialBarcode = '' }) {
   const [items, setItems] = useState([]);
@@ -146,7 +147,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
           <p className="text-xs font-semibold text-slate-400">Total Items: {items.length} | Realtime Auto-Deduction Active</p>
         </div>
         
-        <div className="flex gap-4 w-full md:w-auto mt-4 md:mt-0">
+        <div className="flex flex-wrap gap-3 w-full md:w-auto mt-4 md:mt-0">
           <div className="relative flex-grow md:flex-grow-0">
             <Search className="absolute left-3 top-2.5 text-slate-500" size={18} />
             <input 
@@ -157,6 +158,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
               onChange={e => setSearchTerm(e.target.value)}
             />
           </div>
+          {canEdit && <ImportPurchaseBill user={user} showToast={showToast} canEdit={canEdit} />}
           {canEdit && <button
             onClick={() => { setEditItemId(null); setFormData({ name: '', barcode: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 }); setShowModal(true); }}
             className="flex items-center bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-bold shadow-md transition-colors shrink-0"

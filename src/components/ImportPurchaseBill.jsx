@@ -1,0 +1,268 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import { collection, doc, getDocs, onSnapshot, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { Camera, Check, FileSpreadsheet, FileText, Loader2, Plus, ScanLine, Trash2, Upload, X } from 'lucide-react';
+import { auth, db } from '../firebase';
+import { storeCollection } from '../lib/storeAccess';
+import { getApiUrl } from '../lib/api';
+import { readableFirebaseError } from '../lib/firebaseError';
+
+const emptyLine = () => ({ name: '', batch: '', expiry: '', qty: 0, freeQty: 0, ptr: 0, mrp: 0, discountPercent: 0, gstPercent: 12, hsn: '' });
+const fields = [
+  ['name', 'Medicine name'], ['batch', 'Batch'], ['expiry', 'Expiry'], ['qty', 'Qty'], ['freeQty', 'Free qty'],
+  ['ptr', 'PTR / Rate'], ['mrp', 'MRP'], ['discountPercent', 'Discount %'], ['gstPercent', 'GST %'], ['hsn', 'HSN'],
+];
+const aliases = {
+  name: ['medicine name', 'medicine', 'product name', 'item name', 'item', 'product', 'drug name'],
+  batch: ['batch', 'batch no', 'batch number', 'lot', 'lot no'], expiry: ['expiry', 'expiry date', 'exp date', 'exp'],
+  qty: ['qty', 'quantity', 'purchase qty', 'units', 'pack'], 'freeQty': ['free qty', 'free', 'scheme qty', 'bonus qty'],
+  ptr: ['ptr', 'ptr rate', 'rate', 'purchase rate', 'purchase price', 'price', 'taxable rate'], mrp: ['mrp', 'retail price'],
+  discountPercent: ['discount', 'discount %', 'disc %', 'discount percent'], gstPercent: ['gst', 'gst %', 'tax %', 'gst percent'], hsn: ['hsn', 'hsn code'],
+};
+const normalizeHeader = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
+const parseDate = (value) => {
+  if (typeof value === 'number' && value > 0) {
+    const date = XLSX.SSF.parse_date_code(value);
+    if (date) return `${date.y}-${String(date.m).padStart(2, '0')}-${String(date.d).padStart(2, '0')}`;
+  }
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const match = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (match) return `${match[3].length === 2 ? `20${match[3]}` : match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`;
+  const date = new Date(raw);
+  if (!Number.isNaN(date.getTime())) return date.toISOString().slice(0, 10);
+  return '';
+};
+const money = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+async function compressImage(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.78));
+  if (!blob) throw new Error('This image could not be prepared. Try another photo.');
+  return blob;
+}
+
+function mapRows(rows) {
+  if (rows.length < 2) throw new Error('The spreadsheet needs a header row and at least one medicine row.');
+  const headers = rows[0].map(normalizeHeader);
+  const mapping = Object.fromEntries(fields.map(([key]) => [key, headers.findIndex((header) => aliases[key].includes(header))]));
+  if (mapping.name < 0) throw new Error('Medicine Name column was not found. Rename the header or use the sample CSV.');
+  const items = rows.slice(1).filter((row) => row.some((cell) => String(cell ?? '').trim())).map((row) => {
+    const value = (key) => mapping[key] < 0 ? '' : row[mapping[key]] ?? '';
+    return {
+      ...emptyLine(), name: String(value('name')).trim(), batch: String(value('batch')).trim(), expiry: parseDate(value('expiry')),
+      qty: Number(value('qty')) || 0, freeQty: Number(value('freeQty')) || 0, ptr: Number(value('ptr')) || 0, mrp: Number(value('mrp')) || 0,
+      discountPercent: Number(String(value('discountPercent')).replace('%', '')) || 0,
+      gstPercent: Number(String(value('gstPercent')).replace('%', '')) || 0, hsn: String(value('hsn')).trim(),
+    };
+  }).filter((item) => item.name);
+  if (!items.length) throw new Error('No medicine rows were found in this spreadsheet.');
+  return items;
+}
+
+export default function ImportPurchaseBill({ user, showToast, canEdit = true }) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState('scan');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [suppliers, setSuppliers] = useState([]);
+  const [bill, setBill] = useState({ supplierName: '', supplierGstin: '', invoiceNumber: '', invoiceDate: new Date().toISOString().slice(0, 10) });
+  const [supplierId, setSupplierId] = useState('');
+  const [paymentMode, setPaymentMode] = useState('Paid');
+  const [items, setItems] = useState([]);
+  const [fileName, setFileName] = useState('');
+  const pickerRef = useRef(null);
+
+  useEffect(() => {
+    if (!open || !user?.storeId) return undefined;
+    return onSnapshot(storeCollection(user.storeId, 'suppliers'), (snapshot) => {
+      setSuppliers(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+    }, (loadError) => setError(readableFirebaseError(loadError, 'Suppliers could not be loaded.')));
+  }, [open, user?.storeId]);
+
+  const totals = useMemo(() => items.reduce((sum, item) => {
+    const taxable = Math.max(0, Number(item.qty || 0) * Number(item.ptr || 0) * (1 - Number(item.discountPercent || 0) / 100));
+    return sum + taxable * (1 + Number(item.gstPercent || 0) / 100);
+  }, 0), [items]);
+  const close = () => { if (busy) return; setOpen(false); setError(''); };
+
+  const onFile = async (file) => {
+    if (!file) return;
+    setError(''); setBusy(true); setFileName(file.name);
+    try {
+      if (/\.(csv|xlsx|xls)$/i.test(file.name) || file.type.includes('spreadsheet') || file.type === 'text/csv') {
+        const data = await file.arrayBuffer();
+        const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        setItems(mapRows(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })));
+        setTab('review');
+        return;
+      }
+      if (!(file.type.startsWith('image/') || file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) {
+        throw new Error('Choose an invoice photo, PDF, CSV, or Excel spreadsheet.');
+      }
+      let upload = file;
+      let mimeType = file.type || 'application/pdf';
+      if (file.type.startsWith('image/')) { upload = await compressImage(file); mimeType = 'image/jpeg'; }
+      if (upload.size > 2_800_000) throw new Error('This file is too large to scan. Use a smaller PDF or a clearer compressed photo.');
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('The selected file could not be read.'));
+        reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+        reader.readAsDataURL(upload);
+      });
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error('Your sign-in session expired. Sign in again and retry.');
+      const response = await fetch(getApiUrl('/api/parse-purchase-bill'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ fileData: base64, mimeType, fileName: file.name }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'The bill could not be scanned. Try again.');
+      setBill((current) => ({
+        ...current, supplierName: result.supplierName || current.supplierName, supplierGstin: result.supplierGstin || current.supplierGstin,
+        invoiceNumber: result.invoiceNumber || current.invoiceNumber, invoiceDate: parseDate(result.invoiceDate) || current.invoiceDate,
+      }));
+      setSupplierId('');
+      setItems((result.items || []).map((item) => ({ ...emptyLine(), ...item, batch: item.batch || '', expiry: parseDate(item.expiry) })));
+      setTab('review');
+    } catch (caught) {
+      setError(caught.message || 'This bill could not be imported.');
+    } finally { setBusy(false); }
+  };
+
+  const updateItem = (index, key, value) => setItems((current) => current.map((item, position) => position === index ? { ...item, [key]: value } : item));
+  const addItem = () => setItems((current) => [...current, emptyLine()]);
+  const downloadSample = () => {
+    const csv = 'Medicine Name,Batch,Expiry,Qty,Free Qty,PTR/Rate,MRP,Discount %,GST %,HSN\nPARACETAMOL 650MG,BT2401,2027-12-31,10,1,12.5,20,5,12,30049099\n';
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    link.download = 'purchase-bill-sample.csv'; link.click(); URL.revokeObjectURL(link.href);
+  };
+
+  const confirmStock = async () => {
+    if (!user?.storeId || !user?.uid) return setError('Your store session is not ready. Sign in and try again.');
+    const selectedSupplier = suppliers.find((supplier) => supplier.id === supplierId)
+      || suppliers.find((supplier) => supplier.name?.trim().toLowerCase() === bill.supplierName.trim().toLowerCase());
+    if (!selectedSupplier && !bill.supplierName.trim()) return setError('Choose a supplier or enter the supplier name to create one.');
+    if (!bill.invoiceNumber.trim()) return setError('Enter the supplier invoice number before saving.');
+    const cleanItems = items.map((item) => ({
+      ...item, name: item.name.trim().toUpperCase(), batch: item.batch.trim().toUpperCase() || 'N/A',
+      qty: Number(item.qty) || 0, freeQty: Number(item.freeQty) || 0, ptr: Number(item.ptr) || 0, mrp: Number(item.mrp) || 0,
+      discountPercent: Number(item.discountPercent) || 0, gstPercent: Number(item.gstPercent) || 0,
+    }));
+    if (!cleanItems.length || cleanItems.some((item) => !item.name || item.qty < 0 || item.freeQty < 0 || item.qty + item.freeQty <= 0 || item.ptr < 0 || item.discountPercent < 0 || item.discountPercent > 100 || item.gstPercent < 0)) {
+      return setError('Check each medicine name, positive quantity, price, discount, and tax before saving.');
+    }
+    const grouped = new Map();
+    cleanItems.forEach((item) => {
+      const key = `${item.name}::${item.batch}`;
+      const group = grouped.get(key) || { ...item, qty: 0, freeQty: 0, weightedRate: 0, billedQty: 0 };
+      group.qty += item.qty; group.freeQty += item.freeQty; group.billedQty += item.qty;
+      group.weightedRate += item.qty * item.ptr * (1 - item.discountPercent / 100);
+      grouped.set(key, group);
+    });
+    const stockLines = [...grouped.values()];
+    if (stockLines.length > 450) return setError('This bill has too many unique items to save at once. Split it into smaller bills.');
+    setBusy(true); setError('');
+    try {
+      let supplier = selectedSupplier;
+      const batch = writeBatch(db);
+      if (!supplier) {
+        const supplierRef = doc(collection(storeCollection(user.storeId, 'suppliers')));
+        supplier = { id: supplierRef.id, name: bill.supplierName.trim(), gstin: bill.supplierGstin.trim() };
+        batch.set(supplierRef, { ...supplier, phone: '', address: '', createdAt: serverTimestamp() });
+      }
+      const inventoryRef = storeCollection(user.storeId, 'inventory');
+      const names = [...new Set(stockLines.map((line) => line.name))];
+      const inventorySnapshots = await Promise.all(Array.from({ length: Math.ceil(names.length / 30) }, (_, index) =>
+        getDocs(query(inventoryRef, where('name', 'in', names.slice(index * 30, (index + 1) * 30)))),
+      ));
+      const inventoryByKey = new Map();
+      inventorySnapshots.flatMap((snapshot) => snapshot.docs).forEach((entry) => {
+        const row = entry.data();
+        inventoryByKey.set(`${String(row.name || '').trim().toUpperCase()}::${String(row.batchNo || 'N/A').trim().toUpperCase() || 'N/A'}`, entry);
+      });
+      stockLines.forEach((line) => {
+        const existing = inventoryByKey.get(`${line.name}::${line.batch}`);
+        const ref = existing ? existing.ref : doc(collection(inventoryRef));
+        const billedRate = line.billedQty ? line.weightedRate / line.billedQty : Number(line.ptr || 0);
+        const payload = {
+          qty: (Number(existing?.data().qty) || 0) + line.qty + line.freeQty,
+          rate: billedRate, mrp: line.mrp, gstPercent: line.gstPercent, hsn: line.hsn,
+          expiryDate: line.expiry || existing?.data().expiryDate || '', updatedAt: serverTimestamp(),
+        };
+        if (existing) batch.update(ref, payload);
+        else batch.set(ref, { name: line.name, batchNo: line.batch, ...payload, createdAt: serverTimestamp() });
+      });
+      const purchaseRef = doc(collection(storeCollection(user.storeId, 'purchases')));
+      const normalizedBill = { ...bill, supplierId: supplier.id, supplierName: supplier.name, supplierGstin: bill.supplierGstin || supplier.gstin || '', invoiceNumber: bill.invoiceNumber.trim() };
+      batch.set(purchaseRef, {
+        billDetails: normalizedBill, items: cleanItems.map(({ ptr, batch, expiry, ...item }) => ({ ...item, rate: ptr, batchNo: batch, expiryDate: expiry })),
+        totals: { grandTotal: totals, taxableValue: cleanItems.reduce((sum, item) => sum + item.qty * item.ptr * (1 - item.discountPercent / 100), 0) },
+        paymentMode, createdBy: user.uid, createdAt: serverTimestamp(), source: 'bill-import', fileName,
+      });
+      if (paymentMode === 'Credit') {
+        batch.set(doc(collection(storeCollection(user.storeId, 'supplier_transactions'))), {
+          supplierId: supplier.id, supplierName: supplier.name, type: 'DEBIT', amount: totals,
+          description: `Purchase Bill: ${bill.invoiceNumber.trim()} (Credit)`, date: bill.invoiceDate, timestamp: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      showToast?.(`Purchase bill saved. ${stockLines.length} stock ${stockLines.length === 1 ? 'line' : 'lines'} updated.`);
+      setOpen(false); setItems([]); setFileName('');
+    } catch (caught) {
+      setError(readableFirebaseError(caught, 'Purchase could not be saved. No bill or stock changes were committed.'));
+    } finally { setBusy(false); }
+  };
+
+  if (!canEdit) return null;
+  return <>
+    <button type="button" onClick={() => { setOpen(true); setTab('scan'); setError(''); }} className="inline-flex items-center justify-center gap-2 rounded-xl border border-brand-sky/30 bg-brand-sky/10 px-4 py-2.5 text-sm font-bold text-brand-sky transition hover:bg-brand-sky/15">
+      <ScanLine size={17} /> Import Bill (Photo / CSV)
+    </button>
+    {open && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-0 backdrop-blur-sm sm:p-4" role="dialog" aria-modal="true" aria-labelledby="purchase-import-title">
+      <div className="flex max-h-dvh w-full max-w-7xl flex-col overflow-hidden border border-slate-700 bg-slate-950 text-slate-100 shadow-2xl sm:max-h-[94vh] sm:rounded-2xl">
+        <header className="flex items-center justify-between border-b border-white/10 bg-slate-900 px-4 py-4 sm:px-6">
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-sky">Purchases · Stock intake</p><h2 id="purchase-import-title" className="mt-1 text-xl font-black text-white">Import Purchase Bill</h2></div>
+          <button type="button" aria-label="Close import dialog" disabled={busy} onClick={close} className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white"><X size={20} /></button>
+        </header>
+        <div className="flex gap-1 border-b border-white/10 px-4 pt-3 sm:px-6" role="tablist" aria-label="Bill import method">
+          <button type="button" role="tab" aria-selected={tab === 'scan'} onClick={() => setTab('scan')} className={`flex items-center gap-2 rounded-t-lg px-4 py-3 text-sm font-bold ${tab === 'scan' ? 'border-b-2 border-brand-sky text-white' : 'text-slate-400 hover:text-white'}`}><Camera size={16} /> Scan Photo / PDF</button>
+          <button type="button" role="tab" aria-selected={tab === 'upload'} onClick={() => setTab('upload')} className={`flex items-center gap-2 rounded-t-lg px-4 py-3 text-sm font-bold ${tab === 'upload' ? 'border-b-2 border-brand-sky text-white' : 'text-slate-400 hover:text-white'}`}><FileSpreadsheet size={16} /> Upload CSV / Excel</button>
+        </div>
+        {tab !== 'review' ? <main className="flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="mx-auto max-w-3xl rounded-2xl border border-dashed border-slate-600 bg-slate-900/70 p-6 text-center sm:p-10">
+            {tab === 'scan' ? <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-brand-sky/10 text-brand-sky"><ScanLine size={26} /></div><h3 className="text-lg font-bold text-white">Scan a distributor invoice</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">Capture a clear photo or upload an image/PDF. Large photos are resized to 1600px before secure extraction.</p>
+              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = 'image/*'; pickerRef.current.capture = 'environment'; pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-sky px-5 font-bold text-slate-950 hover:brightness-110"><Camera size={18} /> Use camera</button><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = 'image/*,.pdf,application/pdf'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><Upload size={18} /> Upload photo or PDF</button></div>
+            </> : <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300"><FileSpreadsheet size={26} /></div><h3 className="text-lg font-bold text-white">Import a bill spreadsheet</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">CSV and Excel files are parsed on your device. We’ll map familiar headers to reviewable stock fields.</p><div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = '.csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 font-bold text-slate-950 hover:brightness-110"><Upload size={18} /> Choose CSV / Excel</button><button type="button" onClick={downloadSample} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><FileText size={17} /> Download Sample CSV</button></div><p className="mt-5 text-xs text-slate-500">Medicine Name, Batch, Expiry, Qty, Free Qty, PTR/Rate, MRP, Discount %, GST %, HSN</p></>}
+            <input ref={pickerRef} type="file" className="sr-only" onChange={(event) => { onFile(event.target.files?.[0]); event.target.value = ''; }} />
+          </div>
+          {busy && <p className="mt-4 flex items-center justify-center gap-2 text-sm text-brand-sky"><Loader2 className="animate-spin" size={17} /> {tab === 'scan' ? 'Reading and extracting invoice…' : 'Reading spreadsheet…'}</p>}
+        </main> : <main className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
+          <section className="grid gap-3 rounded-xl border border-white/10 bg-slate-900 p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="text-xs font-bold text-slate-400">Supplier<select value={supplierId} onChange={(event) => { const next = suppliers.find((supplier) => supplier.id === event.target.value); setSupplierId(event.target.value); if (next) setBill((current) => ({ ...current, supplierName: next.name, supplierGstin: next.gstin || current.supplierGstin })); }} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option value="">{bill.supplierName ? `Create: ${bill.supplierName}` : 'Choose or enter below'}</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
+            <label className="text-xs font-bold text-slate-400">Supplier name<input value={bill.supplierName} onChange={(event) => { setBill((current) => ({ ...current, supplierName: event.target.value })); setSupplierId(''); }} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" placeholder="Auto-create when saved" /></label>
+            <label className="text-xs font-bold text-slate-400">Invoice number<input value={bill.invoiceNumber} onChange={(event) => setBill((current) => ({ ...current, invoiceNumber: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
+            <label className="text-xs font-bold text-slate-400">Invoice date<input type="date" value={bill.invoiceDate} onChange={(event) => setBill((current) => ({ ...current, invoiceDate: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
+            <label className="text-xs font-bold text-slate-400 sm:col-span-2">Supplier GSTIN<input value={bill.supplierGstin} onChange={(event) => setBill((current) => ({ ...current, supplierGstin: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
+            <fieldset className="sm:col-span-2"><legend className="mb-1.5 text-xs font-bold text-slate-400">Payment mode</legend><div className="flex gap-2">{['Paid', 'Credit'].map((mode) => <button key={mode} type="button" aria-pressed={paymentMode === mode} onClick={() => setPaymentMode(mode)} className={`rounded-lg border px-4 py-2 text-sm font-bold ${paymentMode === mode ? 'border-brand-sky bg-brand-sky/10 text-brand-sky' : 'border-slate-700 text-slate-400'}`}>{mode === 'Credit' ? 'Credit / Udhaar' : 'Paid'}</button>)}</div></fieldset>
+          </section>
+          <section className="rounded-xl border border-white/10 bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-4"><div><h3 className="font-bold text-white">Review line items <span className="ml-1 text-xs font-medium text-slate-500">{items.length} rows</span></h3>{fileName && <p className="mt-1 text-xs text-slate-500">{fileName}</p>}</div><button type="button" onClick={addItem} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-sm font-bold text-brand-sky hover:bg-white/5"><Plus size={16} /> Add row</button></div>
+            {!items.length ? <p className="p-8 text-center text-sm text-slate-400">No bill items found. Add a row to enter the purchase manually.</p> : <><div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[1400px] text-left"><thead><tr>{fields.map(([, label]) => <th key={label} className="px-3 py-3 text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</th>)}<th className="px-3 py-3" /></tr></thead><tbody className="divide-y divide-white/5">{items.map((item, index) => <tr key={index}>{fields.map(([key, label]) => <td key={key} className="p-2"><input aria-label={`${label}, row ${index + 1}`} type={['qty', 'freeQty', 'ptr', 'mrp', 'discountPercent', 'gstPercent'].includes(key) ? 'number' : key === 'expiry' ? 'date' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="w-full min-w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white focus:border-brand-sky focus:outline-none" /></td>)}<td className="p-2"><button type="button" aria-label={`Delete row ${index + 1}`} onClick={() => setItems((current) => current.filter((_, position) => position !== index))} className="rounded-md p-2 text-rose-300 hover:bg-rose-400/10"><Trash2 size={16} /></button></td></tr>)}</tbody></table></div>
+              <div className="space-y-3 p-3 md:hidden">{items.map((item, index) => <article key={index} className="rounded-xl border border-slate-700 bg-slate-950 p-3"><div className="mb-3 flex items-center justify-between"><span className="text-xs font-bold uppercase tracking-wider text-brand-sky">Medicine {index + 1}</span><button type="button" aria-label={`Delete row ${index + 1}`} onClick={() => setItems((current) => current.filter((_, position) => position !== index))} className="p-2 text-rose-300"><Trash2 size={16} /></button></div><div className="grid grid-cols-2 gap-3">{fields.map(([key, label]) => <label key={key} className={`${key === 'name' ? 'col-span-2' : ''} text-[11px] font-bold text-slate-400`}>{label}<input aria-label={`${label}, row ${index + 1}`} type={['qty', 'freeQty', 'ptr', 'mrp', 'discountPercent', 'gstPercent'].includes(key) ? 'number' : key === 'expiry' ? 'date' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2.5 text-sm text-white focus:border-brand-sky focus:outline-none" /></label>)}</div></article>)}</div></>}
+          </section>
+        </main>}
+        {error && <p role="alert" className="mx-4 mb-3 rounded-lg border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200 sm:mx-6">{error}</p>}
+        {tab === 'review' && <footer className="flex flex-col-reverse gap-3 border-t border-white/10 bg-slate-900 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"><div><p className="text-xs font-bold uppercase tracking-wider text-slate-500">Estimated bill total</p><p className="text-2xl font-black text-white">{money(totals)}</p></div><div className="flex gap-2"><button type="button" disabled={busy} onClick={() => { setTab(fileName.match(/\.(csv|xlsx|xls)$/i) ? 'upload' : 'scan'); setItems([]); }} className="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-slate-300 hover:bg-white/5">Back</button><button type="button" disabled={busy || !items.length} onClick={confirmStock} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-black text-slate-950 hover:brightness-110 disabled:opacity-50 sm:flex-none">{busy ? <Loader2 className="animate-spin" size={17} /> : <Check size={17} />} {busy ? 'Saving stock…' : 'Confirm & Add to Stock'}</button></div></footer>}
+      </div>
+    </div>}
+  </>;
+}
