@@ -5,6 +5,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isSuperAdmin() {
+      return signedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'admin@mediveu.com';
+    }
+
     function memberPath(storeId, uid) {
       return /databases/$(database)/documents/stores/$(storeId)/members/$(uid);
     }
@@ -102,14 +108,15 @@ service cloud.firestore {
           && request.resource.data.migrationStatus == 'in_progress';
       }
 
-      allow get: if signedIn() && request.auth.uid == userId;
-      allow list: if signedIn() && request.auth.token.admin == true;
-      allow create: if signedIn()
+      allow get: if isSuperAdmin() || (signedIn() && request.auth.uid == userId);
+      allow list: if isSuperAdmin() || (signedIn() && request.auth.token.admin == true);
+      allow create: if isSuperAdmin() || (signedIn()
         && request.auth.uid == userId
         && validProfileFields()
         && request.resource.data.email == request.auth.token.email
-        && (ownerBootstrapProfile() || membershipAfterMatches(userId));
-      allow update: if (signedIn() && request.auth.token.admin == true
+        && (ownerBootstrapProfile() || membershipAfterMatches(userId)));
+      allow update: if isSuperAdmin()
+        || (signedIn() && request.auth.token.admin == true
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'plan', 'createdAt']))
         || (signedIn()
         && request.auth.uid == userId
@@ -118,39 +125,41 @@ service cloud.firestore {
           'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'pendingInvitationCode'
         ])
         && (ownerBootstrapProfile() || membershipAfterMatches(userId)));
-      allow delete: if false;
+      allow delete: if isSuperAdmin();
 
       match /payments/{paymentId} {
-        allow read: if signedIn() && request.auth.uid == userId;
-        allow write: if false;
+        allow read: if isSuperAdmin() || (signedIn() && request.auth.uid == userId);
+        allow write: if isSuperAdmin();
       }
 
       match /{legacyPath=**} {
-        allow read: if legacyReadAllowed(userId);
-        allow write: if legacyWriteAllowed(userId);
+        allow read: if isSuperAdmin() || legacyReadAllowed(userId);
+        allow write: if isSuperAdmin() || legacyWriteAllowed(userId);
       }
     }
 
     match /stores/{storeId} {
-      allow get: if isStoreMember(storeId)
+      allow get: if isSuperAdmin()
+        || isStoreMember(storeId)
         || (signedIn() && request.auth.token.admin == true)
         || (signedIn() && (storeId == request.auth.uid || resource.data.ownerUid == request.auth.uid));
-      allow list: if false;
-      allow create: if signedIn()
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() || (signedIn()
         && storeId == request.auth.uid
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.migrationStatus == 'in_progress'
         && request.resource.data.keys().hasOnly([
           'ownerUid', 'name', 'status', 'plan', 'subscriptionEndsAt', 'createdAt', 'migrationStatus'
-        ]);
-      allow update: if (signedIn() && request.auth.token.admin == true
+        ]));
+      allow update: if isSuperAdmin()
+        || (signedIn() && request.auth.token.admin == true
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['plan', 'status', 'createdAt']))
         || (migrationOwner(storeId)
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'migrationStatus', 'migrationError', 'migrationFailedAt', 'migratedAt'
         ]));
-      allow delete: if false;
+      allow delete: if isSuperAdmin();
 
       match /members/{memberId} {
         function canCreateOwnerMembership() {
@@ -353,7 +362,19 @@ service cloud.firestore {
     }
 
     match /admin/{document=**} {
-      allow read, write: if signedIn() && request.auth.token.admin == true;
+      allow read, write: if isSuperAdmin() || (signedIn() && request.auth.token.admin == true);
+    }
+
+    match /users/{userId}/{nestedDocument=**} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /stores/{storeId}/{nestedDocument=**} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    match /subscriptions/{document=**} {
+      allow read, write: if isSuperAdmin();
     }
 
     match /storeInvitations/{invitationId} {

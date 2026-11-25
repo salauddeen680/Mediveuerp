@@ -1,22 +1,38 @@
 import React, { useState } from 'react';
+import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { Shield, AlertTriangle, ArrowRight } from 'lucide-react';
+import { auth } from '../firebase';
 import { Button, Card, Field, BrandMark } from './ui';
 
 const ADMIN_EMAIL = 'admin@mediveu.com';
-const ADMIN_PASSWORD = 'mediveu@2006';
 
-export default function AdminLogin({ onLogin, navigate }) {
+export default function AdminLogin({ navigate }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    if (email.trim().toLowerCase() === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
-      setError('');
-      onLogin(true);
-    } else {
-      setError('Invalid admin ID or password');
+    setError('');
+    if (email.trim().toLowerCase() !== ADMIN_EMAIL) {
+      setError('Sign in with the configured Super Admin email address.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      if (credential.user.email?.toLowerCase() !== ADMIN_EMAIL) {
+        await signOut(auth);
+        setError('This Firebase account is not authorized for Super Admin access.');
+        return;
+      }
+    } catch (authError) {
+      setError(authError.code === 'auth/invalid-credential'
+        ? 'The email or password is incorrect.'
+        : authError.message || 'Could not sign in. Please try again.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -37,7 +53,7 @@ export default function AdminLogin({ onLogin, navigate }) {
               <AlertTriangle size={16} /> {error}
             </div>
           )}
-          <Button type="submit" className="w-full">Authenticate <ArrowRight size={16} /></Button>
+          <Button type="submit" className="w-full" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in'} <ArrowRight size={16} /></Button>
           <button type="button" onClick={() => navigate('public', 'home')} className="w-full text-slate-500 text-sm hover:text-slate-300">
             Back to website
           </button>
