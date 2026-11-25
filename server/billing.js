@@ -74,6 +74,16 @@ export async function authenticate(req) {
   return decoded.uid;
 }
 
+export async function authenticateSuperAdmin(req) {
+  const token = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) throw Object.assign(new Error('Sign in with the Super Admin Firebase account to continue.'), { statusCode: 401 });
+  const decoded = await (await import('firebase-admin/auth')).getAuth(firebaseApp).verifyIdToken(token);
+  if (String(decoded.email || '').toLowerCase() !== 'admin@mediveu.com') {
+    throw Object.assign(new Error('This Firebase account is not authorized for Super Admin access.'), { statusCode: 403 });
+  }
+  return decoded;
+}
+
 export function razorpay() {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;

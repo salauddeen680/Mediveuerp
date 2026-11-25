@@ -1,12 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { Shield, Users, CreditCard, Activity, LogOut, CheckCircle, AlertTriangle, Search, Lock, Unlock, RefreshCw, Save, Edit, X } from 'lucide-react';
-import { db } from '../firebase';
-// 🔥 updateDoc hata kar setDoc use kiya hai taaki error na aaye
-import { collection, getDocs, doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
+import { auth, db } from '../firebase';
+import { collection, doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
+
+async function sendAdminRequest(endpoint, payload) {
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.email?.toLowerCase() !== 'admin@mediveu.com') {
+    throw new Error('Sign in with the Super Admin Firebase account before making changes.');
+  }
+  const token = await currentUser.getIdToken();
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'The server could not complete this admin request.');
+  return result;
+}
 
 import logo from '../logo.webp';
 
-export default function AdminPanel({ navigate }) {
+export default function AdminPanel({ navigate, showToast }) {
   const [tenants, setTenants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -30,9 +45,7 @@ export default function AdminPanel({ navigate }) {
       const configRef = doc(db, 'admin', 'config');
       const configSnap = await getDoc(configRef);
       if (configSnap.exists()) {
-        setGlobalUserLimit(configSnap.data().userLimit || 50);
-      } else {
-        await setDoc(configRef, { userLimit: 50 }); 
+        setGlobalUserLimit(configSnap.data().userLimit ?? 50);
       }
     } catch (error) {
       console.error("Config fetch error:", error);
@@ -41,11 +54,13 @@ export default function AdminPanel({ navigate }) {
 
   const saveLimitToDb = async () => {
     try {
-      await setDoc(doc(db, 'admin', 'config'), { userLimit: globalUserLimit }, { merge: true });
-      alert("Success: Server capacity limit saved permanently!");
+      setActionLoading('limit');
+      await sendAdminRequest('/api/admin/update-limit', { userLimit: globalUserLimit });
+      showToast('Server capacity limit saved.');
     } catch (error) {
-      // 🔥 Yahan Asli error message dikhega
-      alert(`Error: Failed to save limit. Firebase says: ${error.message}`);
+      showToast(`Failed to save the limit: ${error.message}`, 'error');
+    } finally {
+      setActionLoading(null);
     }
   };
 
@@ -148,7 +163,7 @@ export default function AdminPanel({ navigate }) {
     } catch (error) {
       console.error("Error updating status:", error);
       // 🔥 Yahan Asli error message dikhega
-      alert(`Failed to update store status. Firebase says: ${error.message}`);
+      showToast(`Failed to update store status: ${error.message}`, 'error');
     } finally {
       setActionLoading(null);
     }
@@ -170,30 +185,19 @@ export default function AdminPanel({ navigate }) {
   const saveUpdatedPlan = async () => {
     if (!currentEditUser) return;
     try {
-      let finalPlan = newPlanValue;
-      
-      if (newPlanValue === 'Custom Days') {
-        if (!customDays || Number(customDays) <= 0) {
-          alert("Please enter a valid number of days!");
-          return;
-        }
-        finalPlan = `Custom Plan (${customDays} Days)`;
-      }
-
-      const planStart = Date.now();
-      const userRef = doc(db, 'users', currentEditUser.id);
-      const storeRef = doc(db, 'stores', currentEditUser.id);
-      await Promise.all([
-        setDoc(userRef, { plan: finalPlan, createdAt: planStart, status: 'Active' }, { merge: true }),
-        setDoc(storeRef, { plan: finalPlan, createdAt: planStart, status: 'Active' }, { merge: true }),
-      ]);
-      
+      setActionLoading(currentEditUser.id);
+      await sendAdminRequest('/api/admin/update-plan', {
+        userId: currentEditUser.id,
+        plan: newPlanValue,
+        customDays: newPlanValue === 'Custom Days' ? Number(customDays) : null,
+      });
       setShowPlanModal(false);
-      alert(`Plan successfully updated to ${finalPlan} for ${currentEditUser.storeName}`);
+      showToast(`Plan updated to ${newPlanValue === 'Custom Days' ? `Custom Plan (${customDays} Days)` : newPlanValue} for ${currentEditUser.storeName}.`);
     } catch (error) {
-      console.error("Error updating plan:", error);
-      // 🔥 Yahan Asli error message dikhega
-      alert(`Failed to update the plan. Error: ${error.message}`);
+      console.error('Error updating plan:', error);
+      showToast(`Failed to update the plan: ${error.message}`, 'error');
+    } finally {
+      setActionLoading(null);
     }
   };
 
@@ -274,8 +278,8 @@ export default function AdminPanel({ navigate }) {
           </div>
           <div className="flex items-center gap-2">
             <input type="number" value={globalUserLimit} onChange={(e) => setGlobalUserLimit(Number(e.target.value))} className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white text-center focus:outline-none focus:border-red-500"/>
-            <button onClick={saveLimitToDb} className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1 cursor-pointer shadow-md">
-              <Save size={14} /> Save Limit
+            <button onClick={saveLimitToDb} disabled={actionLoading === 'limit'} className="bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1 cursor-pointer shadow-md">
+              <Save size={14} /> {actionLoading === 'limit' ? 'Saving…' : 'Save Limit'}
             </button>
             <span className="ml-2 text-xs bg-red-500/10 text-red-400 px-3 py-1.5 rounded-lg border border-red-500/20 font-medium">
               {tenants.length >= globalUserLimit ? 'Limit Reached' : 'Capacity Safe'}
@@ -407,8 +411,8 @@ export default function AdminPanel({ navigate }) {
                 </div>
               )}
 
-              <button onClick={saveUpdatedPlan} className="w-full mt-4 bg-teal-500 hover:bg-teal-600 text-white font-bold py-2.5 rounded-lg transition-colors cursor-pointer shadow-lg">
-                Save Updated Plan
+              <button onClick={saveUpdatedPlan} disabled={actionLoading === currentEditUser.id} className="w-full mt-4 bg-teal-500 hover:bg-teal-600 disabled:opacity-60 text-white font-bold py-2.5 rounded-lg transition-colors cursor-pointer shadow-lg">
+                {actionLoading === currentEditUser.id ? 'Saving…' : 'Save Updated Plan'}
               </button>
             </div>
           </div>

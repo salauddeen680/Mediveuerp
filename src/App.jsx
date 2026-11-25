@@ -42,7 +42,6 @@ function AuthenticatedApp() {
   const [view, setView] = useState(isAdminRoute() ? 'admin' : 'public');
   const [path, setPath] = useState('home');
   const [toast, setToast] = useState(null);
-  const [isAdminAuth, setIsAdminAuth] = useState(() => sessionStore.getItem('mediveu-admin') === '1');
   const [siteView, setSiteView] = useState(() => sessionStore.getItem('mediveu-site-view') === 'desktop' ? 'desktop' : 'mobile');
   const [showViewToggle, setShowViewToggle] = useState(() => {
     const preference = persistentStore.getItem('mediveu-view-toggle');
@@ -242,10 +241,6 @@ function AuthenticatedApp() {
     if (nextPath) setPath(nextPath === 'pos' ? 'billing' : nextPath);
     const url = v === 'admin' ? '/admin' : '/';
     if (window.location.pathname !== url) window.history.pushState({}, '', url);
-    if (v !== 'admin') {
-      setIsAdminAuth(false);
-      sessionStore.removeItem('mediveu-admin');
-    }
     window.scrollTo(0, 0);
   }, []);
 
@@ -263,7 +258,7 @@ function AuthenticatedApp() {
   }, [navigate, showToast]);
 
   useEffect(() => {
-    const canReadSuppliers = membership?.role === 'owner' || membership?.role === 'accountant' || permissionsFor(membership).canManageKhata || permissionsFor(membership).canAddOrImportStock;
+    const canReadSuppliers = !!membership && (membership.role === 'owner' || membership.role === 'accountant' || permissionsFor(membership).canManageKhata || permissionsFor(membership).canAddOrImportStock);
     if (!user || view !== 'tenant' || !userDoc?.storeId || !membership || !canReadSuppliers) {
       setSuppliers([]);
       return undefined;
@@ -299,11 +294,6 @@ function AuthenticatedApp() {
     };
   }, [userDoc, storeData, membership, settings, user]);
 
-  const handleAdminLogin = (ok) => {
-    setIsAdminAuth(ok);
-    if (ok) sessionStore.setItem('mediveu-admin', '1');
-  };
-
   const switchSiteView = () => setSiteView((current) => current === 'mobile' ? 'desktop' : 'mobile');
   const ViewIcon = siteView === 'mobile' ? Monitor : Smartphone;
 
@@ -329,7 +319,12 @@ function AuthenticatedApp() {
       </main>
     );
   } else if (view === 'admin') {
-    content = isAdminAuth ? <AdminPanel navigate={navigate} /> : <AdminLogin onLogin={handleAdminLogin} navigate={navigate} />;
+    const isSuperAdmin = user?.email?.toLowerCase() === 'admin@mediveu.com';
+    content = !authReady
+      ? <FullScreenLoader />
+      : isSuperAdmin
+        ? <AdminPanel navigate={navigate} showToast={showToast} />
+        : <AdminLogin navigate={navigate} />;
   } else if (!authReady || (user && view === 'tenant' && (!userDoc || !membership) && !storeSetupError)) {
     content = <FullScreenLoader />;
   } else if (view === 'tenant' && user && accessBlocked === 'disabled') {
