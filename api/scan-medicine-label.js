@@ -1,4 +1,5 @@
 import { authenticate, handleCors, handleError, method, respond } from '../server/billing.js';
+import { generateGeminiJson } from '../server/gemini.js';
 
 const schema = {
   type: 'OBJECT',
@@ -19,22 +20,14 @@ export default async function handler(req, res) {
     const { fileData, mimeType } = req.body || {};
     if (typeof fileData !== 'string' || !fileData || fileData.length > 1_700_000) return respond(res, 400, { error: 'Choose a clear photo smaller than 1.2 MB.' });
     if (mimeType !== 'image/jpeg') return respond(res, 400, { error: 'The label photo could not be prepared. Select another image.' });
-    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [
-          { text: 'Read this Indian medicine pack or label. Extract only printed facts, never guess. Return barcode digits exactly when legible, dates as MM/YYYY, and numeric MRP without currency symbols. Leave unreadable fields empty; use 0 only when MRP is unreadable.' },
-          { inlineData: { mimeType: 'image/jpeg', data: fileData } },
-        ] }],
-        generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0 },
-      }),
+    const parsed = await generateGeminiJson({
+      apiKey: process.env.GEMINI_API_KEY,
+      contents: [{ role: 'user', parts: [
+        { text: 'Read this Indian medicine pack or label. Extract only printed facts, never guess. Return barcode digits exactly when legible, dates as MM/YYYY, and numeric MRP without currency symbols. Leave unreadable fields empty; use 0 only when MRP is unreadable.' },
+        { inlineData: { mimeType: 'image/jpeg', data: fileData } },
+      ] }],
+      schema,
     });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) return respond(res, response.status === 429 ? 503 : 502, { error: response.status === 429 ? 'Label scanning is busy. Please try again shortly.' : 'The label could not be read. Try a sharper, well-lit photo.' });
-    const text = result.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('');
-    if (!text) return respond(res, 422, { error: 'No medicine details could be read. Try a clearer photo.' });
-    let parsed;
-    try { parsed = JSON.parse(text); } catch { return respond(res, 422, { error: 'The label details could not be interpreted. Try another photo.' }); }
     return respond(res, 200, {
       name: String(parsed.name || '').slice(0, 160), manufacturer: String(parsed.manufacturer || '').slice(0, 160), barcode: String(parsed.barcode || '').replace(/\D/g, '').slice(0, 32),
       packSize: String(parsed.packSize || '').slice(0, 80), composition: String(parsed.composition || '').slice(0, 300), mrp: Number(parsed.mrp) || 0,

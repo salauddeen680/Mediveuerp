@@ -6,6 +6,7 @@ import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert, ScanL
 import { readableFirebaseError } from '../lib/firebaseError';
 import BarcodeScanner from './BarcodeScanner';
 import ImportPurchaseBill from './ImportPurchaseBill';
+import RecordExportButtons from './RecordExportButtons';
 import { getApiUrl } from '../lib/api';
 import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
 
@@ -262,6 +263,8 @@ export default function Inventory({ user, canEdit = true, canDeleteOrAdjust = fa
               onChange={e => setSearchTerm(e.target.value)}
             />
           </div>
+          <RecordExportButtons user={user} type="inventory" canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} showToast={showToast} />
+          <RecordExportButtons user={user} type="purchases" canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} showToast={showToast} />
           {canEdit && <ImportPurchaseBill user={user} showToast={showToast} canEdit={canEdit} canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} canManageKhata={user?.permissions?.canManageKhata === true || user?.role === 'owner'} />}
           {canEdit && <button
             onClick={() => { setEditItemId(null); setFormData({ name: '', barcode: '', manufacturer: '', packSize: '', composition: '', mfgDate: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 }); setShowModal(true); }}

@@ -2,8 +2,16 @@ import { Capacitor } from '@capacitor/core';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 
 export async function compressImage(file) {
+  let imageSource = file;
+  if (file.type === 'image/heic' || /\.heic$/i.test(file.name || '')) {
+    try {
+      const { default: convertHeic } = await import('heic2any');
+      const converted = await convertHeic({ blob: file, toType: 'image/jpeg', quality: 0.85 });
+      imageSource = Array.isArray(converted) ? converted[0] : converted;
+    } catch { throw new Error('This HEIC photo could not be converted. Try exporting it as JPG.'); }
+  }
   let bitmap;
-  try { bitmap = await createImageBitmap(file); } catch { throw new Error('This image format could not be opened. Try a JPG or PNG photo.'); }
+  try { bitmap = await createImageBitmap(imageSource); } catch { throw new Error('This image format could not be opened. Try a JPG or PNG photo.'); }
   const scale = Math.min(1, 1400 / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));

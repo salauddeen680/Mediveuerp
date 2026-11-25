@@ -13,6 +13,7 @@ import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, DOC
 import { formatMoney, todayISO, toNumber } from '../../lib/format';
 import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
+import ShareSheet from './ShareSheet';
 
 const PAYMENT_MODES = ['Cash', 'UPI', 'Card', 'Credit'];
 
@@ -64,6 +65,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [mobileTab, setMobileTab] = useState('edit');
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewZoom, setPreviewZoom] = useState(1);
+  const [shareData, setShareData] = useState(null);
   const [billingMode, setBillingMode] = useState('manual');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState('');
@@ -437,8 +439,11 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     if (!paperRef.current) return;
     setBusy('share');
     const text = `${documentLabel(invoice.docType)} ${invoice.invoiceNumber} from ${general.storeName || 'our store'}\nAmount: ${formatMoney(totals.grandTotal)}\nDate: ${invoice.date}\nThank you for your business!`;
-    await shareInvoice(paperRef.current, fileName, { phone: buyer.phone, text });
-    setBusy('');
+    try {
+      await shareInvoice(paperRef.current, fileName, { text, onFallback: setShareData });
+    } catch (error) {
+      if (error?.name !== 'AbortError') showToast(error.message || 'Could not share invoice.', 'error');
+    } finally { setBusy(''); }
   };
 
   const latest = useRef({});
@@ -649,6 +654,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
       <TemplatePicker isOpen={pickerOpen} onClose={() => setPickerOpen(false)} value={templateId} onChange={setTemplateId}
         accent={accent} onAccentChange={setAccent} sampleDoc={sampleDoc} />
+      <ShareSheet file={shareData?.file} fileName={shareData?.fileName} text={shareData?.text} onClose={() => setShareData(null)} showToast={showToast} />
     </div>
   );
 }

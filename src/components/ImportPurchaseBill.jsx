@@ -7,14 +7,18 @@ import { auth, db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
 import { getApiUrl } from '../lib/api';
 import { readableFirebaseError } from '../lib/firebaseError';
+import BillCameraCapture from './BillCameraCapture';
 
-const emptyLine = () => ({ name: '', batch: '', expiry: '', qty: 0, freeQty: 0, ptr: 0, mrp: 0, discountPercent: 0, gstPercent: 12, hsn: '' });
+const emptyLine = () => ({ name: '', manufacturer: '', composition: '', batch: '', expiry: '', qty: 0, freeQty: 0, ptr: 0, mrp: 0, discountPercent: 0, gstPercent: 12, hsn: '', lineTotal: 0 });
 const fields = [
-  ['name', 'Medicine name'], ['batch', 'Batch'], ['expiry', 'Expiry'], ['qty', 'Qty'], ['freeQty', 'Free qty'],
-  ['ptr', 'PTR / Rate'], ['mrp', 'MRP'], ['discountPercent', 'Discount %'], ['gstPercent', 'GST %'], ['hsn', 'HSN'],
+  ['name', 'Medicine name'], ['manufacturer', 'Company / Manufacturer'], ['composition', 'Salt / Composition'], ['hsn', 'HSN'],
+  ['batch', 'Batch'], ['expiry', 'Expiry'], ['qty', 'Qty'], ['freeQty', 'Free qty'], ['ptr', 'PTR / Rate'], ['mrp', 'MRP'],
+  ['discountPercent', 'Discount %'], ['gstPercent', 'GST %'], ['lineTotal', 'Line total'],
 ];
 const aliases = {
   name: ['medicine name', 'medicine', 'product name', 'item name', 'item', 'product', 'drug name', 'particulars', 'description', 'brand', 'material', 'item description', 'product description', 'medicine description', 'stock name'],
+  manufacturer: ['manufacturer', 'company', 'company name', 'manufacturer name', 'mfr', 'brand company'], composition: ['salt', 'composition', 'salt composition', 'generic name', 'molecule'],
+  lineTotal: ['line total', 'amount', 'net amount', 'total amount', 'item total', 'value'],
   batch: ['batch', 'batch no', 'batch number', 'b no', 'b no.', 'lot', 'lot no', 'lot number'], expiry: ['expiry', 'expiry date', 'exp date', 'exp', 'exp date', 'expiry month'],
   qty: ['qty', 'quantity', 'purchase qty', 'units', 'pack', 'pcs', 'piece', 'strip', 'sale qty', 'received qty'], 'freeQty': ['free qty', 'free', 'scheme qty', 'bonus qty', 'sch', 'scheme', 'free units'],
   ptr: ['ptr', 'ptr rate', 'rate', 'purchase rate', 'purchase price', 'price', 'taxable rate', 'p rate', 'p.rate', 'cost', 'cost price', 'unit rate'], mrp: ['mrp', 'retail price', 'maximum retail price'],
@@ -28,6 +32,12 @@ const parseDate = (value) => {
   }
   const raw = String(value || '').trim();
   if (!raw) return '';
+  const monthYear = raw.match(/^(\d{1,2})[./-](\d{2}|\d{4})$/);
+  if (monthYear) {
+    const month = Number(monthYear[1]);
+    const year = Number(monthYear[2].length === 2 ? `20${monthYear[2]}` : monthYear[2]);
+    if (month >= 1 && month <= 12) return `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+  }
   const match = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
   if (match) return `${match[3].length === 2 ? `20${match[3]}` : match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`;
   const date = new Date(raw);
@@ -47,15 +57,36 @@ function findHeaderRow(rows) {
   return best;
 }
 
+function extractSheetHeader(rows) {
+  const aliasesByField = {
+    supplierName: ['supplier name', 'distributor name', 'vendor name'], supplierGstin: ['supplier gstin', 'vendor gstin', 'gstin'],
+    invoiceNumber: ['invoice number', 'invoice no', 'bill number', 'bill no'], invoiceDate: ['invoice date', 'bill date'],
+  };
+  const found = {};
+  rows.slice(0, 25).forEach((row) => row.forEach((cell, index) => {
+    const raw = String(cell ?? '').trim();
+    const normalized = normalizeHeader(raw.replace(/:.*/, ''));
+    Object.entries(aliasesByField).forEach(([field, aliases]) => {
+      if (found[field]) return;
+      if (aliases.some((alias) => normalized === normalizeHeader(alias))) {
+        found[field] = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1).trim() : String(row[index + 1] ?? '').trim();
+      }
+    });
+  }));
+  return found;
+}
+
 function mapRows(rows, mapping, headerIndex = 0) {
   return rows.slice(headerIndex + 1).filter((row) => row.some((cell) => String(cell ?? '').trim())).map((row) => {
     const value = (key) => mapping[key] < 0 ? '' : row[mapping[key]] ?? '';
     return {
-      ...emptyLine(), name: String(value('name')).trim(), batch: String(value('batch')).trim(), expiry: parseDate(value('expiry')),
+      ...emptyLine(), name: String(value('name')).trim(), manufacturer: String(value('manufacturer')).trim(), composition: String(value('composition')).trim(),
+      batch: String(value('batch')).trim(), expiry: parseDate(value('expiry')),
       qty: Number(String(value('qty')).replace(/,/g, '')) || 0, freeQty: Number(String(value('freeQty')).replace(/,/g, '')) || 0,
       ptr: Number(String(value('ptr')).replace(/[₹,]/g, '')) || 0, mrp: Number(String(value('mrp')).replace(/[₹,]/g, '')) || 0,
       discountPercent: Number(String(value('discountPercent')).replace(/[%,]/g, '')) || 0,
       gstPercent: Number(String(value('gstPercent')).replace(/[%,]/g, '')) || 0, hsn: String(value('hsn')).trim(),
+      lineTotal: Number(String(value('lineTotal')).replace(/[₹,]/g, '')) || 0,
     };
   }).filter((item) => item.name);
 }
@@ -84,6 +115,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
   const [sheetRows, setSheetRows] = useState([]);
   const [columnMapping, setColumnMapping] = useState(null);
   const [headerIndex, setHeaderIndex] = useState(0);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const pickerRef = useRef(null);
 
   useEffect(() => {
@@ -132,6 +164,14 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
         if (rows.length < 2) throw new Error('The spreadsheet needs a header row and at least one medicine row.');
         const detected = findHeaderRow(rows);
         const mapping = detected.mapping || Object.fromEntries(fields.map(([key]) => [key, -1]));
+        const sheetHeader = extractSheetHeader(rows);
+        setBill((current) => ({
+          ...current,
+          supplierName: sheetHeader.supplierName || current.supplierName,
+          supplierGstin: sheetHeader.supplierGstin || current.supplierGstin,
+          invoiceNumber: sheetHeader.invoiceNumber || current.invoiceNumber,
+          invoiceDate: parseDate(sheetHeader.invoiceDate) || current.invoiceDate,
+        }));
         setSheetRows(rows); setHeaderIndex(detected.index); setColumnMapping(mapping);
         if (mapping.name < 0) { setTab('mapper'); return; }
         const parsed = mapRows(rows, mapping, detected.index);
@@ -241,6 +281,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
         const payload = {
           qty: (Number(existing?.data().qty) || 0) + line.qty + line.freeQty,
           rate: billedRate, mrp: line.mrp, gstPercent: line.gstPercent, hsn: line.hsn,
+          manufacturer: line.manufacturer || existing?.data().manufacturer || '', composition: line.composition || existing?.data().composition || '',
           expiryDate: line.expiry || existing?.data().expiryDate || '', updatedAt: serverTimestamp(),
         };
         if (existing) batch.update(ref, payload);
@@ -291,8 +332,8 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
           <div className="flex flex-wrap gap-3"><button type="button" disabled={busy || columnMapping?.name < 0} onClick={applyColumnMapping} className="rounded-xl bg-emerald-400 px-5 py-3 font-bold text-slate-950 disabled:opacity-50">Import mapped columns</button><button type="button" disabled={busy} onClick={extractSheetWithAI} className="rounded-xl border border-brand-sky/40 px-5 py-3 font-bold text-brand-sky disabled:opacity-50">{busy ? 'Extracting…' : 'Extract with AI'}</button><button type="button" onClick={() => setTab('upload')} className="rounded-xl border border-slate-700 px-5 py-3 font-bold text-slate-300">Choose another file</button></div>
         </main> : tab !== 'review' ? <main className="flex-1 overflow-y-auto p-4 sm:p-6">
           <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onFile(event.dataTransfer.files?.[0]); }} className="mx-auto max-w-3xl rounded-2xl border border-dashed border-slate-600 bg-slate-900/70 p-6 text-center sm:p-10">
-            {tab === 'scan' ? <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-brand-sky/10 text-brand-sky"><ScanLine size={26} /></div><h3 className="text-lg font-bold text-white">Scan a distributor invoice</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">Capture a clear photo or upload an image/PDF. Large photos are resized to 1600px before secure extraction.</p>
-              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => openNativePicker(CameraSource.CAMERA)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-sky px-5 font-bold text-slate-950 hover:brightness-110"><Camera size={18} /> Use camera</button><button type="button" onClick={() => openNativePicker(CameraSource.PHOTOS)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><Upload size={18} /> Choose from gallery</button></div>
+            {tab === 'scan' ? <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-brand-sky/10 text-brand-sky"><ScanLine size={26} /></div><h3 className="text-lg font-bold text-white">Scan a distributor invoice</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">Capture a clear photo or browse any image, PDF, spreadsheet, or text bill. Photos are compressed to a 1400px JPEG under 1.2 MB before secure extraction.</p>
+              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => setCameraOpen(true)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-sky px-5 font-bold text-slate-950 hover:brightness-110"><Camera size={18} /> Use camera</button><button type="button" onClick={() => openNativePicker(CameraSource.PHOTOS)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><Upload size={18} /> Choose photo</button><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = '.jpg,.jpeg,.png,.webp,.heic,.pdf,.csv,.xlsx,.xls,.tsv,.txt,image/*,application/pdf,text/*'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><FileText size={18} /> Browse files</button></div>
             </> : <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300"><FileSpreadsheet size={26} /></div><h3 className="text-lg font-bold text-white">Import a bill spreadsheet</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">CSV and Excel files are parsed on your device. We’ll map familiar headers to reviewable stock fields.</p><div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = '.jpg,.jpeg,.png,.webp,.heic,.pdf,.csv,.xlsx,.xls,.tsv,.txt,image/*,application/pdf,text/csv'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 font-bold text-slate-950 hover:brightness-110"><Upload size={18} /> Choose a bill file</button><button type="button" onClick={downloadSample} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><FileText size={17} /> Download Sample CSV</button></div><p className="mt-5 text-xs text-slate-500">Medicine Name, Batch, Expiry, Qty, Free Qty, PTR/Rate, MRP, Discount %, GST %, HSN</p></>}
             <input ref={pickerRef} type="file" className="sr-only" onChange={(event) => { onFile(event.target.files?.[0]); event.target.value = ''; }} />
           </div>
@@ -316,5 +357,6 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
         {tab === 'review' && <footer className="flex flex-col-reverse gap-3 border-t border-white/10 bg-slate-900 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"><div><p className="text-xs font-bold uppercase tracking-wider text-slate-500">Estimated bill total</p><p className="text-2xl font-black text-white">{money(totals)}</p></div><div className="flex gap-2"><button type="button" disabled={busy} onClick={() => { setTab(fileName.match(/\.(csv|xlsx|xls|tsv|txt)$/i) ? 'upload' : 'scan'); setItems([]); }} className="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-slate-300 hover:bg-white/5">Back</button><button type="button" disabled={busy || !items.length} onClick={confirmStock} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-black text-slate-950 hover:brightness-110 disabled:opacity-50 sm:flex-none">{busy ? <Loader2 className="animate-spin" size={17} /> : <Check size={17} />} {busy ? 'Saving stock…' : 'Confirm & Add to Stock'}</button></div></footer>}
       </div>
     </div>}
+    {cameraOpen && <BillCameraCapture onCapture={(file) => { setCameraOpen(false); onFile(file); }} onClose={() => setCameraOpen(false)} />}
   </>;
 }
