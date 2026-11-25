@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { Eye, Monitor, Smartphone, X } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db, firebaseConfigError } from './firebase';
 import { storeCollection, storeDocument } from './lib/storeAccess';
@@ -46,6 +47,7 @@ function AuthenticatedApp() {
     if (legacyPreference === 'hidden') persistentStore.setItem('mediveu-view-toggle', 'hidden');
     return legacyPreference !== 'hidden';
   });
+  const isNativeApp = Capacitor.isNativePlatform();
 
   const [userDoc, setUserDoc] = useState(null);
   const [storeData, setStoreData] = useState(null);
@@ -300,7 +302,7 @@ function AuthenticatedApp() {
         showToast={showToast}
         onLogout={handleLogout}
         data={{ inventory, bills, customers, suppliers }}
-        showViewToggle={showViewToggle}
+        showViewToggle={isNativeApp && showViewToggle}
         siteView={siteView}
         onSwitchSiteView={switchSiteView}
         onHideViewToggle={() => { persistentStore.setItem('mediveu-view-toggle', 'hidden'); setShowViewToggle(false); }}
@@ -314,7 +316,7 @@ function AuthenticatedApp() {
   return (
     <>
       <Suspense fallback={<FullScreenLoader />}>{content}</Suspense>
-      {showViewToggle && view !== 'tenant' && (
+      {isNativeApp && showViewToggle && view !== 'tenant' && (
         <div className={`view-mode-toggle no-print ${view === 'public' ? 'view-mode-toggle-public' : ''}`}>
           <button className="view-mode-toggle-action" type="button" onClick={switchSiteView}
             aria-label={`Switch to ${siteView === 'mobile' ? 'Desktop Site View' : 'Mobile View'}`}>
@@ -326,7 +328,7 @@ function AuthenticatedApp() {
           </button>
         </div>
       )}
-      {!showViewToggle && <button type="button" className="view-mode-restore no-print" onClick={() => { persistentStore.removeItem('mediveu-view-toggle'); sessionStore.removeItem('mediveu-view-toggle'); setShowViewToggle(true); }} aria-label="Restore view switcher" title="Restore view switcher"><Eye size={16} aria-hidden="true" /><span>View</span></button>}
+      {isNativeApp && !showViewToggle && <button type="button" className="view-mode-restore no-print" onClick={() => { persistentStore.removeItem('mediveu-view-toggle'); sessionStore.removeItem('mediveu-view-toggle'); setShowViewToggle(true); }} aria-label="Restore view switcher" title="Restore view switcher"><Eye size={16} aria-hidden="true" /><span>View</span></button>}
       {toast && <Toast key={toast.key} message={toast.message} type={toast.type} onClose={closeToast} />}
     </>
   );

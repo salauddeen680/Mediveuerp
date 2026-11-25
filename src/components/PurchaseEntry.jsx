@@ -17,13 +17,14 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
   const [billDetails, setBillDetails] = useState({
     supplierId: preSelectedSupplier?.id || '',
     supplierName: preSelectedSupplier?.name || '',
+    supplierGstin: preSelectedSupplier?.gstin || '',
     invoiceNumber: '',
     invoiceDate: new Date().toISOString().split('T')[0],
   });
 
   // Items State
   const [items, setItems] = useState([
-    { id: 1, name: '', batchNo: '', expiryDate: '', qty: 0, rate: 0, mrp: 0, gstPercent: 12 }
+    { id: 1, name: '', batchNo: '', expiryDate: '', qty: 1, rate: 0, mrp: 0, freeQty: 0, hsn: '', salt: '', gstPercent: 12 }
   ]);
 
   const [totals, setTotals] = useState({
@@ -71,27 +72,31 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
     setItems(newItems);
   };
 
-  const addRow = () => setItems([...items, { id: Date.now(), name: '', batchNo: '', expiryDate: '', qty: 0, rate: 0, mrp: 0, gstPercent: 12 }]);
+  const addRow = () => setItems([...items, { id: Date.now(), name: '', batchNo: '', expiryDate: '', qty: 1, rate: 0, mrp: 0, freeQty: 0, hsn: '', salt: '', gstPercent: 12 }]);
   const removeRow = (index) => { if (items.length > 1) setItems(items.filter((_, i) => i !== index)); };
 
   const handleSavePurchase = async () => {
     if (isProcessingRef.current) return;
-    if (!billDetails.supplierId) return showToast?.('Choose a supplier from the list.', 'error');
-    if (!billDetails.invoiceNumber.trim()) return showToast?.('Enter the supplier invoice number.', 'error');
-    const normalizedItems = items.filter((item) => item.name.trim()).map((item) => ({
-      ...item,
-      name: item.name.trim().toUpperCase(),
-      batchNo: item.batchNo.trim().toUpperCase() || 'N/A',
-      qty: Number(item.qty),
-      rate: Number(item.rate),
-      mrp: Number(item.mrp) || 0,
-      gstPercent: Number(item.gstPercent),
-    }));
+    const normalizedItems = items.filter((item) => item.name.trim()).map((item) => {
+      const quantity = Number(item.qty);
+      return {
+        ...item,
+        name: item.name.trim().toUpperCase(),
+        batchNo: item.batchNo.trim().toUpperCase() || 'N/A',
+        qty: Number.isFinite(quantity) && quantity > 0 ? quantity : 1,
+        rate: Number(item.rate),
+        mrp: Number(item.mrp) || 0,
+        freeQty: Number(item.freeQty) || 0,
+        hsn: String(item.hsn || '').trim(),
+        salt: String(item.salt || '').trim(),
+        gstPercent: Number(item.gstPercent),
+      };
+    });
     if (!normalizedItems.length) return showToast?.('Add at least one medicine to this purchase.', 'error');
-    if (items.some((item) => !item.name.trim() && (Number(item.qty) || Number(item.rate)))) {
+    if (items.some((item) => !item.name.trim() && ((Number(item.qty) || 0) > 1 || Number(item.rate) || Number(item.mrp) || Number(item.freeQty)))) {
       return showToast?.('Complete or remove each purchase line before saving.', 'error');
     }
-    if (normalizedItems.some((item) => !Number.isFinite(item.qty) || item.qty <= 0 || !Number.isFinite(item.rate) || item.rate < 0 || !Number.isFinite(item.mrp) || item.mrp < 0 || !Number.isFinite(item.gstPercent))) {
+    if (normalizedItems.some((item) => !Number.isFinite(item.qty) || item.qty <= 0 || !Number.isFinite(item.rate) || item.rate < 0 || !Number.isFinite(item.mrp) || item.mrp < 0 || !Number.isFinite(item.freeQty) || item.freeQty < 0 || !Number.isFinite(item.gstPercent))) {
       return showToast?.('Enter valid positive quantities and non-negative prices for every medicine.', 'error');
     }
 
@@ -99,9 +104,11 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
     normalizedItems.forEach((item) => {
       const key = `${item.name}::${item.batchNo}`;
       const group = groups.get(key) || { ...item, qty: 0, weightedRate: 0 };
-      group.qty += item.qty;
+      group.qty += item.qty + item.freeQty;
       group.weightedRate += item.qty * item.rate;
       group.mrp = item.mrp;
+      group.hsn = item.hsn;
+      group.salt = item.salt;
       group.gstPercent = item.gstPercent;
       group.expiryDate = item.expiryDate || group.expiryDate;
       groups.set(key, group);
@@ -117,24 +124,30 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
         key: operationKey,
         purchaseRef: doc(collection(storeCollection(user.storeId, 'purchases'))),
         supplierTransactionRef: doc(collection(storeCollection(user.storeId, 'supplier_transactions'))),
+        generalSupplierRef: storeDocument(user.storeId, 'suppliers', 'direct-stock-general'),
+        newSupplierRef: doc(collection(storeCollection(user.storeId, 'suppliers'))),
         inventoryRefs: new Map(stockGroups.map((group) => [`${group.name}::${group.batchNo}`, doc(collection(storeCollection(user.storeId, 'inventory')))])),
       };
     }
     const operation = pendingOperationRef.current;
+    const requestedSupplierName = billDetails.supplierName.trim();
+    const resolvedSupplierName = requestedSupplierName || 'Direct Stock / General Supplier';
+    const supplierRef = billDetails.supplierId
+      ? storeDocument(user.storeId, 'suppliers', billDetails.supplierId)
+      : requestedSupplierName ? operation.newSupplierRef : operation.generalSupplierRef;
 
     try {
       const result = await runTransaction(db, async (transaction) => {
         const previousPurchase = await transaction.get(operation.purchaseRef);
         if (previousPurchase.exists()) return 'already-saved';
 
-        const supplierRef = storeDocument(user.storeId, 'suppliers', billDetails.supplierId);
         const supplierSnapshot = await transaction.get(supplierRef);
         const names = [...new Set(stockGroups.map((group) => group.name))];
         const inventorySnapshots = await Promise.all(names.map((name) => transaction.get(query(
           storeCollection(user.storeId, 'inventory'),
           where('name', '==', name),
         ))));
-        if (!supplierSnapshot.exists()) throw new Error('The selected supplier no longer exists. Refresh the supplier list.');
+        if (billDetails.supplierId && !supplierSnapshot.exists()) throw new Error('The selected supplier no longer exists. Refresh the supplier list.');
 
         const byName = new Map(names.map((name, index) => [name, inventorySnapshots[index]]));
         const matches = stockGroups.map((group) => {
@@ -143,8 +156,23 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
           return { group, match };
         });
 
+        if (!supplierSnapshot.exists()) {
+          transaction.set(supplierRef, {
+            name: resolvedSupplierName,
+            phone: '',
+            gstin: billDetails.supplierGstin.trim(),
+            address: '',
+            createdAt: serverTimestamp(),
+          });
+        }
         transaction.set(operation.purchaseRef, {
-          billDetails: { ...billDetails, invoiceNumber: billDetails.invoiceNumber.trim() },
+          billDetails: {
+            ...billDetails,
+            supplierId: supplierRef.id,
+            supplierName: resolvedSupplierName,
+            supplierGstin: billDetails.supplierGstin.trim() || supplierSnapshot.data()?.gstin || '',
+            invoiceNumber: billDetails.invoiceNumber.trim(),
+          },
           items: normalizedItems,
           totals,
           createdBy: user.uid,
@@ -157,6 +185,8 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
             qty: (Number(match?.data().qty) || 0) + group.qty,
             rate,
             mrp: group.mrp,
+            hsn: group.hsn,
+            salt: group.salt,
             gstPercent: group.gstPercent,
             expiryDate: group.expiryDate || match?.data().expiryDate || '',
             updatedAt: serverTimestamp(),
@@ -173,11 +203,11 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
           }
         });
         transaction.set(operation.supplierTransactionRef, {
-          supplierId: billDetails.supplierId,
-          supplierName: billDetails.supplierName,
+          supplierId: supplierRef.id,
+          supplierName: resolvedSupplierName,
           type: 'DEBIT',
           amount: totals.grandTotal,
-          description: `Purchase Bill: ${billDetails.invoiceNumber.trim()}`,
+          description: `Purchase Bill: ${billDetails.invoiceNumber.trim() || 'No invoice number'}`,
           date: billDetails.invoiceDate,
           timestamp: serverTimestamp(),
         });
@@ -221,29 +251,29 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
       {/* BILL DETAILS FORM */}
       <div className="max-w-6xl mx-auto bg-slate-800 p-5 rounded-xl border border-slate-700 shadow-sm mb-6">
         <h3 className="text-white font-bold mb-4 border-b border-slate-700 pb-2">1. Distributor & Bill Details</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className={flClass}>Select Distributor / Supplier</label>
-            <select 
+            <label htmlFor="purchase-supplier" className={flClass}>Supplier Name (optional)</label>
+            <input
+              id="purchase-supplier"
+              list="purchase-supplier-options"
+              type="text"
               className={fiClass}
+              placeholder="Choose or enter a supplier"
               value={billDetails.supplierName}
               onChange={(e) => {
-                const supp = suppliers.find(s => s.name === e.target.value);
-                setBillDetails({...billDetails, supplierName: e.target.value, supplierId: supp?.id || ''});
+                const supplierName = e.target.value;
+                const supplier = suppliers.find((entry) => entry.name?.toLowerCase() === supplierName.trim().toLowerCase());
+                setBillDetails((current) => ({ ...current, supplierName, supplierId: supplier?.id || '', supplierGstin: supplier?.gstin || '' }));
               }}
-            >
-              <option value="">-- SELECT SUPPLIER --</option>
-              {suppliers.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
-            </select>
+            />
+            <datalist id="purchase-supplier-options">{suppliers.map((supplier) => <option key={supplier.id} value={supplier.name} />)}</datalist>
+            <p className="mt-1.5 text-xs text-slate-500">Leave blank to use Direct Stock / General Supplier.</p>
             {supplierError && <p role="alert" className="mt-2 text-xs text-red-300">{supplierError} <button type="button" onClick={() => setSupplierRetry((key) => key + 1)} className="text-brand-sky underline">Retry</button></p>}
           </div>
           <div>
-            <label className={flClass}>Supplier Invoice No.</label>
-            <input type="text" className={fiClass} placeholder="e.g. INV-9988" value={billDetails.invoiceNumber} onChange={e => setBillDetails({...billDetails, invoiceNumber: e.target.value})} />
-          </div>
-          <div>
-            <label className={flClass}>Bill Date</label>
-            <input type="date" className={fiClass} value={billDetails.invoiceDate} onChange={e => setBillDetails({...billDetails, invoiceDate: e.target.value})} />
+            <label htmlFor="purchase-date" className={flClass}>Bill Date</label>
+            <input id="purchase-date" type="date" className={fiClass} value={billDetails.invoiceDate} onChange={e => setBillDetails({...billDetails, invoiceDate: e.target.value})} />
           </div>
         </div>
       </div>
@@ -257,22 +287,49 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
             {items.length > 1 && (
               <button onClick={() => removeRow(index)} className="absolute top-3 right-3 text-red-500 hover:bg-red-500/10 p-1.5 rounded-md transition-colors"><Trash2 size={18} /></button>
             )}
-            <div className="grid grid-cols-2 md:grid-cols-8 gap-3 pr-8 md:pr-0">
-              <div className="col-span-2 md:col-span-2"><label className={flClass}>Medicine Name</label><input type="text" className={fiClass} value={item.name} onChange={e => handleItemChange(index, 'name', e.target.value)} placeholder="Item Name"/></div>
-              <div><label className={flClass}>Batch No</label><input type="text" className={fiClass} value={item.batchNo} onChange={e => handleItemChange(index, 'batchNo', e.target.value)} /></div>
-              <div><label className={flClass}>Expiry</label><input type="date" className={fiClass} value={item.expiryDate} onChange={e => handleItemChange(index, 'expiryDate', e.target.value)} /></div>
-              <div><label className={flClass}>Qty Received</label><input type="number" className={fiClass} value={item.qty} onChange={e => handleItemChange(index, 'qty', e.target.value)} /></div>
-              <div><label className={flClass}>Purch. Rate</label><input type="number" className={fiClass} value={item.rate} onChange={e => handleItemChange(index, 'rate', e.target.value)} /></div>
-              <div><label className={flClass}>MRP</label><input type="number" className={fiClass} value={item.mrp} onChange={e => handleItemChange(index, 'mrp', e.target.value)} /></div>
-              <div><label className={flClass}>GST %</label>
-                <select className={fiClass} value={item.gstPercent} onChange={e => handleItemChange(index, 'gstPercent', e.target.value)}>
-                  <option value={0}>0%</option><option value={5}>5%</option><option value={12}>12%</option><option value={18}>18%</option>
-                </select>
-              </div>
+            <div className="grid grid-cols-2 gap-3 pr-8 md:grid-cols-7 md:pr-0">
+              <div className="col-span-2 md:col-span-2"><label htmlFor={`medicine-name-${item.id}`} className={flClass}>Medicine Name</label><input id={`medicine-name-${item.id}`} type="text" className={fiClass} value={item.name} onChange={e => handleItemChange(index, 'name', e.target.value)} placeholder="Item Name"/></div>
+              <div><label htmlFor={`medicine-batch-${item.id}`} className={flClass}>Batch</label><input id={`medicine-batch-${item.id}`} type="text" className={fiClass} value={item.batchNo} onChange={e => handleItemChange(index, 'batchNo', e.target.value)} /></div>
+              <div><label htmlFor={`medicine-expiry-${item.id}`} className={flClass}>Expiry</label><input id={`medicine-expiry-${item.id}`} type="date" className={fiClass} value={item.expiryDate} onChange={e => handleItemChange(index, 'expiryDate', e.target.value)} /></div>
+              <div><label htmlFor={`medicine-qty-${item.id}`} className={flClass}>Qty</label><input id={`medicine-qty-${item.id}`} type="number" min="1" step="1" className={fiClass} value={item.qty} onChange={e => handleItemChange(index, 'qty', e.target.value)} /></div>
+              <div><label htmlFor={`medicine-rate-${item.id}`} className={flClass}>PTR</label><input id={`medicine-rate-${item.id}`} type="number" min="0" step="0.01" className={fiClass} value={item.rate} onChange={e => handleItemChange(index, 'rate', e.target.value)} /></div>
+              <div><label htmlFor={`medicine-mrp-${item.id}`} className={flClass}>MRP</label><input id={`medicine-mrp-${item.id}`} type="number" min="0" step="0.01" className={fiClass} value={item.mrp} onChange={e => handleItemChange(index, 'mrp', e.target.value)} /></div>
             </div>
           </div>
         ))}
-        
+
+        <details className="rounded-lg border border-slate-700 bg-slate-900/60 p-4">
+          <summary className="cursor-pointer select-none text-sm font-bold text-slate-300">Optional Bill &amp; Tax Details</summary>
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="supplier-invoice-number" className={flClass}>Invoice Number</label>
+              <input id="supplier-invoice-number" type="text" className={fiClass} placeholder="Optional" value={billDetails.invoiceNumber} onChange={e => setBillDetails({...billDetails, invoiceNumber: e.target.value})} />
+            </div>
+            <div>
+              <label htmlFor="supplier-gstin" className={flClass}>Supplier GSTIN</label>
+              <input id="supplier-gstin" type="text" className={fiClass} placeholder="Optional" value={billDetails.supplierGstin} onChange={e => setBillDetails({...billDetails, supplierGstin: e.target.value})} />
+            </div>
+          </div>
+          <div className="mt-4 space-y-3">
+            {items.map((item, index) => (
+              <fieldset key={`tax-${item.id}`} className="rounded-lg border border-slate-700 p-3">
+                <legend className="px-1 text-xs font-bold text-slate-400">Medicine {index + 1}</legend>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div><label htmlFor={`medicine-salt-${item.id}`} className={flClass}>Salt / Composition</label><input id={`medicine-salt-${item.id}`} type="text" className={fiClass} value={item.salt} onChange={e => handleItemChange(index, 'salt', e.target.value)} /></div>
+                  <div><label htmlFor={`medicine-hsn-${item.id}`} className={flClass}>HSN</label><input id={`medicine-hsn-${item.id}`} type="text" className={fiClass} value={item.hsn} onChange={e => handleItemChange(index, 'hsn', e.target.value)} /></div>
+                  <div><label htmlFor={`medicine-free-qty-${item.id}`} className={flClass}>Free Qty</label><input id={`medicine-free-qty-${item.id}`} type="number" min="0" step="1" className={fiClass} value={item.freeQty} onChange={e => handleItemChange(index, 'freeQty', e.target.value)} /></div>
+                  <div>
+                    <label htmlFor={`medicine-gst-${item.id}`} className={flClass}>GST %</label>
+                    <select id={`medicine-gst-${item.id}`} className={fiClass} value={item.gstPercent} onChange={e => handleItemChange(index, 'gstPercent', e.target.value)}>
+                      <option value={0}>0%</option><option value={5}>5%</option><option value={12}>12%</option><option value={18}>18%</option>
+                    </select>
+                  </div>
+                </div>
+              </fieldset>
+            ))}
+          </div>
+        </details>
+
         <button onClick={addRow} className="w-full flex justify-center items-center text-blue-400 hover:text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 py-3 rounded-lg border border-blue-500/20 font-bold transition-colors border-dashed mt-4">
           <Plus size={18} className="mr-2"/> Add Another Medicine
         </button>
@@ -285,7 +342,7 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
           disabled={isProcessing}
           className="flex items-center bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 rounded-xl font-black shadow-lg transition-all disabled:opacity-50 text-lg"
         >
-          <Save size={20} className="mr-2" /> {isProcessing ? 'Saving to Inventory...' : 'Save Purchase Bill & Update Stock'}
+          <Save size={20} className="mr-2" /> {isProcessing ? 'Adding to Stock...' : 'Confirm & Add to Stock'}
         </button>
       </div>
 

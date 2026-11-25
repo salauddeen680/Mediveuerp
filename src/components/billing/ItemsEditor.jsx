@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2, Search, Camera, CameraOff } from 'lucide-react';
+import { BrowserMultiFormatReader } from '@zxing/browser';
+import { Capacitor } from '@capacitor/core';
+import { Camera as CapacitorCamera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { Plus, Trash2, Search, Camera, Zap, X } from 'lucide-react';
 import { calcLine, emptyItem } from '../../lib/invoice';
 import { formatINR, toNumber } from '../../lib/format';
 import { isComposing } from '../ui';
@@ -40,60 +43,115 @@ function ProductSearch({ inventory, onPick }) {
   const [active, setActive] = useState(0);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState('');
+  const [capturingPhoto, setCapturingPhoto] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [torchMessage, setTorchMessage] = useState('');
   const inputRef = useRef(null);
   const videoRef = useRef(null);
+  const streamRef = useRef(null);
+
+  const handleBarcode = (rawValue) => {
+    const values = qrLookupValues(rawValue).map((value) => value.toLowerCase());
+    const medicine = inventory.find((item) => [item.id, item.name, item.barcode, item.batchNo].some((field) => values.includes(String(field || '').trim().toLowerCase())));
+    if (medicine) {
+      onPick(fromInventory(medicine));
+      setTerm('');
+    } else {
+      setTerm(rawValue);
+      setActive(0);
+    }
+    setScanning(false);
+    setScanError('');
+  };
 
   useEffect(() => {
     if (!scanning) return undefined;
     let stopped = false;
+    let controls;
     let stream;
-    let timer;
     const video = videoRef.current;
     const start = async () => {
-      if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
-        setScanError('QR scanning is not supported here. Enter the code in search instead.');
-        return;
-      }
       try {
-        const detector = new window.BarcodeDetector();
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        if (Capacitor.isNativePlatform()) {
+          const permission = await CapacitorCamera.requestPermissions({ permissions: ['camera'] });
+          if (permission.camera !== 'granted') throw new Error('Camera permission was not granted.');
+        }
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('This device does not provide a live camera.');
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
         if (stopped) { stream.getTracks().forEach((track) => track.stop()); return; }
+        streamRef.current = stream;
         video.srcObject = stream;
         await video.play();
-        const scan = async () => {
-          if (stopped || video.readyState < 2) return;
-          try {
-            const [result] = await detector.detect(video);
-            if (result?.rawValue) {
-              const values = qrLookupValues(result.rawValue).map((value) => value.toLowerCase());
-              const medicine = inventory.find((item) => [item.id, item.name, item.barcode, item.batchNo].some((field) => values.includes(String(field || '').trim().toLowerCase())));
-              if (medicine) {
-                onPick(fromInventory(medicine));
-                setTerm('');
-              } else {
-                setTerm(result.rawValue);
-                setActive(0);
-              }
-              setScanning(false);
-              return;
-            }
-          } catch { setScanError('Could not read that code. Adjust the camera and try again.'); }
-          timer = window.setTimeout(scan, 250);
-        };
-        scan();
+        const reader = new BrowserMultiFormatReader();
+        controls = await reader.decodeFromVideoElement(video, (result) => {
+          if (result && !stopped) handleBarcode(result.getText());
+        });
       } catch {
-        setScanError('Camera access was unavailable. Allow camera access or enter the code manually.');
+        if (!stopped) setScanError('Live camera is unavailable. Try Capture Photo to Scan or enter the code manually.');
       }
     };
     setScanError('');
+    setTorchMessage('');
+    setTorchOn(false);
     start();
     return () => {
       stopped = true;
-      window.clearTimeout(timer);
+      controls?.stop();
       stream?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
       if (video) video.srcObject = null;
     };
-  }, [scanning]);
+  }, [scanning, inventory, onPick]);
+
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) {
+      setTorchMessage('Flashlight is available only while the live camera is running.');
+      return;
+    }
+    try {
+      const capabilities = track.getCapabilities?.();
+      if (!capabilities?.torch) throw new Error('Torch is not supported by this camera.');
+      const nextTorchState = !torchOn;
+      await track.applyConstraints({ advanced: [{ torch: nextTorchState }] });
+      setTorchOn(nextTorchState);
+      setTorchMessage('');
+    } catch {
+      setTorchMessage('Flashlight is not available on this camera.');
+    }
+  };
+
+  const capturePhotoToScan = async () => {
+    setScanning(false);
+    setCapturingPhoto(true);
+    setScanError('');
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const permission = await CapacitorCamera.requestPermissions({ permissions: ['camera'] });
+        if (permission.camera !== 'granted') throw new Error('Camera permission was not granted.');
+      }
+      const photo = await CapacitorCamera.getPhoto({
+        quality: 92,
+        allowEditing: false,
+        resultType: CameraResultType.Uri,
+        source: CameraSource.Camera,
+      });
+      const imageUrl = photo.webPath || photo.dataUrl || photo.path;
+      if (!imageUrl) throw new Error('The captured photo could not be opened.');
+      const reader = new BrowserMultiFormatReader();
+      const result = await reader.decodeFromImageUrl(imageUrl);
+      handleBarcode(result.getText());
+    } catch {
+      setScanError('Could not scan a barcode from that photo. Try better lighting, or enter the code manually.');
+    } finally {
+      setCapturingPhoto(false);
+    }
+  };
 
   const results = useMemo(() => {
     const q = term.trim().toLowerCase();
@@ -141,11 +199,39 @@ function ProductSearch({ inventory, onPick }) {
         aria-activedescendant={results[active] ? `result-${results[active].id}` : undefined}
         aria-controls="product-results"
       />
-      <button type="button" onClick={() => setScanning((value) => !value)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white" aria-label={scanning ? 'Stop QR scanner' : 'Scan medicine QR code'} title={scanning ? 'Stop scanner' : 'Scan QR code'}>
-        {scanning ? <CameraOff size={18} aria-hidden="true" /> : <Camera size={18} aria-hidden="true" />}
+      <button type="button" onClick={() => setScanning(true)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Scan medicine barcode" title="Scan barcode">
+        <Camera size={18} aria-hidden="true" />
       </button>
-      {scanning && <div className="mt-2 overflow-hidden rounded-xl border border-white/10 bg-black"><video ref={videoRef} muted playsInline className="max-h-64 w-full object-cover" aria-label="Camera view for QR scanning" /></div>}
-      {scanError && <p role="status" className="mt-2 text-xs text-amber-300">{scanError}</p>}
+      {scanning && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="barcode-scanner-title">
+          <section className="w-full max-w-lg overflow-hidden rounded-2xl border border-white/10 bg-ink-900 shadow-2xl">
+            <header className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <div>
+                <h2 id="barcode-scanner-title" className="font-bold text-white">Scan medicine barcode</h2>
+                <p className="mt-0.5 text-xs text-slate-400">Hold the barcode inside the camera frame.</p>
+              </div>
+              <button type="button" onClick={() => setScanning(false)} className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Close barcode scanner">
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+            <video ref={videoRef} muted playsInline className="max-h-[55vh] min-h-48 w-full bg-black object-contain" aria-label="Live camera preview for scanning a barcode" />
+            <div className="space-y-3 p-4">
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={toggleTorch} className="btn-secondary" aria-pressed={torchOn}>
+                  <Zap size={16} aria-hidden="true" /> {torchOn ? 'Turn flashlight off' : 'Turn flashlight on'}
+                </button>
+                <button type="button" onClick={capturePhotoToScan} disabled={capturingPhoto} className="btn-primary">
+                  <Camera size={16} aria-hidden="true" /> {capturingPhoto ? 'Scanning photo…' : 'Capture Photo to Scan'}
+                </button>
+              </div>
+              {torchMessage && <p role="status" className="text-xs text-amber-300">{torchMessage}</p>}
+              {scanError && <p role="status" className="text-xs text-amber-300">{scanError}</p>}
+              <p className="text-xs text-slate-500">You can also enter the barcode or medicine name in search.</p>
+            </div>
+          </section>
+        </div>
+      )}
+      {!scanning && scanError && <p role="status" className="mt-2 text-xs text-amber-300">{scanError}</p>}
       {term && (
         <ul id="product-results" role="listbox" className="absolute z-30 mt-1 w-full card p-1 shadow-2xl max-h-80 overflow-y-auto bg-ink-850">
           {results.map((inv, idx) => (
