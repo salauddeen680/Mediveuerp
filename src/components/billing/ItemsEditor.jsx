@@ -175,7 +175,7 @@ function ProductSearch({ inventory, onPick, onBarcodeNotFound }) {
                   </span>
                 </span>
                 <span className="text-right shrink-0">
-                  <span className="block text-sm font-bold text-brand-green">₹{formatINR(inv.rate)}</span>
+                  {canViewPurchaseRateAndProfit && <span className="block text-sm font-bold text-brand-green">₹{formatINR(inv.rate)}</span>}
                   <span className={`block text-[11px] ${toNumber(inv.qty) > 10 ? 'text-slate-400' : 'text-amber-400'}`}>Stock {inv.qty ?? 0}</span>
                 </span>
               </button>
@@ -297,7 +297,7 @@ function ItemRow({ item, index, onChange, onRemove }) {
   );
 }
 
-export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFound }) {
+export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFound, canViewPurchaseRateAndProfit = false }) {
   const onChange = (index, key, value) => {
     setItems((prev) => prev.map((item, i) => {
       if (i !== index) return item;

@@ -70,11 +70,11 @@ export async function saveBill({
   const buyerName = buyer.name.trim();
   const named =
     buyerName && !['cash', 'cash customer'].includes(buyerName.toLowerCase());
-  let customerId = named
-    ? customers.find((c) => c.name?.toLowerCase() === buyerName.toLowerCase())
-        ?.id || ''
+  const canManageKhata = user.role === 'owner' || user.permissions?.canManageKhata === true;
+  let customerId = named && canManageKhata
+    ? customers.find((c) => c.name?.toLowerCase() === buyerName.toLowerCase())?.id || ''
     : '';
-  if (status === 'final' && named && !customerId) {
+  if (status === 'final' && named && canManageKhata && !customerId) {
     const customer = newRef('customers');
     customerId = customer.id;
     batch.set(customer, {
@@ -93,7 +93,11 @@ export async function saveBill({
     templateName: templateId,
     status,
     createdBy: previous?.createdBy || user.uid,
+    createdByUid: previous?.createdByUid || user.uid,
+    createdByName: previous?.createdByName || user.displayName || user.email || 'Store staff',
     lastEditedBy: user.uid,
+    lastEditedByUid: user.uid,
+    lastEditedByName: user.displayName || user.email || 'Store staff',
     updatedAt: serverTimestamp(),
     revision: (previous?.revision || 0) + 1,
     paymentStatus: invoice.paymentMode === 'Credit' ? 'Unpaid' : 'Paid',
@@ -142,7 +146,7 @@ export async function saveBill({
       }
     }
     const post =
-      customerId && !['estimate', 'proforma'].includes(invoice.docType);
+      canManageKhata && customerId && !['estimate', 'proforma'].includes(invoice.docType);
     for (const [key, oldId, needed, type] of [
       ['ledgerTxnId', oldDebit, post, 'DEBIT'],
       [

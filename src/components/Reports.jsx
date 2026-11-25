@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet } from 'lucide-react';
 // 🔥 YAHAN EXPORT ENGINE KO LINK KIYA HAI 🔥
 import { exportGSTR1, exportToCSV } from '../utils/excelExport';
@@ -10,9 +10,31 @@ const Card = ({ children, className = '' }) => (
   </div>
 );
 
-export default function Reports({ data, onOpenBill }) {
-  // CRASH PREVENTION: Agar data.bills nahi hai toh khali array le lo
-  const billsArray = (data?.bills || []).filter(b => b.status !== 'draft' && !['estimate', 'proforma'].includes(b.invoiceDetails?.docType));
+export default function Reports({ data, onOpenBill, role = 'owner', canViewReportsAndGst = true }) {
+  const [staffFilter, setStaffFilter] = useState('all');
+  const [activityDate, setActivityDate] = useState('');
+  const allBills = (data?.bills || []).filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
+  const staffOptions = useMemo(() => {
+    const people = new Map();
+    allBills.forEach((bill) => {
+      const creatorUid = bill.createdByUid || bill.createdBy || '';
+      const editorUid = bill.lastEditedByUid || bill.lastEditedBy || creatorUid;
+      if (creatorUid) people.set(creatorUid, bill.createdByName || creatorUid);
+      if (editorUid) people.set(editorUid, bill.lastEditedByName || bill.createdByName || editorUid);
+    });
+    return [...people].map(([uid, name]) => ({ uid, name }));
+  }, [allBills]);
+  const billsArray = allBills.filter((bill) => {
+    const creator = bill.createdByUid || bill.createdBy || '';
+    const editor = bill.lastEditedByUid || bill.lastEditedBy || creator;
+    if (role === 'owner' && staffFilter !== 'all' && creator !== staffFilter && editor !== staffFilter) return false;
+    if (role === 'owner' && activityDate) {
+      const timestamp = bill.createdAt?.toDate?.() || new Date(bill.createdAt?.seconds ? bill.createdAt.seconds * 1000 : bill.createdAt || 0);
+      if (Number.isNaN(timestamp.getTime()) || timestamp.toISOString().slice(0, 10) !== activityDate) return false;
+    }
+    return true;
+  });
+  if (!canViewReportsAndGst) return <Card><h1 className="text-lg font-bold text-white">Reports are restricted</h1><p className="mt-2 text-sm text-slate-400">Ask the store owner to grant Reports and GST access.</p></Card>;
 
   // Total Revenue Calculation (Safe way)
   const totalSales = billsArray.reduce((sum, b) => {
@@ -74,6 +96,12 @@ export default function Reports({ data, onOpenBill }) {
         </div>
       </div>
       
+      {role === 'owner' && <section className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-700 bg-slate-800/60 p-4" aria-label="Staff activity filters">
+        <div><label htmlFor="staff-activity-filter" className="mb-1 block text-xs font-bold text-slate-400">Staff Activity</label><select id="staff-activity-filter" value={staffFilter} onChange={(event) => setStaffFilter(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white"><option value="all">All staff</option>{staffOptions.map((staff) => <option key={staff.uid} value={staff.uid}>{staff.name}</option>)}</select></div>
+        <div><label htmlFor="staff-activity-date" className="mb-1 block text-xs font-bold text-slate-400">Collection date</label><input id="staff-activity-date" type="date" value={activityDate} onChange={(event) => setActivityDate(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white" /></div>
+        <p className="text-xs text-slate-400">Showing {billsArray.length} completed sale{billsArray.length === 1 ? '' : 's'} · Total collections ₹{totalSales.toFixed(2)}</p>
+      </section>}
+
       {/* TOP SECTION: Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card className="border-t-4 border-t-emerald-500 bg-emerald-500/5">
@@ -100,6 +128,7 @@ export default function Reports({ data, onOpenBill }) {
                 <th className="p-4 font-bold">Date & Time</th>
                 <th className="p-4 font-bold">Invoice No.</th>
                 <th className="p-4 font-bold">Party Name</th>
+                {role === 'owner' && <><th className="p-4 font-bold">Created By</th><th className="p-4 font-bold">Last Edited By</th></>}
                 <th className="p-4 font-bold">Total Amount</th>
                 <th className="p-4 text-center font-bold">Action</th>
               </tr>
@@ -129,6 +158,7 @@ export default function Reports({ data, onOpenBill }) {
                       </td>
                       <td className="p-4 text-blue-400 font-bold">{invNo}</td>
                       <td className="p-4 text-white font-bold uppercase">{partyName}</td>
+                      {role === 'owner' && <><td className="p-4 text-slate-300">{bill.createdByName || bill.createdByUid || bill.createdBy || '—'}</td><td className="p-4 text-slate-300">{bill.lastEditedByName || bill.createdByName || '—'}</td></>}
                       <td className="p-4 font-black text-emerald-400">₹{Number(amount).toFixed(2)}</td>
                       <td className="p-4 text-center">
                         <button 
@@ -149,7 +179,7 @@ export default function Reports({ data, onOpenBill }) {
                 })
               ) : (
                 <tr>
-                  <td colSpan="5" className="text-center py-12 text-slate-500 font-bold">
+                  <td colSpan={role === 'owner' ? 7 : 5} className="text-center py-12 text-slate-500 font-bold">
                     No invoices generated yet. Generate a bill from the POS section.
                   </td>
                 </tr>

@@ -10,6 +10,7 @@ export default function AdminPanel({ navigate }) {
   const [tenants, setTenants] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [accountFilter, setAccountFilter] = useState('owners');
   const [globalUserLimit, setGlobalUserLimit] = useState(50);
   const [actionLoading, setActionLoading] = useState(null);
 
@@ -56,23 +57,28 @@ export default function AdminPanel({ navigate }) {
         const userId = userDoc.id;
         const userData = userDoc.data();
         
+        const role = String(userData.role || 'owner').toLowerCase();
+        const isStaff = ['manager', 'worker', 'accountant'].includes(role);
+        const ownerStoreId = isStaff ? userData.storeId : userId;
         let storeName = 'Unknown Store';
         let storePhone = 'N/A';
-        
+        let ownerStore = {};
         try {
-          const sSnap = await getDoc(doc(db, 'users', userId, 'settings', 'general'));
-          if (sSnap.exists()) {
-            storeName = sSnap.data().storeName || storeName;
-            storePhone = sSnap.data().phone || storePhone;
+          if (ownerStoreId) {
+            const storeSnapshot = await getDoc(doc(db, 'stores', ownerStoreId));
+            if (storeSnapshot.exists()) ownerStore = storeSnapshot.data();
+            const settingsSnapshot = await getDoc(doc(db, 'stores', ownerStoreId, 'settings', 'general'));
+            if (settingsSnapshot.exists()) storePhone = settingsSnapshot.data().phone || storePhone;
+            storeName = ownerStore.name || (settingsSnapshot.exists() ? settingsSnapshot.data().storeName : '') || storeName;
           }
         } catch (e) {
-          console.log("Settings not found for user", userId);
+          console.log('Store settings not found for account', userId);
         }
 
-        // --- ⏳ DAYS LEFT CALCULATION LOGIC ---
         let totalDays = 0;
         let remainingDays = 0;
-        const planStr = (userData.plan || '').toLowerCase();
+        const planSource = isStaff ? ownerStore : userData;
+        const planStr = String(planSource.plan || '').toLowerCase();
         
         if (planStr.includes('7 days') || planStr.includes('trial')) totalDays = 7;
         else if (planStr.includes('monthly') || planStr.includes('249')) totalDays = 30;
@@ -83,11 +89,19 @@ export default function AdminPanel({ navigate }) {
           if (match) totalDays = parseInt(match[0], 10);
         }
 
-        let derivedStatus = userData.status || 'Active';
-        const createdAtRaw = userData.createdAt || Date.now();
+        let derivedStatus = isStaff ? (ownerStore.status || 'Active') : (userData.status || 'Active');
+        const createdAtRaw = planSource.createdAt || Date.now();
         const createdAtMs = typeof createdAtRaw === 'object' && createdAtRaw.seconds ? createdAtRaw.seconds * 1000 : Number(createdAtRaw);
+        const expiryRaw = planSource.subscriptionEndsAt;
+        const expiryMs = expiryRaw?.toMillis?.() || (expiryRaw ? Number(expiryRaw) : 0);
 
-        if (totalDays > 0 && remainingDays !== 'Lifetime') {
+        if (isStaff) remainingDays = null;
+        if (!isStaff && expiryMs > 0 && expiryMs <= Date.now()) derivedStatus = 'Expired';
+        if (isStaff && totalDays > 0 && remainingDays !== 'Lifetime') {
+          const ownerExpiry = expiryMs || createdAtMs + totalDays * 24 * 60 * 60 * 1000;
+          if (ownerExpiry <= Date.now()) derivedStatus = 'Expired';
+        }
+        if (!isStaff && totalDays > 0 && remainingDays !== 'Lifetime' && !expiryMs) {
           const expiryTimestamp = createdAtMs + (totalDays * 24 * 60 * 60 * 1000);
           const timeDiff = expiryTimestamp - Date.now();
           
@@ -104,10 +118,13 @@ export default function AdminPanel({ navigate }) {
           email: userData.email || `Store ID: ${userId.slice(0, 6)}`,
           storeName,
           phone: storePhone,
+          role,
+          isStaff,
+          ownerStoreId,
           status: derivedStatus,
-          plan: userData.plan || '7 Days Free Trial', 
+          plan: isStaff ? `${role === 'manager' ? 'Manager' : role === 'accountant' ? 'Accountant' : 'Worker'} (Under ${storeName})` : (userData.plan || '7 Days Free Trial'),
           createdAt: createdAtMs,
-          remainingDays: remainingDays
+          remainingDays: isStaff ? null : remainingDays
         };
       });
 
@@ -124,8 +141,10 @@ export default function AdminPanel({ navigate }) {
     const newStatus = (currentStatus === 'Active' || currentStatus === 'Expired') ? 'Suspended' : 'Active';
     try {
       setActionLoading(tenantId);
-      const userRef = doc(db, 'users', tenantId);
-      await setDoc(userRef, { status: newStatus }, { merge: true });
+      await Promise.all([
+        setDoc(doc(db, 'users', tenantId), { status: newStatus }, { merge: true }),
+        setDoc(doc(db, 'stores', tenantId), { status: newStatus }, { merge: true }),
+      ]);
     } catch (error) {
       console.error("Error updating status:", error);
       // 🔥 Yahan Asli error message dikhega
@@ -161,13 +180,13 @@ export default function AdminPanel({ navigate }) {
         finalPlan = `Custom Plan (${customDays} Days)`;
       }
 
+      const planStart = Date.now();
       const userRef = doc(db, 'users', currentEditUser.id);
-      
-      await setDoc(userRef, { 
-        plan: finalPlan,
-        createdAt: Date.now(),
-        status: 'Active' 
-      }, { merge: true });
+      const storeRef = doc(db, 'stores', currentEditUser.id);
+      await Promise.all([
+        setDoc(userRef, { plan: finalPlan, createdAt: planStart, status: 'Active' }, { merge: true }),
+        setDoc(storeRef, { plan: finalPlan, createdAt: planStart, status: 'Active' }, { merge: true }),
+      ]);
       
       setShowPlanModal(false);
       alert(`Plan successfully updated to ${finalPlan} for ${currentEditUser.storeName}`);
@@ -178,12 +197,14 @@ export default function AdminPanel({ navigate }) {
     }
   };
 
-  const filteredTenants = tenants.filter(t => 
-    String(t.storeName).toLowerCase().includes(searchTerm.toLowerCase()) || 
-    String(t.email).toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredTenants = tenants.filter((tenant) => {
+    const matchesType = accountFilter === 'all' || (accountFilter === 'staff' ? tenant.isStaff : !tenant.isStaff);
+    const matchesSearch = String(tenant.storeName).toLowerCase().includes(searchTerm.toLowerCase()) || String(tenant.email).toLowerCase().includes(searchTerm.toLowerCase());
+    return matchesType && matchesSearch;
+  });
 
-  const activeStores = tenants.filter(t => t.status === 'Active');
+  const ownerTenants = tenants.filter((tenant) => !tenant.isStaff);
+  const activeStores = ownerTenants.filter(t => t.status === 'Active');
   const monthlyCount = activeStores.filter(t => String(t.plan).includes('249') || String(t.plan).toLowerCase().includes('monthly')).length;
   const yearlyCount = activeStores.filter(t => String(t.plan).includes('2799') || String(t.plan).toLowerCase().includes('yearly')).length;
   const totalRevenue = (monthlyCount * 249) + (yearlyCount * 2799);
@@ -227,7 +248,7 @@ export default function AdminPanel({ navigate }) {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-lg">
             <div className="text-slate-400 text-sm font-medium">Total Stores</div>
-            <div className="text-3xl font-bold text-white mt-2">{tenants.length} <span className="text-xs text-slate-500 font-normal">/ Max: {globalUserLimit}</span></div>
+            <div className="text-3xl font-bold text-white mt-2">{ownerTenants.length} <span className="text-xs text-slate-500 font-normal">/ Max: {globalUserLimit}</span></div>
           </div>
           <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-lg">
             <div className="text-slate-400 text-sm font-medium">Monthly Plans</div>
@@ -264,7 +285,9 @@ export default function AdminPanel({ navigate }) {
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
           <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <h3 className="font-semibold text-white">Tenant Stores Directory</h3>
+            <div className="flex flex-wrap items-center gap-3"><h3 className="font-semibold text-white">Tenant Stores Directory</h3>
+              <div className="flex rounded-lg border border-slate-700 bg-slate-950 p-1" role="group" aria-label="Filter account type">{[['owners', 'Store Owners'], ['staff', 'Staff'], ['all', 'All']].map(([value, label]) => <button key={value} type="button" aria-pressed={accountFilter === value} onClick={() => setAccountFilter(value)} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${accountFilter === value ? 'bg-red-500/15 text-red-300' : 'text-slate-400 hover:text-white'}`}>{label}</button>)}</div>
+            </div>
             <div className="relative w-full sm:w-72">
               <Search className="absolute left-3 top-2.5 text-slate-400" size={16} />
               <input type="text" placeholder="Search store or email..." className="w-full bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-sm text-white focus:outline-none focus:border-red-500" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}/>
@@ -296,18 +319,14 @@ export default function AdminPanel({ navigate }) {
                       <td className="px-6 py-4 text-slate-300">{t.phone}</td>
                       
                       <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
+                        {t.isStaff ? <div className="space-y-1"><span className="inline-flex rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-300">{t.plan}</span><p className="text-[11px] text-slate-400">Linked to Owner&apos;s Plan</p></div> : <div className="flex items-center gap-2">
                           <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
                             String(t.plan).includes('2799') || String(t.plan).toLowerCase().includes('yearly') ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
                               : String(t.plan).includes('Custom') ? 'bg-orange-500/10 text-orange-400 border-orange-500/20'
                               : 'bg-teal-500/10 text-teal-400 border-teal-500/20'
-                          }`}>
-                            {t.plan}
-                          </span>
-                          <button onClick={() => openEditPlanModal(t)} className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-700 transition-colors cursor-pointer" title="Change Plan">
-                            <Edit size={14} />
-                          </button>
-                        </div>
+                          }`}>{t.plan}</span>
+                          <button onClick={() => openEditPlanModal(t)} className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-700 transition-colors cursor-pointer" title="Change Plan"><Edit size={14} /></button>
+                        </div>}
                         {/* Display Days Left */}
                         {t.status === 'Active' && t.remainingDays !== 'Lifetime' && t.remainingDays > 0 && (
                           <div className="text-[11px] text-slate-400 mt-1 font-medium tracking-wide">
@@ -327,11 +346,11 @@ export default function AdminPanel({ navigate }) {
                           : t.status === 'Expired' ? 'bg-red-600/20 text-red-500 border-red-500/40 animate-pulse'
                           : 'bg-red-500/10 text-red-400 border-red-500/20'
                         }`}>
-                          {t.status}
+                          {t.isStaff ? `Linked to Owner's Plan · ${t.status}` : t.status}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-right">
-                        <button onClick={() => toggleTenantStatus(t.id, t.status)} disabled={actionLoading === t.id}
+                        {!t.isStaff ? <button onClick={() => toggleTenantStatus(t.id, t.status)} disabled={actionLoading === t.id}
                           className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ml-auto ${
                             t.status === 'Active' || t.status === 'Expired'
                               ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20'
@@ -340,7 +359,7 @@ export default function AdminPanel({ navigate }) {
                         >
                           {t.status === 'Active' || t.status === 'Expired' ? <Lock size={12} /> : <Unlock size={12} />}
                           {actionLoading === t.id ? 'Processing...' : ((t.status === 'Active' || t.status === 'Expired') ? 'Suspend' : 'Activate')}
-                        </button>
+                        </button> : <span className="text-xs text-slate-500">Managed by store owner</span>}
                       </td>
                     </tr>
                   ))

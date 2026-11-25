@@ -37,7 +37,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     .filter((bill) => bill.createdBy === user?.uid)
     .sort((a, b) => (b.createdAt?.toMillis?.() || b.createdAt?.seconds || 0) - (a.createdAt?.toMillis?.() || a.createdAt?.seconds || 0))
     .slice(0, 10), [bills, user?.uid]);
-  const canWrite = role !== 'accountant' && (!savedId || role !== 'worker' || savedBill?.createdBy === user?.uid);
+  const permissions = user?.permissions || {};
+  const canWrite = role === 'owner' || (role !== 'accountant' && (!savedId
+    ? permissions.canCreateBill !== false
+    : permissions.canEditOrDeleteBill === true && (role !== 'worker' || savedBill?.createdBy === user?.uid)));
 
   const [templateId, setTemplateId] = useState(invoiceSettings.defaultTemplate || 'pharma');
   const [accent, setAccent] = useState(invoiceSettings.accent || ACCENTS[0]);
@@ -188,8 +191,24 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     showToast('Sync failed: please check your connection or permissions', 'error');
   };
 
+  const validateDiscountLimit = () => {
+    if (role === 'owner') return true;
+    const maxDiscount = Number.isFinite(Number(permissions.maxDiscountPercent))
+      ? Number(permissions.maxDiscountPercent)
+      : role === 'manager' ? 10 : 5;
+    const lineLimitExceeded = items.some((item) => toNumber(item.disPercent) > maxDiscount);
+    const extraDiscountPercent = totals.gross > 0 ? (toNumber(extraDiscount) / totals.gross) * 100 : 0;
+    const combinedDiscountPercent = totals.gross > 0 ? ((totals.discount + toNumber(extraDiscount)) / totals.gross) * 100 : 0;
+    if (lineLimitExceeded || extraDiscountPercent > maxDiscount || combinedDiscountPercent > maxDiscount) {
+      showToast(`Discount exceeds your ${maxDiscount}% limit. Ask the store owner to change your permissions.`, 'error');
+      return false;
+    }
+    return true;
+  };
+
   const handleSave = useCallback(() => {
     if (!user || locked) return null;
+    if (!validateDiscountLimit()) return null;
     if (!canWrite) {
       showToast('This role can view invoices but cannot edit this saved bill.', 'error');
       return null;
@@ -210,34 +229,39 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       ? storeDocument(user.storeId, 'bills', savedId)
       : doc(storeCollection(user.storeId, 'bills'));
     const buyerName = buyer.name.trim();
-    const customer = buyerName && buyerName.toLowerCase() !== 'cash'
+    const canManageKhata = role === 'owner' || permissions.canManageKhata === true;
+    const customer = canManageKhata && buyerName && buyerName.toLowerCase() !== 'cash'
       ? customers.find((entry) => entry.name?.toLowerCase() === buyerName.toLowerCase())
       : null;
     let customerId = customer?.id || '';
     const batch = writeBatch(db);
 
-    if (buyerName && buyerName.toLowerCase() !== 'cash' && !customerId) {
+    if (canManageKhata && buyerName && buyerName.toLowerCase() !== 'cash' && !customerId) {
       const customerRef = doc(storeCollection(user.storeId, 'customers'));
       customerId = customerRef.id;
       batch.set(customerRef, { ...buyer, name: buyerName, createdAt: serverTimestamp() });
     }
 
     const isCredit = invoice.paymentMode === 'Credit';
-    const shouldPostLedger = Boolean(customerId && !['estimate', 'proforma'].includes(invoice.docType));
+    const shouldPostLedger = Boolean(canManageKhata && customerId && !['estimate', 'proforma'].includes(invoice.docType));
     let ledgerTxnId = existing?.ledgerTxnId || '';
     let paymentTxnId = existing?.paymentTxnId || '';
     const billPayload = {
       invoiceDetails: invoice,
       buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
       customerId,
-      items: validItems,
+      items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
       options: { accent, taxMode, extraDiscount: toNumber(extraDiscount) },
       paymentStatus: isCredit ? 'Unpaid' : 'Paid',
       status: 'final',
       createdBy: existing?.createdBy || uid,
+      createdByUid: existing?.createdByUid || uid,
+      createdByName: existing?.createdByName || user.displayName || user.email || 'Store staff',
       lastEditedBy: uid,
+      lastEditedByUid: uid,
+      lastEditedByName: user.displayName || user.email || 'Store staff',
       updatedAt: serverTimestamp(),
     };
 
@@ -332,10 +356,11 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       showToast(existing ? 'Invoice updated' : 'Invoice saved');
     }
     return billRef.id;
-  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill]);
+  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit]);
 
   const handleSaveDraft = async () => {
     if (!user || locked || !canWrite) return;
+    if (!validateDiscountLimit()) return;
     const validItems = items.filter((item) => String(item.description).trim() && toNumber(item.qty) > 0);
     if (!validItems.length) {
       showToast('Add at least one item before saving a draft', 'error');
@@ -354,14 +379,18 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       invoiceDetails: invoice,
       buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
       customerId,
-      items: validItems,
+      items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
       options: { accent, taxMode, extraDiscount: toNumber(extraDiscount) },
       paymentStatus: invoice.paymentMode === 'Credit' ? 'Unpaid' : 'Paid',
       status: 'draft',
       createdBy: savedBill?.createdBy || user.uid,
+      createdByUid: savedBill?.createdByUid || user.uid,
+      createdByName: savedBill?.createdByName || user.displayName || user.email || 'Store staff',
       lastEditedBy: user.uid,
+      lastEditedByUid: user.uid,
+      lastEditedByName: user.displayName || user.email || 'Store staff',
       updatedAt: serverTimestamp(),
     };
     if (!savedId) draftData.createdAt = serverTimestamp();
@@ -449,7 +478,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {role === 'worker' && <Button variant="secondary" onClick={() => setShowMyBills((isOpen) => !isOpen)} aria-expanded={showMyBills}>
+          {role === 'worker' && permissions.canEditOrDeleteBill === true && <Button variant="secondary" onClick={() => setShowMyBills((isOpen) => !isOpen)} aria-expanded={showMyBills}>
             <FileText size={16} /> My bills ({myBills.length})
           </Button>}
           <Button variant="secondary" onClick={() => setPickerOpen(true)}><LayoutTemplate size={16} /> {template.name}</Button>
@@ -557,7 +586,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
           <Card className="p-4">
             <h2 className="text-sm font-semibold text-white mb-3">Items</h2>
-            <ItemsEditor items={items} setItems={setItems} inventory={inventory} onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
+            <ItemsEditor items={items} setItems={setItems} inventory={inventory} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
           </Card>
 
           <Card className="p-4">

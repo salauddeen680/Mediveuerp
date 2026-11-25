@@ -37,12 +37,14 @@ async function hashInvitationCode(code) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function profileDefaults(user, registration) {
+function profileDefaults(user, registration, includeOwnerPlan = true) {
   return {
     email: normalizeEmail(user.email),
-    status: 'Active',
-    plan: '7 Days Free Trial',
-    createdAt: user.metadata?.creationTime ? new Date(user.metadata.creationTime).getTime() : Date.now(),
+    ...(includeOwnerPlan ? {
+      status: 'Active',
+      plan: '7 Days Free Trial',
+      createdAt: user.metadata?.creationTime ? new Date(user.metadata.creationTime).getTime() : Date.now(),
+    } : {}),
     storeName: String(registration.storeName || '').trim().slice(0, 120),
     phone: String(registration.phone || '').trim().slice(0, 40),
   };
@@ -110,13 +112,14 @@ async function acceptInvitation(user, invitationCode) {
         email: normalizeEmail(user.email),
         role,
         status: 'active',
+        permissions: liveInvitation.permissions || {},
         invitationId,
         invitedBy: liveInvitation.createdBy || '',
         joinedAt: serverTimestamp(),
       });
     }
     transaction.set(userRef, {
-      ...profileDefaults(user, {}),
+      ...profileDefaults(user, {}, false),
       storeId,
       role,
       migrationStatus: 'complete',

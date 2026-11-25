@@ -17,11 +17,20 @@ export const ROLE_VIEWS = {
   accountant: ['dashboard', 'billing', 'customers', 'suppliers', 'supplierLedger', 'reports'],
 };
 
-export const canAccessView = (role, view) => (ROLE_VIEWS[role] || ROLE_VIEWS.worker).includes(view);
-export const canManageStore = (role) => role === 'owner' || role === 'manager';
+export const canAccessView = (role, view, permissions = {}) => {
+  if (!(ROLE_VIEWS[role] || ROLE_VIEWS.worker).includes(view)) return false;
+  if (role === 'owner') return true;
+  if (permissions.isActive === false) return false;
+  if (view === 'plans' || view === 'team' || view === 'settings') return false;
+  if (view === 'reports') return Boolean(permissions.canViewReportsAndGst ?? role === 'accountant');
+  if (['customers', 'suppliers', 'supplierLedger'].includes(view)) return Boolean(permissions.canManageKhata ?? role !== 'worker');
+  if (view === 'purchaseEntry') return Boolean(permissions.canAddOrImportStock ?? role === 'manager');
+  return true;
+};
+export const canManageStore = (role, permissions = {}) => role === 'owner' || (role === 'manager' && permissions.canManageKhata !== false);
 export const canManageTeam = (role) => role === 'owner';
-export const canEditInventory = (role) => role === 'owner' || role === 'manager';
-export const canManageBills = (role) => role === 'owner' || role === 'manager';
+export const canEditInventory = (role, permissions = {}) => role === 'owner' || (['manager', 'worker'].includes(role) && permissions.canAddOrImportStock === true);
+export const canManageBills = (role, permissions = {}) => role === 'owner' || (role === 'manager' ? permissions.canEditOrDeleteBill !== false : role === 'worker' && permissions.canEditOrDeleteBill === true);
 export const isReadOnlyRole = (role) => role === 'accountant';
 
 export const storeCollection = (storeId, name) => collection(db, 'stores', storeId, name);
