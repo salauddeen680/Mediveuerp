@@ -1,3 +1,7 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+
 const PAGE_SIZE = { A4: 'A4', A5: 'A5', '80mm': '80mm auto', '58mm': '58mm auto' };
 
 export function printInvoice(paper) {
@@ -38,20 +42,25 @@ export async function downloadPdf(element, fileName) {
   pdf.save(`${fileName}.pdf`);
 }
 
-export async function shareInvoice(element, fileName, { phone, text }) {
-  try {
-    const pdf = await buildPdf(element);
-    const file = new File([pdf.output('blob')], `${fileName}.pdf`, { type: 'application/pdf' });
-    if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: fileName, text });
-      return 'shared';
-    }
-    pdf.save(`${fileName}.pdf`);
-  } catch (err) {
-    if (err?.name === 'AbortError') return 'cancelled';
+export async function shareInvoice(element, fileName, { text, onFallback }) {
+  const pdf = await buildPdf(element);
+  const blob = pdf.output('blob');
+  const file = new File([blob], `${fileName}.pdf`, { type: 'application/pdf' });
+  if (Capacitor.isNativePlatform()) {
+    const saved = await Filesystem.writeFile({
+      path: `${fileName.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+      data: pdf.output('datauristring').split(',')[1],
+      directory: Directory.Cache,
+      encoding: Encoding.BASE64,
+      recursive: true,
+    });
+    await Share.share({ title: fileName, text, files: [saved.uri], dialogTitle: 'Share invoice' });
+    return 'shared';
   }
-  const digits = String(phone || '').replace(/\D/g, '');
-  const target = digits.length === 10 ? `91${digits}` : digits;
-  window.open(`https://wa.me/${target}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
-  return 'whatsapp';
+  if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+    await navigator.share({ files: [file], title: fileName, text });
+    return 'shared';
+  }
+  onFallback?.({ file, fileName, text });
+  return 'sheet';
 }

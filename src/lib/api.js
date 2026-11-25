@@ -1,7 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 
-const configuredApiOrigin = (import.meta.env?.VITE_API_BASE_URL || 'https://www.mediveu.site').replace(/\/+$/, '');
-const apiOrigin = configuredApiOrigin === 'https://mediveu.site' ? 'https://www.mediveu.site' : configuredApiOrigin;
+const apiOrigin = 'https://www.mediveu.site';
 
 export function getApiUrl(path) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
