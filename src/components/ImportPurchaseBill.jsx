@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
+import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
 import { collection, doc, getDocs, onSnapshot, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { Camera, Check, FileSpreadsheet, FileText, Loader2, Plus, ScanLine, Trash2, Upload, X } from 'lucide-react';
 import { auth, db } from '../firebase';
@@ -13,11 +14,11 @@ const fields = [
   ['ptr', 'PTR / Rate'], ['mrp', 'MRP'], ['discountPercent', 'Discount %'], ['gstPercent', 'GST %'], ['hsn', 'HSN'],
 ];
 const aliases = {
-  name: ['medicine name', 'medicine', 'product name', 'item name', 'item', 'product', 'drug name'],
-  batch: ['batch', 'batch no', 'batch number', 'lot', 'lot no'], expiry: ['expiry', 'expiry date', 'exp date', 'exp'],
-  qty: ['qty', 'quantity', 'purchase qty', 'units', 'pack'], 'freeQty': ['free qty', 'free', 'scheme qty', 'bonus qty'],
-  ptr: ['ptr', 'ptr rate', 'rate', 'purchase rate', 'purchase price', 'price', 'taxable rate'], mrp: ['mrp', 'retail price'],
-  discountPercent: ['discount', 'discount %', 'disc %', 'discount percent'], gstPercent: ['gst', 'gst %', 'tax %', 'gst percent'], hsn: ['hsn', 'hsn code'],
+  name: ['medicine name', 'medicine', 'product name', 'item name', 'item', 'product', 'drug name', 'particulars', 'description', 'brand', 'material', 'item description', 'product description', 'medicine description', 'stock name'],
+  batch: ['batch', 'batch no', 'batch number', 'b no', 'b no.', 'lot', 'lot no', 'lot number'], expiry: ['expiry', 'expiry date', 'exp date', 'exp', 'exp date', 'expiry month'],
+  qty: ['qty', 'quantity', 'purchase qty', 'units', 'pack', 'pcs', 'piece', 'strip', 'sale qty', 'received qty'], 'freeQty': ['free qty', 'free', 'scheme qty', 'bonus qty', 'sch', 'scheme', 'free units'],
+  ptr: ['ptr', 'ptr rate', 'rate', 'purchase rate', 'purchase price', 'price', 'taxable rate', 'p rate', 'p.rate', 'cost', 'cost price', 'unit rate'], mrp: ['mrp', 'retail price', 'maximum retail price'],
+  discountPercent: ['discount', 'discount %', 'disc %', 'discount percent', 'disc', 'dis %', 'dis percent'], gstPercent: ['gst', 'gst %', 'tax %', 'gst percent', 'tax', 'igst', 'cgst'], hsn: ['hsn', 'hsn code', 'hsn/sac', 'sac code'],
 };
 const normalizeHeader = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
 const parseDate = (value) => {
@@ -35,35 +36,37 @@ const parseDate = (value) => {
 };
 const money = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
-async function compressImage(file) {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  canvas.getContext('2d', { alpha: false }).drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.78));
-  if (!blob) throw new Error('This image could not be prepared. Try another photo.');
-  return blob;
+function findHeaderRow(rows) {
+  let best = { index: 0, score: 0 };
+  rows.slice(0, 25).forEach((row, index) => {
+    const headers = row.map(normalizeHeader);
+    const mapping = Object.fromEntries(fields.map(([key]) => [key, headers.findIndex((header) => aliases[key].some((alias) => header === normalizeHeader(alias) || header.includes(normalizeHeader(alias)) || normalizeHeader(alias).includes(header) && header.length > 2))]));
+    const score = Object.values(mapping).filter((column) => column >= 0).length + (mapping.name >= 0 ? 4 : 0);
+    if (score > best.score) best = { index, score, mapping };
+  });
+  return best;
 }
 
-function mapRows(rows) {
-  if (rows.length < 2) throw new Error('The spreadsheet needs a header row and at least one medicine row.');
-  const headers = rows[0].map(normalizeHeader);
-  const mapping = Object.fromEntries(fields.map(([key]) => [key, headers.findIndex((header) => aliases[key].includes(header))]));
-  if (mapping.name < 0) throw new Error('Medicine Name column was not found. Rename the header or use the sample CSV.');
-  const items = rows.slice(1).filter((row) => row.some((cell) => String(cell ?? '').trim())).map((row) => {
+function mapRows(rows, mapping, headerIndex = 0) {
+  return rows.slice(headerIndex + 1).filter((row) => row.some((cell) => String(cell ?? '').trim())).map((row) => {
     const value = (key) => mapping[key] < 0 ? '' : row[mapping[key]] ?? '';
     return {
       ...emptyLine(), name: String(value('name')).trim(), batch: String(value('batch')).trim(), expiry: parseDate(value('expiry')),
-      qty: Number(value('qty')) || 0, freeQty: Number(value('freeQty')) || 0, ptr: Number(value('ptr')) || 0, mrp: Number(value('mrp')) || 0,
-      discountPercent: Number(String(value('discountPercent')).replace('%', '')) || 0,
-      gstPercent: Number(String(value('gstPercent')).replace('%', '')) || 0, hsn: String(value('hsn')).trim(),
+      qty: Number(String(value('qty')).replace(/,/g, '')) || 0, freeQty: Number(String(value('freeQty')).replace(/,/g, '')) || 0,
+      ptr: Number(String(value('ptr')).replace(/[₹,]/g, '')) || 0, mrp: Number(String(value('mrp')).replace(/[₹,]/g, '')) || 0,
+      discountPercent: Number(String(value('discountPercent')).replace(/[%,]/g, '')) || 0,
+      gstPercent: Number(String(value('gstPercent')).replace(/[%,]/g, '')) || 0, hsn: String(value('hsn')).trim(),
     };
   }).filter((item) => item.name);
-  if (!items.length) throw new Error('No medicine rows were found in this spreadsheet.');
-  return items;
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('The selected file could not be read.'));
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.readAsDataURL(blob);
+  });
 }
 
 export default function ImportPurchaseBill({ user, showToast, canEdit = true }) {
@@ -77,6 +80,9 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true }) 
   const [paymentMode, setPaymentMode] = useState('Paid');
   const [items, setItems] = useState([]);
   const [fileName, setFileName] = useState('');
+  const [sheetRows, setSheetRows] = useState([]);
+  const [columnMapping, setColumnMapping] = useState(null);
+  const [headerIndex, setHeaderIndex] = useState(0);
   const pickerRef = useRef(null);
 
   useEffect(() => {
@@ -92,39 +98,51 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true }) 
   }, 0), [items]);
   const close = () => { if (busy) return; setOpen(false); setError(''); };
 
+  const parseWithAI = async (payload) => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('Your sign-in session expired. Sign in again and retry.');
+    let response;
+    try {
+      response = await fetch(getApiUrl('/api/parse-purchase-bill'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(payload),
+      });
+    } catch {
+      throw new Error('Could not reach the bill scanning service. Check your connection and try again.');
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'The bill could not be scanned. Try again.');
+    return result;
+  };
+
   const onFile = async (file) => {
     if (!file) return;
     setError(''); setBusy(true); setFileName(file.name);
     try {
-      if (/\.(csv|xlsx|xls)$/i.test(file.name) || file.type.includes('spreadsheet') || file.type === 'text/csv') {
+      const fileLower = file.name.toLowerCase();
+      const isSpreadsheet = /\.(csv|xlsx|xls|tsv|txt)$/i.test(fileLower) || /spreadsheet|excel|csv|tab-separated/i.test(file.type);
+      const isImage = file.type.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/i.test(fileLower);
+      const isPdf = file.type === 'application/pdf' || fileLower.endsWith('.pdf');
+      if (isSpreadsheet) {
         const data = await file.arrayBuffer();
-        const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+        const workbook = XLSX.read(data, { type: 'array', cellDates: true, raw: false });
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
-        setItems(mapRows(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })));
-        setTab('review');
-        return;
+        if (!sheet) throw new Error('This spreadsheet has no readable sheet.');
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false });
+        if (rows.length < 2) throw new Error('The spreadsheet needs a header row and at least one medicine row.');
+        const detected = findHeaderRow(rows);
+        const mapping = detected.mapping || Object.fromEntries(fields.map(([key]) => [key, -1]));
+        setSheetRows(rows); setHeaderIndex(detected.index); setColumnMapping(mapping);
+        if (mapping.name < 0) { setTab('mapper'); return; }
+        const parsed = mapRows(rows, mapping, detected.index);
+        if (!parsed.length) throw new Error('No medicine rows were found below the detected header.');
+        setItems(parsed); setTab('review'); return;
       }
-      if (!(file.type.startsWith('image/') || file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) {
-        throw new Error('Choose an invoice photo, PDF, CSV, or Excel spreadsheet.');
-      }
+      if (!isImage && !isPdf) throw new Error('Choose an image, PDF, CSV, TSV, TXT, XLS, or XLSX file.');
       let upload = file;
-      let mimeType = file.type || 'application/pdf';
-      if (file.type.startsWith('image/')) { upload = await compressImage(file); mimeType = 'image/jpeg'; }
-      if (upload.size > 2_800_000) throw new Error('This file is too large to scan. Use a smaller PDF or a clearer compressed photo.');
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('The selected file could not be read.'));
-        reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-        reader.readAsDataURL(upload);
-      });
-      const token = await auth.currentUser?.getIdToken();
-      if (!token) throw new Error('Your sign-in session expired. Sign in again and retry.');
-      const response = await fetch(getApiUrl('/api/parse-purchase-bill'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ fileData: base64, mimeType, fileName: file.name }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'The bill could not be scanned. Try again.');
+      let mimeType = isPdf ? 'application/pdf' : file.type;
+      if (isImage) { upload = await compressImage(file); mimeType = 'image/jpeg'; }
+      if (upload.size > 3_000_000) throw new Error('This file is too large to scan. Choose a smaller PDF or image.');
+      const result = await parseWithAI({ fileData: await blobToBase64(upload), mimeType, fileName: file.name });
       setBill((current) => ({
         ...current, supplierName: result.supplierName || current.supplierName, supplierGstin: result.supplierGstin || current.supplierGstin,
         invoiceNumber: result.invoiceNumber || current.invoiceNumber, invoiceDate: parseDate(result.invoiceDate) || current.invoiceDate,
@@ -139,6 +157,31 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true }) 
 
   const updateItem = (index, key, value) => setItems((current) => current.map((item, position) => position === index ? { ...item, [key]: value } : item));
   const addItem = () => setItems((current) => [...current, emptyLine()]);
+  const applyColumnMapping = () => {
+    const parsed = mapRows(sheetRows, columnMapping, headerIndex);
+    if (!parsed.length) return setError('No medicine names were found in the selected column. Check your mapping.');
+    setItems(parsed); setError(''); setTab('review');
+  };
+  const extractSheetWithAI = async () => {
+    setBusy(true); setError('');
+    try {
+      const text = sheetRows.map((row) => row.map((cell) => String(cell ?? '')).join('\t')).join('\n').slice(0, 180_000);
+      const result = await parseWithAI({ textData: text, fileName });
+      setBill((current) => ({ ...current, supplierName: result.supplierName || current.supplierName, supplierGstin: result.supplierGstin || current.supplierGstin, invoiceNumber: result.invoiceNumber || current.invoiceNumber, invoiceDate: parseDate(result.invoiceDate) || current.invoiceDate }));
+      setItems((result.items || []).map((item) => ({ ...emptyLine(), ...item, batch: item.batch || '', expiry: parseDate(item.expiry) })));
+      setTab('review');
+    } catch (caught) { setError(caught.message || 'The spreadsheet could not be extracted.'); }
+    finally { setBusy(false); }
+  };
+  const openNativePicker = async (source) => {
+    try {
+      const file = await pickImage(source, pickerRef);
+      if (file) await onFile(file);
+    } catch (caught) {
+      if (caught?.message?.toLowerCase().includes('cancel')) return;
+      setError('Camera or gallery could not open. Check app permissions and try again.');
+    }
+  };
   const downloadSample = () => {
     const csv = 'Medicine Name,Batch,Expiry,Qty,Free Qty,PTR/Rate,MRP,Discount %,GST %,HSN\nPARACETAMOL 650MG,BT2401,2027-12-31,10,1,12.5,20,5,12,30049099\n';
     const link = document.createElement('a');
@@ -237,11 +280,18 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true }) 
           <button type="button" role="tab" aria-selected={tab === 'scan'} onClick={() => setTab('scan')} className={`flex items-center gap-2 rounded-t-lg px-4 py-3 text-sm font-bold ${tab === 'scan' ? 'border-b-2 border-brand-sky text-white' : 'text-slate-400 hover:text-white'}`}><Camera size={16} /> Scan Photo / PDF</button>
           <button type="button" role="tab" aria-selected={tab === 'upload'} onClick={() => setTab('upload')} className={`flex items-center gap-2 rounded-t-lg px-4 py-3 text-sm font-bold ${tab === 'upload' ? 'border-b-2 border-brand-sky text-white' : 'text-slate-400 hover:text-white'}`}><FileSpreadsheet size={16} /> Upload CSV / Excel</button>
         </div>
-        {tab !== 'review' ? <main className="flex-1 overflow-y-auto p-4 sm:p-6">
-          <div className="mx-auto max-w-3xl rounded-2xl border border-dashed border-slate-600 bg-slate-900/70 p-6 text-center sm:p-10">
+        {tab === 'mapper' ? <main className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
+          <section className="rounded-2xl border border-white/10 bg-slate-900 p-5">
+            <h3 className="text-lg font-bold text-white">Map spreadsheet columns</h3><p className="mt-1 text-sm text-slate-400">We couldn&apos;t identify the medicine-name header. Choose the matching columns below; your spreadsheet will still import.</p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{fields.map(([key, label]) => <label key={key} className="text-xs font-bold text-slate-400">{label}<select value={columnMapping?.[key] ?? -1} onChange={(event) => setColumnMapping((current) => ({ ...current, [key]: Number(event.target.value) }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option value={-1}>Not mapped</option>{(sheetRows[headerIndex] || []).map((cell, index) => <option key={index} value={index}>{String(cell || `Column ${index + 1}`).slice(0, 70)}</option>)}</select></label>)}</div>
+          </section>
+          <section className="overflow-x-auto rounded-xl border border-white/10 bg-slate-900"><h4 className="p-4 font-bold text-white">First five rows · preview</h4><table className="w-full min-w-max text-left text-xs"><tbody>{sheetRows.slice(headerIndex, headerIndex + 5).map((row, rowIndex) => <tr key={rowIndex} className="border-t border-white/5">{row.map((cell, columnIndex) => <td key={columnIndex} className="max-w-56 truncate px-3 py-2 text-slate-300">{String(cell ?? '')}</td>)}</tr>)}</tbody></table></section>
+          <div className="flex flex-wrap gap-3"><button type="button" disabled={busy || columnMapping?.name < 0} onClick={applyColumnMapping} className="rounded-xl bg-emerald-400 px-5 py-3 font-bold text-slate-950 disabled:opacity-50">Import mapped columns</button><button type="button" disabled={busy} onClick={extractSheetWithAI} className="rounded-xl border border-brand-sky/40 px-5 py-3 font-bold text-brand-sky disabled:opacity-50">{busy ? 'Extracting…' : 'Extract with AI'}</button><button type="button" onClick={() => setTab('upload')} className="rounded-xl border border-slate-700 px-5 py-3 font-bold text-slate-300">Choose another file</button></div>
+        </main> : tab !== 'review' ? <main className="flex-1 overflow-y-auto p-4 sm:p-6">
+          <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onFile(event.dataTransfer.files?.[0]); }} className="mx-auto max-w-3xl rounded-2xl border border-dashed border-slate-600 bg-slate-900/70 p-6 text-center sm:p-10">
             {tab === 'scan' ? <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-brand-sky/10 text-brand-sky"><ScanLine size={26} /></div><h3 className="text-lg font-bold text-white">Scan a distributor invoice</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">Capture a clear photo or upload an image/PDF. Large photos are resized to 1600px before secure extraction.</p>
-              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = 'image/*'; pickerRef.current.capture = 'environment'; pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-sky px-5 font-bold text-slate-950 hover:brightness-110"><Camera size={18} /> Use camera</button><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = 'image/*,.pdf,application/pdf'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><Upload size={18} /> Upload photo or PDF</button></div>
-            </> : <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300"><FileSpreadsheet size={26} /></div><h3 className="text-lg font-bold text-white">Import a bill spreadsheet</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">CSV and Excel files are parsed on your device. We’ll map familiar headers to reviewable stock fields.</p><div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = '.csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 font-bold text-slate-950 hover:brightness-110"><Upload size={18} /> Choose CSV / Excel</button><button type="button" onClick={downloadSample} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><FileText size={17} /> Download Sample CSV</button></div><p className="mt-5 text-xs text-slate-500">Medicine Name, Batch, Expiry, Qty, Free Qty, PTR/Rate, MRP, Discount %, GST %, HSN</p></>}
+              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => openNativePicker(CameraSource.CAMERA)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-sky px-5 font-bold text-slate-950 hover:brightness-110"><Camera size={18} /> Use camera</button><button type="button" onClick={() => openNativePicker(CameraSource.PHOTOS)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><Upload size={18} /> Choose from gallery</button></div>
+            </> : <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300"><FileSpreadsheet size={26} /></div><h3 className="text-lg font-bold text-white">Import a bill spreadsheet</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">CSV and Excel files are parsed on your device. We’ll map familiar headers to reviewable stock fields.</p><div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = '.jpg,.jpeg,.png,.webp,.heic,.pdf,.csv,.xlsx,.xls,.tsv,.txt,image/*,application/pdf,text/csv'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 font-bold text-slate-950 hover:brightness-110"><Upload size={18} /> Choose a bill file</button><button type="button" onClick={downloadSample} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><FileText size={17} /> Download Sample CSV</button></div><p className="mt-5 text-xs text-slate-500">Medicine Name, Batch, Expiry, Qty, Free Qty, PTR/Rate, MRP, Discount %, GST %, HSN</p></>}
             <input ref={pickerRef} type="file" className="sr-only" onChange={(event) => { onFile(event.target.files?.[0]); event.target.value = ''; }} />
           </div>
           {busy && <p className="mt-4 flex items-center justify-center gap-2 text-sm text-brand-sky"><Loader2 className="animate-spin" size={17} /> {tab === 'scan' ? 'Reading and extracting invoice…' : 'Reading spreadsheet…'}</p>}
@@ -261,7 +311,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true }) 
           </section>
         </main>}
         {error && <p role="alert" className="mx-4 mb-3 rounded-lg border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200 sm:mx-6">{error}</p>}
-        {tab === 'review' && <footer className="flex flex-col-reverse gap-3 border-t border-white/10 bg-slate-900 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"><div><p className="text-xs font-bold uppercase tracking-wider text-slate-500">Estimated bill total</p><p className="text-2xl font-black text-white">{money(totals)}</p></div><div className="flex gap-2"><button type="button" disabled={busy} onClick={() => { setTab(fileName.match(/\.(csv|xlsx|xls)$/i) ? 'upload' : 'scan'); setItems([]); }} className="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-slate-300 hover:bg-white/5">Back</button><button type="button" disabled={busy || !items.length} onClick={confirmStock} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-black text-slate-950 hover:brightness-110 disabled:opacity-50 sm:flex-none">{busy ? <Loader2 className="animate-spin" size={17} /> : <Check size={17} />} {busy ? 'Saving stock…' : 'Confirm & Add to Stock'}</button></div></footer>}
+        {tab === 'review' && <footer className="flex flex-col-reverse gap-3 border-t border-white/10 bg-slate-900 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"><div><p className="text-xs font-bold uppercase tracking-wider text-slate-500">Estimated bill total</p><p className="text-2xl font-black text-white">{money(totals)}</p></div><div className="flex gap-2"><button type="button" disabled={busy} onClick={() => { setTab(fileName.match(/\.(csv|xlsx|xls|tsv|txt)$/i) ? 'upload' : 'scan'); setItems([]); }} className="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-slate-300 hover:bg-white/5">Back</button><button type="button" disabled={busy || !items.length} onClick={confirmStock} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-black text-slate-950 hover:brightness-110 disabled:opacity-50 sm:flex-none">{busy ? <Loader2 className="animate-spin" size={17} /> : <Check size={17} />} {busy ? 'Saving stock…' : 'Confirm & Add to Stock'}</button></div></footer>}
       </div>
     </div>}
   </>;
