@@ -52,7 +52,7 @@ function PlanBanner({ userData, go }) {
   );
 }
 
-export default function Dashboard({ userData = {}, data = {}, go = () => {} }) {
+export default function Dashboard({ userData = {}, data = {}, go = () => {}, canViewReportsAndGst = true }) {
   const [members, setMembers] = useState([]);
   useEffect(() => {
     if (userData.role !== 'owner' || !userData.storeId) {
@@ -116,7 +116,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {} }) {
           <p className="text-sm text-slate-400">Welcome back</p>
           <h1 className="text-2xl md:text-3xl font-extrabold text-white text-balance">{storeName || 'Your Store'}</h1>
         </div>
-        <Button onClick={() => go('billing')}>{userData?.role === 'accountant' ? <><FileText size={16} /> View invoices</> : <><Plus size={16} /> New Bill</>}</Button>
+        <Button onClick={() => go('billing')}>{userData?.role === 'accountant' || userData?.permissions?.canCreateBill === false ? <><FileText size={16} /> View billing</> : <><Plus size={16} /> New Bill</>}</Button>
       </div>
 
       {userData?.role === 'owner' && <PlanBanner userData={userData} go={go} />}
@@ -146,14 +146,14 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {} }) {
       )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-        <Stat icon={IndianRupee} label="Today" value={formatMoney(stats.today)} sub={`Month ${formatMoney(stats.month)}`} tone="bg-brand-green/15 text-brand-green" />
-        <Stat icon={FileText} label="Invoices" value={bills.length} sub={`Lifetime ${formatMoney(stats.total)}`} tone="bg-brand-blue/15 text-brand-sky" />
+        {canViewReportsAndGst && <Stat icon={IndianRupee} label="Today" value={formatMoney(stats.today)} sub={`Month ${formatMoney(stats.month)}`} tone="bg-brand-green/15 text-brand-green" />}
+        <Stat icon={FileText} label="Invoices" value={bills.length} sub={canViewReportsAndGst ? `Lifetime ${formatMoney(stats.total)}` : undefined} tone="bg-brand-blue/15 text-brand-sky" />
         <Stat icon={Package} label="Products" value={inventory.length} sub={`${stats.lowStock.length} low stock`} tone="bg-amber-500/15 text-amber-300" />
         <Stat icon={Users} label="Customers" value={customers.length} tone="bg-fuchsia-500/15 text-fuchsia-300" />
       </div>
 
       <div className="grid lg:grid-cols-3 gap-4">
-        <Card className="p-5 lg:col-span-2">
+        {canViewReportsAndGst && <Card className="p-5 lg:col-span-2">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-bold text-white">Sales: last 7 days</h2>
             <span className="text-xs text-slate-400 tabular">{formatMoney(stats.days.reduce((a, d) => a + d.v, 0))}</span>
@@ -167,7 +167,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {} }) {
               </div>
             ))}
           </div>
-        </Card>
+        </Card>}
 
         <Card className="p-5">
           <div className="flex items-center justify-between mb-3">
@@ -204,7 +204,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {} }) {
                 <div className="text-sm font-semibold text-white truncate">{b.buyerDetails?.name || 'Cash Customer'}</div>
                 <button onClick={() => go('billing', b)} className="text-sm text-brand-sky hover:underline">{b.invoiceDetails?.invoiceNumber || 'Open invoice'} · {b.status === 'draft' ? 'Draft' : formatDate(b.createdAt || b.invoiceDetails?.date)}</button>
               </div>
-              <span className="text-sm font-bold text-white tabular">{formatMoney(b.totals?.grandTotal)}</span>
+              {canViewReportsAndGst && <span className="text-sm font-bold text-white tabular">{formatMoney(b.totals?.grandTotal)}</span>}
             </li>
           ))}
           {!stats.recent.length && <li className="px-5 py-8 text-center text-sm text-slate-500">No invoices yet. Create your first bill.</li>}

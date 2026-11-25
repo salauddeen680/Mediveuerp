@@ -28,7 +28,7 @@ function barcodeValues(rawValue) {
   return [...new Set(values.filter(Boolean))];
 }
 
-export default function Inventory({ user, canEdit = true, showToast, initialBarcode = '' }) {
+export default function Inventory({ user, canEdit = true, canDeleteOrAdjust = false, canViewPurchaseRateAndProfit = false, showToast, initialBarcode = '' }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -262,7 +262,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
               onChange={e => setSearchTerm(e.target.value)}
             />
           </div>
-          {canEdit && <ImportPurchaseBill user={user} showToast={showToast} canEdit={canEdit} />}
+          {canEdit && <ImportPurchaseBill user={user} showToast={showToast} canEdit={canEdit} canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} canManageKhata={user?.permissions?.canManageKhata === true || user?.role === 'owner'} />}
           {canEdit && <button
             onClick={() => { setEditItemId(null); setFormData({ name: '', barcode: '', manufacturer: '', packSize: '', composition: '', mfgDate: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 }); setShowModal(true); }}
             className="flex items-center bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-bold shadow-md transition-colors shrink-0"
@@ -285,7 +285,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
                 <th className="p-4 font-bold border-b border-slate-700">Batch No</th>
                 <th className="p-4 font-bold border-b border-slate-700">Expiry Date</th>
                 <th className="p-4 font-bold border-b border-slate-700 text-center">Stock (Qty)</th>
-                <th className="p-4 font-bold border-b border-slate-700 text-right">Purchase Rate</th>
+                {canViewPurchaseRateAndProfit && <th className="p-4 font-bold border-b border-slate-700 text-right">Purchase Rate</th>}
                 <th className="p-4 font-bold border-b border-slate-700 text-right">MRP</th>
                 <th className="p-4 font-bold border-b border-slate-700 text-center">GST %</th>
                 <th className="p-4 font-bold border-b border-slate-700 text-center">Actions</th>
@@ -293,11 +293,11 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
             </thead>
             <tbody className="divide-y divide-slate-700/50 text-sm">
               {loading ? (
-                <tr><td colSpan="9" className="p-8 text-center text-slate-500 font-bold">Loading Inventory...</td></tr>
+                <tr><td colSpan={canViewPurchaseRateAndProfit ? 9 : 8} className="p-8 text-center text-slate-500 font-bold">Loading Inventory...</td></tr>
               ) : loadError ? (
-                <tr><td colSpan="9" role="alert" className="p-8 text-center text-red-300">{loadError} <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="ml-2 text-brand-sky underline">Retry</button></td></tr>
+                <tr><td colSpan={canViewPurchaseRateAndProfit ? 9 : 8} role="alert" className="p-8 text-center text-red-300">{loadError} <button type="button" onClick={() => setRetryKey((key) => key + 1)} className="ml-2 text-brand-sky underline">Retry</button></td></tr>
               ) : filteredItems.length === 0 ? (
-                <tr><td colSpan="9" className="p-8 text-center text-slate-500 font-bold">No medicines found. Click "Add Medicine" to add stock.</td></tr>
+                <tr><td colSpan={canViewPurchaseRateAndProfit ? 9 : 8} className="p-8 text-center text-slate-500 font-bold">No medicines found. Click "Add Medicine" to add stock.</td></tr>
               ) : (
                 filteredItems.map((item) => {
                   const expInfo = getExpiryStatus(item.expiryDate);
@@ -318,18 +318,14 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
                           {item.qty} {isLowStock && '⚠️'}
                         </span>
                       </td>
-                      <td className="p-4 text-right font-semibold">₹{Number(item.rate).toFixed(2)}</td>
+                      {canViewPurchaseRateAndProfit && <td className="p-4 text-right font-semibold">₹{Number(item.rate).toFixed(2)}</td>}
                       <td className="p-4 text-right font-bold text-white">₹{Number(item.mrp).toFixed(2)}</td>
                       <td className="p-4 text-center font-semibold">{item.gstPercent}%</td>
                       <td className="p-4 text-center">
-                        {canEdit ? <div className="flex items-center justify-center gap-2">
-                          <button type="button" onClick={() => handleEdit(item)} aria-label={`Edit ${item.name}`} className="text-blue-400 hover:text-blue-300 p-1.5 rounded hover:bg-slate-700">
-                            <Edit2 size={16} />
-                          </button>
-                          <button type="button" onClick={() => handleDelete(item.id)} aria-label={`Delete ${item.name}`} className="text-red-400 hover:text-red-300 p-1.5 rounded hover:bg-slate-700">
-                            <Trash2 size={16} />
-                          </button>
-                        </div> : <span className="text-xs text-slate-500">View only</span>}
+                        {canDeleteOrAdjust ? <div className="flex items-center justify-center gap-2">
+                          <button type="button" onClick={() => handleEdit(item)} aria-label={`Edit ${item.name}`} className="text-blue-400 hover:text-blue-300 p-1.5 rounded hover:bg-slate-700"><Edit2 size={16} /></button>
+                          <button type="button" onClick={() => handleDelete(item.id)} aria-label={`Delete ${item.name}`} className="text-red-400 hover:text-red-300 p-1.5 rounded hover:bg-slate-700"><Trash2 size={16} /></button>
+                        </div> : <span className="text-xs text-slate-500">{canEdit ? 'Add stock only' : 'View only'}</span>}
                       </td>
                     </tr>
                   );
@@ -431,16 +427,10 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
                     placeholder="0"
                   />
                 </div>
-                <div>
+                {canViewPurchaseRateAndProfit && <div>
                   <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Rate (Purchase)</label>
-                  <input 
-                    type="number" required
-                    className="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-white font-bold outline-none focus:border-blue-500" 
-                    value={formData.rate} 
-                    onChange={e => setFormData({...formData, rate: e.target.value})} 
-                    placeholder="0.00"
-                  />
-                </div>
+                  <input type="number" min="0" step="0.01" className="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-white font-bold outline-none focus:border-blue-500" value={formData.rate} onChange={e => setFormData({...formData, rate: e.target.value})} placeholder="0.00" />
+                </div>}
                 <div>
                   <label className="block text-xs font-bold text-slate-400 uppercase mb-1">MRP</label>
                   <input 

@@ -6,7 +6,7 @@ import { readableFirebaseError } from '../lib/firebaseError';
 import { ShoppingCart, Save, Plus, Trash2, ArrowLeft } from 'lucide-react';
 import ImportPurchaseBill from './ImportPurchaseBill';
 
-export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, showToast }) {
+export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, showToast, canEdit = true, canViewPurchaseRateAndProfit = false, canManageKhata = false }) {
   const [suppliers, setSuppliers] = useState([]);
   const [supplierError, setSupplierError] = useState('');
   const [supplierRetry, setSupplierRetry] = useState(0);
@@ -149,6 +149,8 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
           items: normalizedItems,
           totals,
           createdBy: user.uid,
+          createdByUid: user.uid,
+          createdByName: user.displayName || user.email || 'Store staff',
           createdAt: serverTimestamp(),
         });
         matches.forEach(({ group, match }) => {
@@ -173,7 +175,7 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
             });
           }
         });
-        transaction.set(operation.supplierTransactionRef, {
+        if (canManageKhata) transaction.set(operation.supplierTransactionRef, {
           supplierId: billDetails.supplierId,
           supplierName: billDetails.supplierName,
           type: 'DEBIT',
@@ -186,7 +188,7 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
       });
 
       pendingOperationRef.current = null;
-      showToast?.(result === 'already-saved' ? 'This purchase was already saved.' : 'Purchase saved; inventory and supplier ledger updated.');
+      showToast?.(result === 'already-saved' ? 'This purchase was already saved.' : canManageKhata ? 'Purchase saved; inventory and supplier ledger updated.' : 'Purchase saved and inventory updated.');
       onNavigate?.('suppliers');
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'Purchase could not be saved. No purchase, stock, or ledger changes were committed.'), 'error');
@@ -266,7 +268,7 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
               <div><label className={flClass}>Batch No</label><input type="text" className={fiClass} value={item.batchNo} onChange={e => handleItemChange(index, 'batchNo', e.target.value)} /></div>
               <div><label className={flClass}>Expiry</label><input type="date" className={fiClass} value={item.expiryDate} onChange={e => handleItemChange(index, 'expiryDate', e.target.value)} /></div>
               <div><label className={flClass}>Qty Received</label><input type="number" className={fiClass} value={item.qty} onChange={e => handleItemChange(index, 'qty', e.target.value)} /></div>
-              <div><label className={flClass}>Purch. Rate</label><input type="number" className={fiClass} value={item.rate} onChange={e => handleItemChange(index, 'rate', e.target.value)} /></div>
+              <div><label className={flClass}>{canViewPurchaseRateAndProfit ? 'Purch. Rate' : 'Purch. Rate (hidden)'}</label><input type={canViewPurchaseRateAndProfit ? 'number' : 'password'} min="0" className={fiClass} value={item.rate} onChange={e => handleItemChange(index, 'rate', e.target.value)} aria-label={canViewPurchaseRateAndProfit ? 'Purchase rate' : 'Purchase rate hidden from this account'} /></div>
               <div><label className={flClass}>MRP</label><input type="number" className={fiClass} value={item.mrp} onChange={e => handleItemChange(index, 'mrp', e.target.value)} /></div>
               <div><label className={flClass}>GST %</label>
                 <select className={fiClass} value={item.gstPercent} onChange={e => handleItemChange(index, 'gstPercent', e.target.value)}>

@@ -4,6 +4,15 @@ import { Copy, KeyRound, RefreshCw, ShieldCheck, Trash2, Users, UserRoundX } fro
 import { db } from '../firebase';
 import { Button, Card, Field, PageHeader, Badge } from './ui';
 import { readableFirebaseError } from '../lib/firebaseError';
+import { DEFAULT_STAFF_PERMISSIONS, MANAGER_PERMISSIONS, permissionsFor } from '../lib/permissions';
+
+const permissionLabels = {
+  canCreateBill: 'Create bills', canEditOrDeleteBill: 'Edit or delete bills',
+  canViewPurchaseRateAndProfit: 'View purchase rate and profit', canAddOrImportStock: 'Add or import stock',
+  canDeleteOrAdjustStock: 'Delete or adjust stock', canManageKhata: 'Manage customer and supplier Khata',
+  canViewReportsAndGst: 'View reports and GST',
+};
+const presetFor = (role) => role === 'manager' ? MANAGER_PERMISSIONS : DEFAULT_STAFF_PERMISSIONS;
 
 const roles = [
   { id: 'manager', label: 'Manager' },
@@ -31,10 +40,14 @@ export default function TeamAccess({ user, showToast }) {
   const [invitations, setInvitations] = useState([]);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('worker');
+  const [preset, setPreset] = useState('worker');
   const [invite, setInvite] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
+  const [permissions, setPermissions] = useState(DEFAULT_STAFF_PERMISSIONS);
+  const [editingMember, setEditingMember] = useState(null);
+  const [editPermissions, setEditPermissions] = useState(DEFAULT_STAFF_PERMISSIONS);
 
   useEffect(() => {
     if (!user?.storeId || user.role !== 'owner') return undefined;
@@ -79,6 +92,7 @@ export default function TeamAccess({ user, showToast }) {
         storeId: user.storeId,
         email: normalizedEmail,
         role,
+        permissions: { ...(preset === 'custom' ? permissions : presetFor(role)), isActive: true },
         status: 'pending',
         createdBy: user.uid,
         createdAt: serverTimestamp(),
@@ -99,13 +113,35 @@ export default function TeamAccess({ user, showToast }) {
     if (!roles.some((item) => item.id === nextRole)) return;
     setBusy(true);
     try {
-      await updateDoc(doc(db, 'stores', user.storeId, 'members', memberUid), { role: nextRole });
+      await updateDoc(doc(db, 'stores', user.storeId, 'members', memberUid), { role: nextRole, permissions: presetFor(nextRole) });
       showToast('Team permissions updated');
     } catch (error) {
       showToast(readableFirebaseError(error, 'Could not update team role.'), 'error');
     } finally {
       setBusy(false);
     }
+  };
+
+  const saveMemberPermissions = async () => {
+    if (!editingMember) return;
+    setBusy(true);
+    try {
+      await updateDoc(doc(db, 'stores', user.storeId, 'members', editingMember.id), { permissions: editPermissions });
+      setEditingMember(null);
+      showToast('Staff permissions updated');
+    } catch (error) {
+      showToast(readableFirebaseError(error, 'Could not update staff permissions.'), 'error');
+    } finally { setBusy(false); }
+  };
+
+  const toggleMemberActive = async (member) => {
+    const next = { ...permissionsFor(member), isActive: !permissionsFor(member).isActive };
+    setBusy(true);
+    try {
+      await updateDoc(doc(db, 'stores', user.storeId, 'members', member.id), { permissions: next });
+      showToast(next.isActive ? 'Staff access restored' : 'Staff access disabled');
+    } catch (error) { showToast(readableFirebaseError(error, 'Could not update staff access.'), 'error'); }
+    finally { setBusy(false); }
   };
 
   const removeMember = async (member) => {
@@ -161,10 +197,15 @@ export default function TeamAccess({ user, showToast }) {
 
         <div className="grid gap-3 sm:grid-cols-[1fr_190px_auto] sm:items-end">
           <Field label="Teammate email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="name@store.com" />
-          <Field as="select" label="Role" value={role} onChange={(event) => setRole(event.target.value)}>
-            {roles.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          <Field as="select" label="Role preset" value={preset} onChange={(event) => { const nextPreset = event.target.value; setPreset(nextPreset); if (nextPreset !== 'custom') { setRole(nextPreset); setPermissions(presetFor(nextPreset)); } }}>
+            <option value="worker">Worker / Cashier</option><option value="manager">Manager</option><option value="custom">Custom</option>
           </Field>
           <Button type="button" onClick={createInvite} disabled={busy}><KeyRound size={16} /> Create invite</Button>
+        </div>
+        <div className="grid gap-2 rounded-xl border border-white/10 bg-ink-950/40 p-4 sm:grid-cols-2">
+          <p className="sm:col-span-2 text-sm font-semibold text-white">Staff permissions</p>
+          {Object.entries(permissionLabels).map(([key, label]) => <label key={key} className="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" checked={Boolean(permissions[key])} onChange={(event) => setPermissions((current) => ({ ...current, [key]: event.target.checked }))} className="accent-sky-400" />{label}</label>)}
+          <label className="flex items-center gap-2 text-sm text-slate-300">Maximum discount % <input type="number" min="0" max="100" value={permissions.maxDiscountPercent} onChange={(event) => setPermissions((current) => ({ ...current, maxDiscountPercent: Math.max(0, Math.min(100, Number(event.target.value))) }))} className="w-20 rounded-lg border border-white/10 bg-ink-900 px-2 py-1 text-white" /></label>
         </div>
 
         {invite && (
@@ -208,7 +249,9 @@ export default function TeamAccess({ user, showToast }) {
                       {roles.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                     </select>
                   </label>
-                  <Button type="button" variant="danger" className="!px-3" disabled={busy} onClick={() => removeMember(member)} aria-label={`Remove ${member.email || 'team member'}`} title="Remove access"><UserRoundX size={16} /><span className="sr-only">Remove access</span></Button>
+                  <Button type="button" variant="secondary" className="!px-3" disabled={busy} onClick={() => { setEditingMember(member); setEditPermissions(permissionsFor(member)); }} aria-label={`Edit permissions for ${member.email || 'team member'}`} title="Edit permissions"><ShieldCheck size={16} /><span className="sr-only">Edit permissions</span></Button>
+                  <Button type="button" variant={permissionsFor(member).isActive ? 'danger' : 'secondary'} className="!px-3" disabled={busy} onClick={() => toggleMemberActive(member)} aria-label={`${permissionsFor(member).isActive ? 'Disable' : 'Enable'} ${member.email || 'team member'}`} title={permissionsFor(member).isActive ? 'Instantly disable access' : 'Restore access'}>{permissionsFor(member).isActive ? <UserRoundX size={16} /> : <ShieldCheck size={16} />}<span className="sr-only">{permissionsFor(member).isActive ? 'Disable access' : 'Enable access'}</span></Button>
+                  <Button type="button" variant="danger" className="!px-3" disabled={busy} onClick={() => removeMember(member)} aria-label={`Remove ${member.email || 'team member'}`} title="Remove access"><Trash2 size={16} /><span className="sr-only">Remove access</span></Button>
                 </div>
               )}
             </div>
@@ -244,6 +287,14 @@ export default function TeamAccess({ user, showToast }) {
           {!loadError && !pendingInvitations.length && <p className="py-4 text-sm text-slate-500">No pending invitations.</p>}
         </div>
       </Card>
+
+      {editingMember && <div className="fixed inset-0 z-[100] grid place-items-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="staff-permissions-title">
+        <Card className="w-full max-w-xl space-y-4 p-5"><div><h2 id="staff-permissions-title" className="text-lg font-bold text-white">Permissions · {editingMember.email}</h2><p className="mt-1 text-sm text-slate-400">Changes apply immediately to this account.</p></div>
+          <div className="grid gap-3 sm:grid-cols-2">{Object.entries(permissionLabels).map(([key, label]) => <label key={key} className="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" checked={Boolean(editPermissions[key])} onChange={(event) => setEditPermissions((current) => ({ ...current, [key]: event.target.checked }))} className="accent-sky-400" />{label}</label>)}
+            <label className="flex items-center gap-2 text-sm text-slate-300">Maximum discount % <input type="number" min="0" max="100" value={editPermissions.maxDiscountPercent} onChange={(event) => setEditPermissions((current) => ({ ...current, maxDiscountPercent: Math.max(0, Math.min(100, Number(event.target.value))) }))} className="w-20 rounded-lg border border-white/10 bg-ink-900 px-2 py-1 text-white" /></label>
+          </div><div className="flex justify-end gap-2"><Button type="button" variant="secondary" disabled={busy} onClick={() => setEditingMember(null)}>Cancel</Button><Button type="button" disabled={busy} onClick={saveMemberPermissions}>Save permissions</Button></div>
+        </Card>
+      </div>}
     </div>
   );
 }

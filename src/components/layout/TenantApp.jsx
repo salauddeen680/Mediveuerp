@@ -46,8 +46,8 @@ function useOnline() {
   return online;
 }
 
-function NavList({ path, go, onLogout, role }) {
-  const visibleNav = NAV.filter(({ id }) => canAccessView(role, id));
+function NavList({ path, go, onLogout, role, permissions }) {
+  const visibleNav = NAV.filter(({ id }) => canAccessView(role, id, permissions));
   return (
     <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Main">
       {visibleNav.map(({ id, label, icon: Icon }) => (
@@ -79,16 +79,17 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const [inventoryBarcode, setInventoryBarcode] = useState('');
   const online = useOnline();
   const role = user?.role || 'worker';
-  const visibleBottom = (role === 'worker' ? WORKER_BOTTOM : BOTTOM).filter((id) => canAccessView(role, id));
-  const { plan, timeLeft, isUrgent } = useSubscriptionTimer(userData || {});
+  const permissions = user?.permissions || {};
+  const visibleBottom = (role === 'worker' ? WORKER_BOTTOM : BOTTOM).filter((id) => canAccessView(role, id, permissions));
+  const { plan, timeLeft, isUrgent } = useSubscriptionTimer(userData || {}, role === 'owner');
   const ViewIcon = siteView === 'mobile' ? Monitor : Smartphone;
 
   useEffect(() => {
-    if (!['privacy', 'terms'].includes(path) && !canAccessView(role, path)) setPath('dashboard');
+    if (!['privacy', 'terms'].includes(path) && !canAccessView(role, path, permissions)) setPath('dashboard');
   }, [role, path, setPath]);
 
   const go = (id, extra) => {
-    if (!['privacy', 'terms'].includes(id) && !canAccessView(role, id)) return;
+    if (!['privacy', 'terms'].includes(id) && !canAccessView(role, id, permissions)) return;
     if (id === 'billing') setEditBill(extra || null);
     if (id === 'inventory') setInventoryBarcode(extra?.barcode || '');
     else setInventoryBarcode('');
@@ -121,21 +122,21 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   };
 
   const page = (() => {
-    switch (canAccessView(role, path) ? path : 'dashboard') {
+    switch (canAccessView(role, path, permissions) ? path : 'dashboard') {
       case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onOpenBill={setEditBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} />;
-      case 'inventory': return <Inventory user={user} showToast={showToast} canEdit={canEditInventory(role)} initialBarcode={inventoryBarcode} />;
-      case 'customers': return <Customers user={user} showToast={showToast} canEdit={role !== 'accountant'} canManageBills={canManageBills(role)} />;
-      case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={canManageStore(role)} />;
-      case 'supplierLedger': return <SupplierLedger user={user} supplier={activeSupplier} onBack={() => go('suppliers')} showToast={showToast} canEdit={canManageStore(role)} />;
-      case 'purchaseEntry': return <PurchaseEntry user={user} preSelectedSupplier={activeSupplier} onNavigate={go} showToast={showToast} canEdit={canManageStore(role)} />;
-      case 'reports': return <Reports data={{ ...safeData, medicines: safeData.inventory }} role={role} onOpenBill={(bill) => go('billing', bill)} />;
+      case 'inventory': return <Inventory user={user} showToast={showToast} canEdit={canEditInventory(role, permissions)} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} initialBarcode={inventoryBarcode} />;
+      case 'customers': return <Customers user={user} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} canManageBills={canManageBills(role, permissions)} />;
+      case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
+      case 'supplierLedger': return <SupplierLedger user={user} supplier={activeSupplier} onBack={() => go('suppliers')} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
+      case 'purchaseEntry': return <PurchaseEntry user={user} preSelectedSupplier={activeSupplier} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canAddOrImportStock === true} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} canManageKhata={role === 'owner' || permissions.canManageKhata === true} />;
+      case 'reports': return <Reports data={{ ...safeData, medicines: safeData.inventory }} role={role} canViewReportsAndGst={role === 'owner' || role === 'accountant' || permissions.canViewReportsAndGst === true} staff={data.members || []} onOpenBill={(bill) => go('billing', bill)} />;
       case 'plans': return <SubscriptionPlans user={user} userData={userData} showToast={showToast} navigate={(v, p) => (v === 'public' ? navigate(v, p) : go(p === 'pos' ? 'billing' : p || 'dashboard'))} />;
       case 'referrals': return <ReferralCenter user={user} userData={userData} showToast={showToast} />;
       case 'team': return <TeamAccess user={user} showToast={showToast} />;
       case 'settings': return <SettingsView user={user} userData={userData} data={safeData} showToast={showToast} navigate={go} />;
       case 'privacy': return <LegalDocuments type="privacy" embedded onBack={(next) => go(next || 'settings')} />;
       case 'terms': return <LegalDocuments type="terms" embedded onBack={(next) => go(next || 'settings')} />;
-      default: return <Dashboard userData={userData} data={safeData} go={go} />;
+      default: return <Dashboard userData={userData} data={safeData} go={go} canViewReportsAndGst={role === 'owner' || role === 'accountant' || permissions.canViewReportsAndGst === true} />;
     }
   })();
 
@@ -143,7 +144,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
     <div className="flex h-dvh overflow-hidden bg-ink-950">
       <aside id="primary-sidebar" className={cn('hidden w-64 shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/70 no-print', desktopSidebarOpen && 'lg:flex')}>
         <div className="h-16 px-4 flex items-center border-b border-white/[0.07]"><BrandMark size="sm" /></div>
-        <NavList path={path} go={go} onLogout={onLogout} role={role} />
+        <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} />
         <div className="p-4 border-t border-white/[0.07] text-xs text-slate-500">
           <div className="text-slate-300 font-semibold truncate">{storeName}</div>
           <div className="truncate">{user.email}</div>
@@ -160,7 +161,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
               <BrandMark size="sm" />
               <button onClick={() => setDrawer(false)} className="p-2 text-slate-400" aria-label="Close menu"><X size={20} /></button>
             </div>
-            <NavList path={path} go={go} onLogout={onLogout} role={role} />
+            <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} />
             <div className="border-t border-white/10 p-4 text-xs text-slate-400">
               <div className="truncate font-semibold text-white">{storeName}</div>
               <div className="mt-1 truncate">{user.email}</div>

@@ -12,7 +12,8 @@ service cloud.firestore {
     function isStoreMember(storeId) {
       return signedIn()
         && exists(memberPath(storeId, request.auth.uid))
-        && get(memberPath(storeId, request.auth.uid)).data.status == 'active';
+        && get(memberPath(storeId, request.auth.uid)).data.status == 'active'
+        && get(memberPath(storeId, request.auth.uid)).data.get('permissions', {}).get('isActive', true) == true;
     }
 
     function hasRole(storeId, roles) {
@@ -22,6 +23,13 @@ service cloud.firestore {
 
     function isOwnerOrManager(storeId) {
       return hasRole(storeId, ['owner', 'manager']);
+    }
+
+    function hasPermission(storeId, permission, defaultValue) {
+      let member = get(memberPath(storeId, request.auth.uid)).data;
+      return hasRole(storeId, ['owner'])
+        || (isStoreMember(storeId)
+          && member.get('permissions', {}).get(permission, defaultValue) == true);
     }
 
     function migrationOwner(storeId) {
@@ -46,6 +54,7 @@ service cloud.firestore {
         && getAfter(invitationPath).data.status == 'accepted'
         && getAfter(invitationPath).data.acceptedUid == userId
         && getAfter(invitationPath).data.role == role
+        && getAfter(invitationPath).data.get('permissions', {}) == request.resource.data.get('permissions', {})
         && getAfter(invitationPath).data.email == email
         && getAfter(invitationPath).data.expiresAt > request.time;
     }
@@ -100,13 +109,15 @@ service cloud.firestore {
         && validProfileFields()
         && request.resource.data.email == request.auth.token.email
         && (ownerBootstrapProfile() || membershipAfterMatches(userId));
-      allow update: if signedIn()
+      allow update: if (signedIn() && request.auth.token.admin == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'plan', 'createdAt']))
+        || (signedIn()
         && request.auth.uid == userId
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'storeId', 'role', 'migrationStoreId', 'migrationStatus', 'migrationError',
           'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'pendingInvitationCode'
         ])
-        && (ownerBootstrapProfile() || membershipAfterMatches(userId));
+        && (ownerBootstrapProfile() || membershipAfterMatches(userId)));
       allow delete: if false;
 
       match /payments/{paymentId} {
@@ -122,6 +133,7 @@ service cloud.firestore {
 
     match /stores/{storeId} {
       allow get: if isStoreMember(storeId)
+        || (signedIn() && request.auth.token.admin == true)
         || (signedIn() && (storeId == request.auth.uid || resource.data.ownerUid == request.auth.uid));
       allow list: if false;
       allow create: if signedIn()
@@ -131,11 +143,13 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'ownerUid', 'name', 'status', 'plan', 'subscriptionEndsAt', 'createdAt', 'migrationStatus'
         ]);
-      allow update: if migrationOwner(storeId)
+      allow update: if (signedIn() && request.auth.token.admin == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['plan', 'status', 'createdAt']))
+        || (migrationOwner(storeId)
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'migrationStatus', 'migrationError', 'migrationFailedAt', 'migratedAt'
-        ]);
+        ]));
       allow delete: if false;
 
       match /members/{memberId} {
@@ -164,8 +178,7 @@ service cloud.firestore {
         }
 
         allow get: if signedIn()
-          && ((request.auth.uid == memberId
-              && (!exists(memberPath(storeId, memberId)) || isStoreMember(storeId)))
+          && (request.auth.uid == memberId
             || (isStoreMember(storeId) && isOwnerOrManager(storeId)));
         allow list: if isOwnerOrManager(storeId);
         allow create: if signedIn()
@@ -173,7 +186,7 @@ service cloud.firestore {
           && request.resource.data.status == 'active'
           && request.resource.data.email == request.auth.token.email
           && request.resource.data.keys().hasOnly([
-            'uid', 'email', 'role', 'status', 'joinedAt', 'invitationId', 'invitedBy'
+            'uid', 'email', 'role', 'status', 'joinedAt', 'invitationId', 'invitedBy', 'permissions'
           ])
           && (canCreateOwnerMembership() || canCreateInvitedMembership());
         allow update: if signedIn()
@@ -181,7 +194,7 @@ service cloud.firestore {
           && hasRole(storeId, ['owner'])
           && memberId != storeId
           && resource.data.role != 'owner'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'permissions'])
           && request.resource.data.role in ['manager', 'worker', 'accountant'];
         allow delete: if signedIn()
           && request.auth.uid == storeId
@@ -195,32 +208,61 @@ service cloud.firestore {
           return isStoreMember(storeId)
             && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions', 'payments']
             && (collectionName != 'bills' || hasRole(storeId, ['owner', 'manager', 'accountant']) || (hasRole(storeId, ['worker']) && resource.data.get('createdBy', '') == request.auth.uid))
-            && (collectionName != 'suppliers' || hasRole(storeId, ['owner', 'manager', 'accountant']))
-            && (collectionName != 'transactions' || hasRole(storeId, ['owner', 'manager', 'accountant']))
-            && (collectionName != 'supplier_transactions' || hasRole(storeId, ['owner', 'manager', 'accountant']))
-            && (collectionName != 'purchases' || isOwnerOrManager(storeId))
+            && (collectionName != 'customers' || hasRole(storeId, ['owner', 'accountant']) || hasPermission(storeId, 'canManageKhata', false))
+            && (collectionName != 'suppliers' || hasRole(storeId, ['owner', 'accountant']) || hasPermission(storeId, 'canManageKhata', false) || hasPermission(storeId, 'canAddOrImportStock', false))
+            && (collectionName != 'transactions' || hasRole(storeId, ['owner', 'accountant']) || hasPermission(storeId, 'canManageKhata', false))
+            && (collectionName != 'supplier_transactions' || hasRole(storeId, ['owner', 'accountant']) || hasPermission(storeId, 'canManageKhata', false))
+            && (collectionName != 'purchases' || hasRole(storeId, ['owner']) || hasPermission(storeId, 'canAddOrImportStock', false))
             && (collectionName != 'payments' || isOwnerOrManager(storeId));
         }
 
-        function roleCanCreate() {
-          return (collectionName == 'bills' && (
-              isOwnerOrManager(storeId)
-              || (hasRole(storeId, ['worker'])
+        function billDiscountWithinLimit(storeId) {
+      let member = get(memberPath(storeId, request.auth.uid)).data;
+      let maxDiscount = member.get('permissions', {}).get('maxDiscountPercent', member.role == 'manager' ? 10 : 5);
+      let totals = request.resource.data.get('totals', {});
+      let gross = totals.get('gross', 0);
+      let discounts = totals.get('discount', 0) + totals.get('extraDiscount', 0);
+      return hasRole(storeId, ['owner'])
+        || (hasRole(storeId, ['manager', 'worker'])
+          && maxDiscount is number
+          && maxDiscount >= 0
+          && maxDiscount <= 100
+          && request.resource.data.get('items', []).all(item,
+            item.get('disPercent', 0) is number
+            && item.get('disPercent', 0) >= 0
+            && item.get('disPercent', 0) <= maxDiscount)
+          && gross is number
+          && gross >= 0
+          && discounts is number
+          && discounts >= 0
+          && (gross == 0 ? discounts == 0 : discounts <= gross * maxDiscount / 100));
+    }
+
+    function roleCanCreate() {
+          return (collectionName == 'bills' && billDiscountWithinLimit(storeId) && (
+              hasRole(storeId, ['owner'])
+              || (hasPermission(storeId, 'canCreateBill', true)
+                && hasRole(storeId, ['manager', 'worker'])
                 && request.resource.data.createdBy == request.auth.uid
                 && request.resource.data.status in ['draft', 'final'])
             ))
-            || (collectionName == 'customers' && hasRole(storeId, ['owner', 'manager', 'worker']))
-            || (collectionName == 'transactions' && hasRole(storeId, ['owner', 'manager', 'worker']))
+            || (collectionName == 'customers' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canManageKhata', false)))
+            || (collectionName == 'transactions' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canManageKhata', false)))
             || (collectionName == 'billEvents' && hasRole(storeId, ['owner', 'manager', 'worker']))
-            || (collectionName == 'supplier_transactions' && isOwnerOrManager(storeId))
-            || (collectionName == 'inventory' && isOwnerOrManager(storeId))
-            || (collectionName == 'suppliers' && isOwnerOrManager(storeId))
-            || (collectionName == 'purchases' && isOwnerOrManager(storeId))
+            || (collectionName == 'supplier_transactions' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canManageKhata', false)))
+            || (collectionName == 'inventory' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canAddOrImportStock', false)))
+            || (collectionName == 'suppliers' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canManageKhata', false) || hasPermission(storeId, 'canAddOrImportStock', false)))
+            || (collectionName == 'purchases'
+              && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canAddOrImportStock', false))
+              && request.resource.data.get('createdBy', '') == request.auth.uid
+              && request.resource.data.get('createdByUid', '') == request.auth.uid
+              && request.resource.data.get('createdByName', '') is string)
             || (collectionName == 'settings' && isOwnerOrManager(storeId));
         }
 
         function workerCanUpdateOwnBill() {
-          return hasRole(storeId, ['worker'])
+          return hasPermission(storeId, 'canEditOrDeleteBill', false)
+            && hasRole(storeId, ['worker'])
             && resource.data.createdBy == request.auth.uid
             && request.resource.data.createdBy == request.auth.uid
             && resource.data.status in ['draft', 'final']
@@ -237,34 +279,47 @@ service cloud.firestore {
         }
 
         function roleCanUpdate() {
-          return (collectionName == 'bills' && (
-              isOwnerOrManager(storeId)
+            return (collectionName == 'bills' && billDiscountWithinLimit(storeId) && (
+              hasRole(storeId, ['owner'])
+              || (hasRole(storeId, ['manager']) && hasPermission(storeId, 'canEditOrDeleteBill', true))
               || workerCanUpdateOwnBill()
             ))
             || (collectionName == 'inventory' && (
-              isOwnerOrManager(storeId)
+              hasRole(storeId, ['owner'])
+              || (hasPermission(storeId, 'canDeleteOrAdjustStock', false)
+                && hasRole(storeId, ['manager', 'worker']))
+              || (hasPermission(storeId, 'canAddOrImportStock', false)
+                && hasRole(storeId, ['manager', 'worker'])
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'rate', 'mrp', 'gstPercent', 'expiryDate', 'updatedAt'])
+                && request.resource.data.qty >= resource.data.qty)
               || (hasRole(storeId, ['worker'])
                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty'])
                 && request.resource.data.qty >= 0
                 && request.resource.data.qty < resource.data.qty)
             ))
-            || (collectionName == 'customers' && isOwnerOrManager(storeId))
+            || (collectionName == 'customers' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canManageKhata', false)))
             || (collectionName == 'transactions' && (
-              isOwnerOrManager(storeId)
+              hasRole(storeId, ['owner'])
+              || hasPermission(storeId, 'canManageKhata', false)
               || workerCanUpdateOwnBillTransaction()
             ))
-            || (collectionName == 'supplier_transactions' && isOwnerOrManager(storeId))
-            || (collectionName == 'suppliers' && isOwnerOrManager(storeId))
-            || (collectionName == 'purchases' && isOwnerOrManager(storeId))
+            || (collectionName == 'supplier_transactions' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canManageKhata', false)))
+            || (collectionName == 'suppliers' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canManageKhata', false)))
+            || (collectionName == 'purchases' && (hasRole(storeId, ['owner']) || hasPermission(storeId, 'canAddOrImportStock', false)))
             || (collectionName == 'settings' && isOwnerOrManager(storeId));
         }
 
         function roleCanDelete() {
-          return isOwnerOrManager(storeId)
-            && collectionName in ['bills', 'inventory', 'customers', 'transactions', 'supplier_transactions', 'suppliers', 'purchases'];
+          return collectionName in ['bills', 'inventory', 'customers', 'transactions', 'supplier_transactions', 'suppliers', 'purchases']
+            && (hasRole(storeId, ['owner'])
+              || (collectionName == 'bills' && hasRole(storeId, ['manager']) && hasPermission(storeId, 'canEditOrDeleteBill', true))
+              || (collectionName == 'bills' && hasRole(storeId, ['worker']) && hasPermission(storeId, 'canEditOrDeleteBill', false) && resource.data.get('createdBy', '') == request.auth.uid)
+              || (collectionName == 'inventory' && hasPermission(storeId, 'canDeleteOrAdjustStock', false))
+              || (collectionName in ['customers', 'transactions', 'supplier_transactions', 'suppliers'] && hasPermission(storeId, 'canManageKhata', false))
+              || (collectionName == 'purchases' && hasPermission(storeId, 'canAddOrImportStock', false)));
         }
 
-        allow read: if roleCanRead();
+        allow read: if roleCanRead() || (signedIn() && request.auth.token.admin == true);
         allow create: if (migrationOwner(storeId)
             && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions', 'payments'])
           || roleCanCreate();
@@ -311,7 +366,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && invitationId.matches('^[a-f0-9]{64}$')
         && request.resource.data.keys().hasOnly([
-          'storeId', 'email', 'role', 'status', 'createdBy', 'createdAt', 'expiresAt'
+          'storeId', 'email', 'role', 'permissions', 'status', 'createdBy', 'createdAt', 'expiresAt'
         ])
         && request.resource.data.storeId is string
         && request.resource.data.storeId.size() > 0
