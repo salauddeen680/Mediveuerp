@@ -2,6 +2,8 @@ import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { Eye, Monitor, Smartphone, X } from 'lucide-react';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { Capacitor } from '@capacitor/core';
+import { StatusBar } from '@capacitor/status-bar';
 import { auth, db, firebaseConfigError } from './firebase';
 import { storeCollection, storeDocument } from './lib/storeAccess';
 import { setupStoreForUser } from './lib/storeSetup';
@@ -59,6 +61,13 @@ function AuthenticatedApp() {
   const [bills, setBills] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    StatusBar.setOverlaysWebView({ overlay: false }).catch((error) => {
+      console.warn('Native status bar inset configuration could not be applied:', error);
+    });
+  }, []);
 
   const showToast = useCallback((message, type = 'success') => setToast({ message, type, key: Date.now() }), []);
   const closeToast = useCallback(() => setToast(null), []);

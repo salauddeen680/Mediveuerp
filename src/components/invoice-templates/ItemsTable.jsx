@@ -2,26 +2,23 @@ import React from 'react';
 import { fmt } from './shared';
 import { toNumber } from '../../lib/format';
 
+const fullDescription = (line) => (
+  <div>
+    <div className="font-semibold text-gray-900">{line.description}</div>
+    {(line.salt || line.manufacturer) && <div className="text-[9px] text-gray-500">{[line.salt, line.manufacturer].filter(Boolean).join(' · ')}</div>}
+    {(line.batch || line.expiry || line.hsn) && <div className="text-[9px] text-gray-500">{[line.hsn && `HSN ${line.hsn}`, line.batch && `B: ${line.batch}`, line.expiry && `Exp: ${line.expiry}`].filter(Boolean).join(' · ')}</div>}
+  </div>
+);
+
 const COLS = {
   sn: { label: '#', align: 'center', w: 26, get: (l) => l.sn },
   desc: { label: 'Description', align: 'left', get: (l) => <span className="font-semibold text-gray-900">{l.description}</span> },
-  descFull: {
-    label: 'Product',
-    align: 'left',
-    get: (l) => (
-      <div>
-        <div className="font-semibold text-gray-900">{l.description}</div>
-        {(l.batch || l.expiry || l.hsn) && (
-          <div className="text-[9px] text-gray-500">
-            {[l.hsn && `HSN ${l.hsn}`, l.batch && `B: ${l.batch}`, l.expiry && `Exp: ${l.expiry}`].filter(Boolean).join(' · ')}
-          </div>
-        )}
-      </div>
-    ),
-  },
+  descFull: { label: 'Product', align: 'left', get: fullDescription },
+  item: { label: 'Item', align: 'left', get: fullDescription },
   hsn: { label: 'HSN', align: 'center', w: 50, get: (l) => l.hsn },
   batch: { label: 'Batch', align: 'center', w: 56, get: (l) => l.batch },
   exp: { label: 'Exp', align: 'center', w: 42, get: (l) => l.expiry },
+  pack: { label: 'Pack', align: 'center', w: 42, get: (l) => l.packType === 'Loose Tablets' ? 'Loose' : (l.packType || 'Strip') },
   mrp: { label: 'MRP', align: 'right', w: 50, get: (l) => (toNumber(l.mrp) ? fmt(l.mrp) : '') },
   qty: { label: 'Qty', align: 'center', w: 36, get: (l) => l.calc.qty },
   free: { label: 'Free', align: 'center', w: 32, get: (l) => toNumber(l.free) || '' },

@@ -7,6 +7,25 @@ import { readableFirebaseError } from '../lib/firebaseError';
 import BarcodeScanner from './BarcodeScanner';
 import ImportPurchaseBill from './ImportPurchaseBill';
 
+function barcodeValues(rawValue) {
+  const values = [String(rawValue || '').trim()];
+  try {
+    const parsed = JSON.parse(rawValue);
+    ['barcode', 'code', 'sku', 'gtin', 'productId', 'id'].forEach((key) => {
+      if (parsed?.[key] != null) values.push(String(parsed[key]).trim());
+    });
+  } catch {
+    try {
+      const parsedUrl = new URL(rawValue);
+      ['barcode', 'code', 'sku', 'gtin', 'productId', 'id'].forEach((key) => {
+        const value = parsedUrl.searchParams.get(key);
+        if (value) values.push(value.trim());
+      });
+    } catch {}
+  }
+  return [...new Set(values.filter(Boolean))];
+}
+
 export default function Inventory({ user, canEdit = true, showToast, initialBarcode = '' }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -100,6 +119,17 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
       gstPercent: item.gstPercent || 12
     });
     setShowModal(true);
+  };
+
+  const handleScanBarcode = (barcode) => {
+    const codes = barcodeValues(barcode).map((value) => value.toLowerCase());
+    const match = items.find((item) => codes.includes(String(item.barcode || '').trim().toLowerCase()));
+    if (match) {
+      handleEdit(match);
+      showToast?.(`${match.name} opened from barcode scan`);
+      return;
+    }
+    setFormData((current) => ({ ...current, barcode: barcodeValues(barcode)[1] || barcodeValues(barcode)[0] || '' }));
   };
 
   const handleDelete = async (id) => {
@@ -277,7 +307,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
                   />
                   <BarcodeScanner
                     buttonLabel="Scan Barcode"
-                    onScan={(barcode) => setFormData((current) => ({ ...current, barcode: barcode.trim() }))}
+                    onScan={handleScanBarcode}
                   />
                 </div>
                 <p className="mt-1 text-[11px] text-slate-500">Barcode readers enter the code automatically when they send Enter.</p>

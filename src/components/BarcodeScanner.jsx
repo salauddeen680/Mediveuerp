@@ -1,57 +1,115 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Camera, CameraOff } from 'lucide-react';
+import { Camera, CameraOff, Flashlight, FlashlightOff, X } from 'lucide-react';
 
 const FORMATS = [
-  'AZTEC', 'CODABAR', 'CODE_39', 'CODE_93', 'CODE_128', 'DATA_MATRIX',
-  'EAN_8', 'EAN_13', 'ITF', 'MAXICODE', 'PDF_417', 'QR_CODE', 'RSS_14',
-  'RSS_EXPANDED', 'UPC_A', 'UPC_E', 'UPC_EAN_EXTENSION',
+  'EAN_13', 'EAN_8', 'UPC_A', 'CODE_128', 'CODE_39', 'QR_CODE',
+  'AZTEC', 'CODABAR', 'CODE_93', 'DATA_MATRIX', 'ITF', 'MAXICODE',
+  'PDF_417', 'RSS_14', 'RSS_EXPANDED', 'UPC_E', 'UPC_EAN_EXTENSION',
 ];
+
+function notifySuccessfulScan() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) {
+      const audio = new AudioContextClass();
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.frequency.value = 740;
+      gain.gain.setValueAtTime(0.045, audio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.12);
+      oscillator.connect(gain);
+      gain.connect(audio.destination);
+      oscillator.start();
+      oscillator.stop(audio.currentTime + 0.12);
+      oscillator.onended = () => audio.close();
+    }
+  } catch {}
+  if (typeof navigator.vibrate === 'function') navigator.vibrate(70);
+}
 
 export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className = '' }) {
   const readerId = `barcode-reader-${useId().replaceAll(':', '')}`;
   const onScanRef = useRef(onScan);
+  const scannerRef = useRef(null);
+  const lastScanRef = useRef({ value: '', at: 0 });
   const [active, setActive] = useState(false);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
+  const [torchAvailable, setTorchAvailable] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
 
   useEffect(() => { onScanRef.current = onScan; }, [onScan]);
 
   useEffect(() => {
     if (!active) return undefined;
+    const closeOnEscape = (event) => { if (event.key === 'Escape') setActive(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [active]);
+
+  useEffect(() => {
+    if (!active) return undefined;
     let disposed = false;
-    let handled = false;
     let scanner;
 
     const start = async () => {
       setStarting(true);
       setError('');
+      setTorchAvailable(false);
+      setTorchOn(false);
       try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('CAMERA_UNAVAILABLE');
+        const permissionStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        permissionStream.getTracks().forEach((track) => track.stop());
+        if (disposed) return;
+
         const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
         if (disposed) return;
         const formatsToSupport = FORMATS
           .map((name) => Html5QrcodeSupportedFormats[name])
           .filter((format) => format !== undefined);
         scanner = new Html5Qrcode(readerId, { verbose: false, formatsToSupport });
+        scannerRef.current = scanner;
         await scanner.start(
-          { facingMode: 'environment' },
+          { facingMode: { ideal: 'environment' } },
           { fps: 12, qrbox: (viewWidth, viewHeight) => ({ width: Math.min(360, viewWidth * 0.86), height: Math.min(180, viewHeight * 0.52) }) },
           (decodedText) => {
-            if (handled || disposed) return;
-            handled = true;
-            onScanRef.current?.(decodedText);
+            if (disposed) return;
+            const value = String(decodedText || '').trim();
+            const now = Date.now();
+            if (!value || (lastScanRef.current.value === value && now - lastScanRef.current.at < 1200)) return;
+            lastScanRef.current = { value, at: now };
+            notifySuccessfulScan();
+            onScanRef.current?.(value);
             setActive(false);
           },
           () => {},
         );
-        if (disposed) {
-          await scanner.stop();
-          scanner.clear();
+
+        try {
+          await scanner.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] });
+        } catch {
+          // Continuous focus is not supported by every camera implementation.
         }
-      } catch {
+        try {
+          setTorchAvailable(Boolean(scanner.getRunningTrackCapabilities?.()?.torch));
+        } catch {
+          setTorchAvailable(false);
+        }
+        if (disposed && scanner.isScanning) await scanner.stop();
+      } catch (cameraError) {
         if (scanner) {
           try { scanner.clear(); } catch {}
         }
-        if (!disposed) setError('Camera unavailable. Allow camera access or scan with a USB/Bluetooth reader.');
+        if (!disposed) {
+          const denied = cameraError?.name === 'NotAllowedError' || cameraError?.name === 'PermissionDeniedError';
+          setError(denied
+            ? 'Camera permission was denied. Allow camera access in Android app settings or browser permissions, then try again.'
+            : 'Camera unavailable. Check camera permission or use a USB/Bluetooth barcode reader.');
+        }
       } finally {
         if (!disposed) setStarting(false);
       }
@@ -60,35 +118,74 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
     start();
     return () => {
       disposed = true;
+      scannerRef.current = null;
       if (scanner?.isScanning) {
         scanner.stop().catch(() => {}).finally(() => {
           try { scanner.clear(); } catch {}
         });
+      } else if (scanner) {
+        try { scanner.clear(); } catch {}
       }
     };
   }, [active, readerId]);
+
+  const toggleTorch = async () => {
+    const scanner = scannerRef.current;
+    if (!scanner) return;
+    const next = !torchOn;
+    try {
+      await scanner.applyVideoConstraints({ advanced: [{ torch: next }] });
+      setTorchOn(next);
+    } catch {
+      setError('This camera could not change the flashlight setting.');
+    }
+  };
 
   return (
     <div className={className}>
       <button
         type="button"
-        onClick={() => setActive((current) => !current)}
+        onClick={() => { setError(''); setActive(true); }}
         className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.09] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky"
         aria-expanded={active}
         aria-controls={readerId}
       >
-        {active ? <CameraOff size={16} aria-hidden="true" /> : <Camera size={16} aria-hidden="true" />}
-        {active ? 'Stop' : buttonLabel}
+        <Camera size={16} aria-hidden="true" /> {buttonLabel}
       </button>
       {active && (
-        <div className="mt-2 overflow-hidden rounded-xl border border-white/10 bg-black p-2">
-          <div id={readerId} className="w-full overflow-hidden rounded-lg" aria-label="Barcode camera scanner" />
-          <p className="px-1 pt-2 text-center text-xs text-slate-300" role="status">
-            {starting ? 'Starting camera…' : 'Center the barcode in the frame'}
-          </p>
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-6" style={{ paddingTop: 'max(.75rem, var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))', paddingBottom: 'max(.75rem, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))' }}>
+          <button type="button" className="absolute inset-0 bg-black/75" onClick={() => setActive(false)} aria-label="Close barcode scanner" />
+          <section className="relative z-10 flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-ink-900 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby={`${readerId}-title`}>
+            <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+              <div>
+                <h2 id={`${readerId}-title`} className="text-sm font-bold text-white">Barcode scanner</h2>
+                <p className="mt-0.5 text-xs text-slate-400">Rear camera · EAN, UPC, Code 39/128 and QR</p>
+              </div>
+              <div className="flex items-center gap-1">
+                {torchAvailable && (
+                  <button type="button" onClick={toggleTorch} aria-pressed={torchOn} aria-label={torchOn ? 'Turn flashlight off' : 'Turn flashlight on'} className="rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white">
+                    {torchOn ? <FlashlightOff size={18} /> : <Flashlight size={18} />}
+                  </button>
+                )}
+                <button type="button" onClick={() => setActive(false)} aria-label="Close scanner" className="rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white"><X size={18} /></button>
+              </div>
+            </header>
+            <div className="min-h-0 overflow-y-auto p-3 sm:p-4">
+              <div id={readerId} className="min-h-56 w-full overflow-hidden rounded-xl bg-black" aria-label="Rear camera barcode preview" />
+              <p className="px-1 pt-3 text-center text-xs text-slate-300" role="status" aria-live="polite">
+                {starting ? 'Requesting camera permission and starting camera…' : 'Center a barcode in the frame. Scanned items are added to the bill immediately.'}
+              </p>
+              {error && <p className="mt-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-100" role="alert">{error}</p>}
+              {!torchAvailable && !starting && <p className="mt-2 text-center text-[11px] text-slate-500">Flashlight controls are not available on this camera.</p>}
+            </div>
+            <footer className="border-t border-white/10 p-3">
+              <button type="button" onClick={() => setActive(false)} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-white/[0.07] px-4 text-sm font-semibold text-white hover:bg-white/[0.12]">
+                <CameraOff size={16} aria-hidden="true" /> Stop scanner
+              </button>
+            </footer>
+          </section>
         </div>
       )}
-      {error && <p className="mt-2 text-xs text-amber-300" role="status">{error}</p>}
     </div>
   );
 }
