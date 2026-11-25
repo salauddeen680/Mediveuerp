@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, increment, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, Eye, PencilLine, Keyboard, Mic, PenLine, FileText } from 'lucide-react';
+import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, Eye, PencilLine, Keyboard, Mic, PenLine, FileText, Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
 import { Button, Card, Field, cn } from '../ui';
@@ -14,9 +14,9 @@ import { formatMoney, todayISO, toNumber } from '../../lib/format';
 import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
 
-const PAYMENT_MODES = ['Cash', 'UPI', 'Card', 'Credit', 'Bank Transfer', 'Cheque'];
+const PAYMENT_MODES = ['Cash', 'UPI', 'Card', 'Credit'];
 
-const blankBuyer = () => ({ name: '', phone: '', address: '', gstin: '', dlNumber: '', stateName: '' });
+const blankBuyer = () => ({ name: '', phone: '', doctorName: '', patientAge: '', patientGender: '', address: '', gstin: '', dlNumber: '', stateName: '' });
 
 const SAMPLE_ITEMS = [
   { ...emptyItem(), description: 'PARACETAMOL 650MG TAB', hsn: '3004', batch: 'PC2381', expiry: '08/27', mrp: 32, qty: 10, rate: 24.5, gstPercent: 12 },
@@ -59,11 +59,20 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [extraDiscount, setExtraDiscount] = useState('');
   const [billEvents, setBillEvents] = useState([]);
   const [mobileTab, setMobileTab] = useState('edit');
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState(1);
   const [billingMode, setBillingMode] = useState('manual');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState('');
   const paperRef = useRef(null);
   const numberTouched = useRef(false);
+
+  useEffect(() => {
+    if (!previewModalOpen) return undefined;
+    const closeOnEscape = (event) => { if (event.key === 'Escape') setPreviewModalOpen(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [previewModalOpen]);
 
   useEffect(() => {
     if (!editBill) return;
@@ -104,12 +113,12 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     invoice,
     items,
     totals,
-    options: { accent, taxMode },
-  }), [general, buyer, invoice, items, totals, accent, taxMode]);
+    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount) },
+  }), [general, buyer, invoice, items, totals, accent, taxMode, extraDiscount]);
 
   const sampleDoc = useMemo(() => ({
     store: { storeName: general.storeName || 'Your Medical Store', address: general.address || 'Main Market, City', phone: general.phone || '98XXXXXX10', gstin: general.gstin || '07ABCDE1234F1Z5', dlNumber: general.dlNumber || '20B/21B-1234' },
-    buyer: { name: 'Sharma Medicos', address: 'Sector 12, City', phone: '98XXXXXX22', gstin: '07PQRSX5678L1Z2' },
+    buyer: { name: 'Sharma Medicos', address: 'Sector 12, City', phone: '98XXXXXX22', doctorName: 'Dr. Sharma', patientAge: '42', patientGender: 'Female', gstin: '07PQRSX5678L1Z2' },
     invoice: { invoiceNumber: `${prefix}-0001`, date: todayISO(), paymentMode: 'UPI', docType: 'tax-invoice' },
     items: SAMPLE_ITEMS,
     totals: calcTotals(SAMPLE_ITEMS),
@@ -125,7 +134,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const pickCustomer = (name) => {
     const match = customers.find((c) => c.name?.toLowerCase() === name.trim().toLowerCase());
     if (match) {
-      setBuyer({ ...blankBuyer(), name: match.name, phone: match.phone || '', address: match.address || '', gstin: match.gstin || '', dlNumber: match.dlNumber || '', stateName: match.stateName || '' });
+      setBuyer({ ...blankBuyer(), name: match.name, phone: match.phone || '', doctorName: match.doctorName || '', patientAge: match.patientAge || '', patientGender: match.patientGender || '', address: match.address || '', gstin: match.gstin || '', dlNumber: match.dlNumber || '', stateName: match.stateName || '' });
     }
   };
 
@@ -138,9 +147,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       ...emptyItem(),
       inventoryId: item.id,
       description: item.name || '',
+      salt: item.salt || item.composition || '',
+      manufacturer: item.manufacturer || item.company || '',
       hsn: item.hsn || '',
       batch: item.batchNo && item.batchNo !== 'N/A' ? item.batchNo : '',
       expiry: item.expiryDate ? String(item.expiryDate).slice(0, 7) : '',
+      packType: item.packType || 'Strip',
+      packSize: item.packSize || '',
+      packRate: item.packRate || item.rate || '',
       mrp: item.mrp || '',
       rate: item.rate || '',
       gstPercent: item.gstPercent ?? 12,
@@ -423,7 +437,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }
 
   return (
-    <div className="pb-24 lg:pb-0">
+    <div className="pb-24 xl:pb-0">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4 no-print">
         <div>
           <h1 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
@@ -488,7 +502,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
       {billingMode === 'voice' && <div className="mb-4 no-print"><VoiceBillingAssistant inventory={inventory} onApply={applyVoiceDraft} /></div>}
 
-      <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-ink-900 border border-white/10 mb-4 no-print" role="tablist">
+      <div className="xl:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-ink-900 border border-white/10 mb-4 no-print" role="tablist" aria-label="Bill editor and preview">
         {[['edit', 'Edit', PencilLine], ['preview', 'Preview', Eye]].map(([id, label, Icon]) => (
           <button key={id} role="tab" aria-selected={mobileTab === id} onClick={() => setMobileTab(id)}
             className={cn('flex items-center justify-center gap-2 py-2 rounded-lg text-sm font-semibold', mobileTab === id ? 'bg-white/10 text-white' : 'text-slate-400')}>
@@ -497,37 +511,47 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         ))}
       </div>
 
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] gap-5 items-start">
-        <fieldset disabled={!canWrite} aria-label="Invoice editor" className={cn('min-w-0 space-y-4 no-print', mobileTab !== 'edit' && 'hidden lg:block')}>
+      <div className="grid min-w-0 grid-cols-1 gap-5 items-start xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <fieldset disabled={!canWrite} aria-label="Invoice editor" className={cn('min-w-0 space-y-4 no-print', mobileTab !== 'edit' && 'hidden xl:block')}>
           <Card className="p-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <Field as="select" label="Document" value={invoice.docType} onChange={setInvoiceField('docType')} className="col-span-2 sm:col-span-1">
+            <div className="grid min-w-0 grid-cols-2 gap-3 xl:grid-cols-4">
+              <Field as="select" label="Document Type" value={invoice.docType} onChange={setInvoiceField('docType')} className="min-w-0">
                 {DOCUMENT_TYPES.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
               </Field>
-              <Field label="Number" value={invoice.invoiceNumber} onChange={setInvoiceField('invoiceNumber')} />
-              <Field label="Date" type="date" value={invoice.date} onChange={setInvoiceField('date')} />
-              <Field as="select" label="Tax Type" value={taxMode} onChange={(e) => setTaxMode(e.target.value)} className="col-span-2 sm:col-span-1">
+              <Field label="Invoice Number" value={invoice.invoiceNumber} onChange={setInvoiceField('invoiceNumber')} className="min-w-0" />
+              <Field label="Date" type="date" value={invoice.date} onChange={setInvoiceField('date')} className="min-w-0" />
+              <Field as="select" label="Tax Type" value={taxMode} onChange={(e) => setTaxMode(e.target.value)} className="min-w-0">
                 <option value="intra">CGST + SGST</option>
                 <option value="inter">IGST (Inter-state)</option>
               </Field>
             </div>
           </Card>
 
-          <Card className="p-4">
-            <h2 className="text-sm font-semibold text-white mb-3">Customer / Party</h2>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="col-span-2 sm:col-span-1">
-                <label htmlFor="buyer-name" className="field-label">Name</label>
-                <input id="buyer-name" list="customer-list" className="field" value={buyer.name} placeholder="Cash Customer"
+          <Card className="min-w-0 p-4">
+            <h2 className="mb-3 text-sm font-semibold text-white">Customer / Party</h2>
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+              <div className="col-span-2 min-w-0 sm:col-span-1">
+                <label htmlFor="buyer-name" className="field-label">Patient / Customer Name</label>
+                <input id="buyer-name" list="customer-list" className="field min-w-0" value={buyer.name} placeholder="Cash Customer"
                   onChange={(e) => { setBuyerField('name')(e); pickCustomer(e.target.value); }} autoComplete="off" />
                 <datalist id="customer-list">
                   {customers.map((c) => <option key={c.id} value={c.name} />)}
                 </datalist>
               </div>
-              <Field label="Mobile" type="tel" inputMode="tel" value={buyer.phone} onChange={setBuyerField('phone')} className="col-span-2 sm:col-span-1" />
-              <Field label="Address" value={buyer.address} onChange={setBuyerField('address')} className="col-span-2" />
-              <Field label="GSTIN" value={buyer.gstin} onChange={(e) => setBuyer((b) => ({ ...b, gstin: e.target.value.toUpperCase() }))} />
-              <Field label="D.L. No" value={buyer.dlNumber} onChange={setBuyerField('dlNumber')} />
+              <Field label="Mobile" type="tel" inputMode="tel" value={buyer.phone} onChange={setBuyerField('phone')} className="col-span-2 min-w-0 sm:col-span-1" />
+              <details className="col-span-2 min-w-0 rounded-xl border border-white/[0.07] px-3 py-2.5">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-300">More Details</summary>
+                <div className="mt-3 grid min-w-0 grid-cols-2 gap-3">
+                  <Field label="Doctor Name" value={buyer.doctorName || ''} onChange={setBuyerField('doctorName')} className="col-span-2 min-w-0 sm:col-span-1" />
+                  <Field label="Patient Age" type="number" min="0" inputMode="numeric" value={buyer.patientAge || ''} onChange={setBuyerField('patientAge')} className="min-w-0" />
+                  <Field as="select" label="Patient Gender" value={buyer.patientGender || ''} onChange={setBuyerField('patientGender')} className="min-w-0">
+                    <option value="">Select</option><option>Female</option><option>Male</option><option>Other</option>
+                  </Field>
+                  <Field label="Address" value={buyer.address} onChange={setBuyerField('address')} className="col-span-2 min-w-0" />
+                  <Field label="GSTIN" value={buyer.gstin} onChange={(e) => setBuyer((b) => ({ ...b, gstin: e.target.value.toUpperCase() }))} className="min-w-0" />
+                  <Field label="D.L. No" value={buyer.dlNumber} onChange={setBuyerField('dlNumber')} className="min-w-0" />
+                </div>
+              </details>
             </div>
           </Card>
 
@@ -554,19 +578,20 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           </Card>
         </fieldset>
 
-        <div className={cn('lg:sticky lg:top-20', mobileTab !== 'preview' && 'hidden lg:block')}>
-          <div className="flex flex-wrap gap-2 mb-3 no-print">
+        <div className={cn('min-w-0 xl:sticky xl:top-20', mobileTab !== 'preview' && 'hidden xl:block')}>
+          <div className="mb-3 flex flex-wrap gap-2 no-print">
+            <Button variant="secondary" onClick={() => { setPreviewZoom(1); setPreviewModalOpen(true); }}><Maximize2 size={16} /> Expand preview</Button>
             <Button variant="secondary" onClick={handlePrint}><Printer size={16} /> Print</Button>
             <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> {busy === 'pdf' ? 'Preparing...' : 'PDF'}</Button>
             <Button variant="secondary" onClick={handleShare} disabled={busy === 'share'}><Share2 size={16} /> {busy === 'share' ? 'Preparing...' : 'Share'}</Button>
           </div>
-          <div className="rounded-2xl bg-slate-300/90 p-3 sm:p-5 lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto">
+          <div className="min-w-0 rounded-2xl bg-slate-300/90 p-3 sm:p-5 xl:max-h-[calc(100dvh-9rem)] xl:overflow-y-auto">
             <InvoicePreview ref={paperRef} doc={docData} templateId={templateId} />
           </div>
         </div>
       </div>
 
-      {canWrite && <div className="lg:hidden fixed bottom-16 inset-x-0 z-30 px-4 pb-2 no-print">
+      {canWrite && <div className="billing-mobile-actions xl:hidden fixed inset-x-0 z-30 px-4 pb-2 no-print">
         <div className="flex items-center justify-between gap-3 rounded-2xl bg-ink-850/95 backdrop-blur border border-white/10 px-4 py-3 shadow-2xl">
           <div>
             <div className="text-[10px] uppercase text-slate-400">Total</div>
@@ -575,6 +600,23 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           <Button onClick={handleSave}><Save size={16} /> {savedId ? 'Complete / Update' : 'Complete sale'}</Button>
         </div>
       </div>}
+
+      {previewModalOpen && (
+        <div className="fixed inset-0 z-[70] flex flex-col bg-ink-950/95 p-3 backdrop-blur sm:p-6 no-print" style={{ paddingTop: 'max(.75rem, var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))', paddingBottom: 'max(.75rem, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))' }} role="dialog" aria-modal="true" aria-labelledby="invoice-preview-title">
+          <header className="mb-3 flex shrink-0 items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <h2 id="invoice-preview-title" className="text-sm font-bold text-white sm:text-base">Live invoice preview</h2>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={() => setPreviewZoom((zoom) => Math.max(0.6, Math.round((zoom - 0.2) * 10) / 10))} className="rounded-lg p-2 text-slate-300 hover:bg-white/10" aria-label="Zoom out"><ZoomOut size={18} /></button>
+              <span className="min-w-12 text-center text-xs tabular-nums text-slate-400">{Math.round(previewZoom * 100)}%</span>
+              <button type="button" onClick={() => setPreviewZoom((zoom) => Math.min(2, Math.round((zoom + 0.2) * 10) / 10))} className="rounded-lg p-2 text-slate-300 hover:bg-white/10" aria-label="Zoom in"><ZoomIn size={18} /></button>
+              <button type="button" onClick={() => setPreviewModalOpen(false)} className="ml-2 rounded-lg p-2 text-slate-300 hover:bg-white/10" aria-label="Close preview"><X size={18} /></button>
+            </div>
+          </header>
+          <div className="min-h-0 flex-1 overflow-auto rounded-xl bg-slate-300/90 p-3 sm:p-6">
+            <InvoicePreview doc={docData} templateId={templateId} id="invoice-modal-print" zoom={previewZoom} />
+          </div>
+        </div>
+      )}
 
       <TemplatePicker isOpen={pickerOpen} onClose={() => setPickerOpen(false)} value={templateId} onChange={setTemplateId}
         accent={accent} onAccentChange={setAccent} sampleDoc={sampleDoc} />

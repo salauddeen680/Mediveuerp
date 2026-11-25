@@ -1,11 +1,32 @@
 import React, { useState, useEffect } from 'react';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { storeCollection, storeDocument } from '../lib/storeAccess';
 import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
-import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert } from 'lucide-react';
+import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert, ScanLine, Loader2 } from 'lucide-react';
 import { readableFirebaseError } from '../lib/firebaseError';
 import BarcodeScanner from './BarcodeScanner';
 import ImportPurchaseBill from './ImportPurchaseBill';
+import { getApiUrl } from '../lib/api';
+import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
+
+function barcodeValues(rawValue) {
+  const values = [String(rawValue || '').trim()];
+  try {
+    const parsed = JSON.parse(rawValue);
+    ['barcode', 'code', 'sku', 'gtin', 'productId', 'id'].forEach((key) => {
+      if (parsed?.[key] != null) values.push(String(parsed[key]).trim());
+    });
+  } catch {
+    try {
+      const parsedUrl = new URL(rawValue);
+      ['barcode', 'code', 'sku', 'gtin', 'productId', 'id'].forEach((key) => {
+        const value = parsedUrl.searchParams.get(key);
+        if (value) values.push(value.trim());
+      });
+    } catch {}
+  }
+  return [...new Set(values.filter(Boolean))];
+}
 
 export default function Inventory({ user, canEdit = true, showToast, initialBarcode = '' }) {
   const [items, setItems] = useState([]);
@@ -13,6 +34,10 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
   const [loadError, setLoadError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanError, setScanError] = useState('');
+  const [duplicateLabel, setDuplicateLabel] = useState(null);
+  const labelPickerRef = React.useRef(null);
   
   // Modals & Form States
   const [showModal, setShowModal] = useState(false);
@@ -20,6 +45,10 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
   const [formData, setFormData] = useState({
     name: '',
     barcode: '',
+    manufacturer: '',
+    packSize: '',
+    composition: '',
+    mfgDate: '',
     hsn: '',
     batchNo: '',
     expiryDate: '',
@@ -32,7 +61,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
   useEffect(() => {
     if (!initialBarcode) return;
     setEditItemId(null);
-    setFormData({ name: '', barcode: initialBarcode, hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 });
+    setFormData({ name: '', barcode: initialBarcode, manufacturer: '', packSize: '', composition: '', mfgDate: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 });
     setShowModal(true);
   }, [initialBarcode]);
 
@@ -59,6 +88,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
       const payload = {
         name: formData.name.toUpperCase(),
         barcode: String(formData.barcode || '').trim(),
+        manufacturer: formData.manufacturer || '', packSize: formData.packSize || '', composition: formData.composition || '', mfgDate: formData.mfgDate || '',
         hsn: formData.hsn || '',
         batchNo: formData.batchNo.toUpperCase() || 'N/A',
         expiryDate: formData.expiryDate || '',
@@ -80,7 +110,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
 
       setShowModal(false);
       setEditItemId(null);
-      setFormData({ name: '', barcode: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 });
+      setFormData({ name: '', barcode: '', manufacturer: '', packSize: '', composition: '', mfgDate: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 });
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'Inventory item could not be saved.'), 'error');
     }
@@ -91,6 +121,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
     setFormData({
       name: item.name || '',
       barcode: item.barcode || '',
+      manufacturer: item.manufacturer || '', packSize: item.packSize || '', composition: item.composition || '', mfgDate: item.mfgDate || '',
       hsn: item.hsn || '',
       batchNo: item.batchNo || '',
       expiryDate: item.expiryDate || '',
@@ -100,6 +131,79 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
       gstPercent: item.gstPercent || 12
     });
     setShowModal(true);
+  };
+
+  const handleScanBarcode = (barcode) => {
+    const codes = barcodeValues(barcode).map((value) => value.toLowerCase());
+    const match = items.find((item) => codes.includes(String(item.barcode || '').trim().toLowerCase()));
+    if (match) {
+      handleEdit(match);
+      showToast?.(`${match.name} opened from barcode scan`);
+      return;
+    }
+    setFormData((current) => ({ ...current, barcode: barcodeValues(barcode)[1] || barcodeValues(barcode)[0] || '' }));
+  };
+
+  const applyScannedLabel = (label, item = null) => {
+    const monthDate = (value) => {
+      const match = String(value || '').match(/^(\d{1,2})\/(\d{4})$/);
+      if (!match) return '';
+      const month = match[1].padStart(2, '0');
+      const year = match[2];
+      const finalDay = new Date(Number(year), Number(month), 0).getDate();
+      return `${year}-${month}-${String(finalDay).padStart(2, '0')}`;
+    };
+    setEditItemId(item?.id || null);
+    setFormData({
+      name: label.name || item?.name || '', barcode: label.barcode || item?.barcode || '',
+      manufacturer: label.manufacturer || item?.manufacturer || '', packSize: label.packSize || item?.packSize || '',
+      composition: label.composition || item?.composition || '', mfgDate: label.mfgDate || item?.mfgDate || '',
+      hsn: label.hsn || item?.hsn || '', batchNo: label.batch || item?.batchNo || '',
+      expiryDate: monthDate(label.expiryDate) || item?.expiryDate || '', qty: item?.qty ?? '',
+      rate: item?.rate ?? '', mrp: label.mrp || item?.mrp || '', gstPercent: item?.gstPercent ?? 12,
+    });
+    setDuplicateLabel(null);
+    setShowModal(true);
+  };
+
+  const processLabelFile = async (image) => {
+    setScanBusy(true); setScanError('');
+    try {
+      const compressed = await compressImage(image);
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('The selected photo could not be read.'));
+        reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+        reader.readAsDataURL(compressed);
+      });
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error('Your sign-in session expired. Sign in again and retry.');
+      let response;
+      try {
+        response = await fetch(getApiUrl('/api/scan-medicine-label'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ fileData: base64, mimeType: 'image/jpeg' }),
+        });
+      } catch { throw new Error('Could not reach medicine label scanning. Check your connection and try again.'); }
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'The medicine label could not be scanned.');
+      if (!result.name && !result.barcode) throw new Error('No medicine details could be read. Try a clearer photo.');
+      const existing = result.barcode && items.find((entry) => String(entry.barcode || '').trim() === result.barcode);
+      if (existing) setDuplicateLabel({ label: result, item: existing });
+      else applyScannedLabel(result);
+    } catch (error) {
+      setScanError(error.message || 'The label could not be scanned.');
+    } finally { setScanBusy(false); }
+  };
+
+  const scanMedicineLabel = async (source) => {
+    setScanError('');
+    try {
+      const image = await pickImage(source, labelPickerRef);
+      if (image) await processLabelFile(image);
+    } catch (error) {
+      if (!error?.message?.toLowerCase().includes('cancel')) setScanError(error.message || 'Camera or gallery could not open. Check app permissions.');
+    }
   };
 
   const handleDelete = async (id) => {
@@ -160,7 +264,7 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
           </div>
           {canEdit && <ImportPurchaseBill user={user} showToast={showToast} canEdit={canEdit} />}
           {canEdit && <button
-            onClick={() => { setEditItemId(null); setFormData({ name: '', barcode: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 }); setShowModal(true); }}
+            onClick={() => { setEditItemId(null); setFormData({ name: '', barcode: '', manufacturer: '', packSize: '', composition: '', mfgDate: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 }); setShowModal(true); }}
             className="flex items-center bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-bold shadow-md transition-colors shrink-0"
           >
             <Plus size={18} className="mr-2"/> Add Medicine
@@ -168,6 +272,8 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
         </div>
       </div>
 
+      {scanError && <p role="alert" className="mx-auto mb-4 max-w-7xl rounded-lg border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">{scanError}</p>}
+      {duplicateLabel && <section role="status" className="mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4"><div><p className="font-bold text-amber-100">Barcode already in inventory: {duplicateLabel.item.name}</p><p className="mt-1 text-xs text-amber-100/70">Choose whether to update the existing record or add the scanned product as a new batch.</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => applyScannedLabel(duplicateLabel.label, duplicateLabel.item)} className="rounded-lg bg-amber-300 px-3 py-2 text-sm font-bold text-slate-950">Update Existing Stock</button><button type="button" onClick={() => applyScannedLabel(duplicateLabel.label)} className="rounded-lg border border-amber-200/30 px-3 py-2 text-sm font-bold text-amber-100">Add New Batch</button><button type="button" onClick={() => setDuplicateLabel(null)} className="rounded-lg px-3 py-2 text-sm text-slate-300">Dismiss</button></div></section>}
       {/* INVENTORY TABLE */}
       <div className="max-w-7xl mx-auto bg-slate-800 rounded-xl border border-slate-700 shadow-lg overflow-hidden">
         <div className="overflow-x-auto">
@@ -275,12 +381,21 @@ export default function Inventory({ user, canEdit = true, showToast, initialBarc
                     }}
                     placeholder="Scan or enter barcode"
                   />
-                  <BarcodeScanner
-                    buttonLabel="Scan Barcode"
-                    onScan={(barcode) => setFormData((current) => ({ ...current, barcode: barcode.trim() }))}
-                  />
+                  <BarcodeScanner buttonLabel="Scan Barcode" onScan={handleScanBarcode} />
                 </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" disabled={scanBusy} onClick={() => scanMedicineLabel(CameraSource.CAMERA)} className="inline-flex items-center gap-1.5 rounded-lg border border-brand-sky/30 bg-brand-sky/10 px-3 py-2 text-xs font-bold text-brand-sky disabled:opacity-50">{scanBusy ? <Loader2 size={14} className="animate-spin" /> : <ScanLine size={14} />} Scan Pack / Label (AI Auto-Fill)</button>
+                  <button type="button" disabled={scanBusy} onClick={() => scanMedicineLabel(CameraSource.PHOTOS)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-bold text-slate-300 disabled:opacity-50">Choose label photo</button>
+                </div>
+                <input ref={labelPickerRef} type="file" accept="image/*,.jpg,.jpeg,.png,.webp,.heic" className="sr-only" aria-label="Choose medicine label photo" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) processLabelFile(file); }} />
                 <p className="mt-1 text-[11px] text-slate-500">Barcode readers enter the code automatically when they send Enter.</p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="text-xs font-bold text-slate-400 uppercase">Manufacturer<input value={formData.manufacturer} onChange={(event) => setFormData({ ...formData, manufacturer: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label>
+                <label className="text-xs font-bold text-slate-400 uppercase">Pack size<input value={formData.packSize} onChange={(event) => setFormData({ ...formData, packSize: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" placeholder="e.g. 10 tablets" /></label>
+                <label className="col-span-2 text-xs font-bold text-slate-400 uppercase">Composition / salts<input value={formData.composition} onChange={(event) => setFormData({ ...formData, composition: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label>
+                <label className="text-xs font-bold text-slate-400 uppercase">Manufacturing date<input value={formData.mfgDate} onChange={(event) => setFormData({ ...formData, mfgDate: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" placeholder="MM/YYYY" /></label>
               </div>
 
               <div className="grid grid-cols-2 gap-4">

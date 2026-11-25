@@ -6,6 +6,9 @@
     "androidScheme": "https"
   },
   "plugins": {
+    "StatusBar": {
+      "overlaysWebView": false
+    },
     "CapacitorUpdater": {
       "autoUpdate": false,
       "appReadyTimeout": 30000,

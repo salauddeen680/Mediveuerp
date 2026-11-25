@@ -11,7 +11,7 @@ export function UpdateBanner() {
   useEffect(() => subscribeToUpdates(setState), []);
   if (!isNativeAndroid() || !state.otaReady) return null;
   return (
-    <aside className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-3 right-3 z-[55] mx-auto flex max-w-lg items-center gap-3 rounded-2xl border border-brand-sky/30 bg-ink-900/95 p-4 shadow-2xl backdrop-blur sm:bottom-6" role="status" aria-live="polite">
+    <aside className="fixed bottom-[calc(5.25rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] left-3 right-3 z-[55] mx-auto flex max-w-lg items-center gap-3 rounded-2xl border border-brand-sky/30 bg-ink-900/95 p-4 shadow-2xl backdrop-blur sm:bottom-6" role="status" aria-live="polite">
       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-sky/10 text-brand-sky"><Download size={19} /></span>
       <div className="min-w-0 flex-1"><p className="font-semibold text-white">New update ready</p><p className="text-xs text-slate-400">Tap to update to version {state.availableWebVersion}</p></div>
       <Button onClick={() => void applyOtaUpdate()} className="shrink-0">Update Now</Button>

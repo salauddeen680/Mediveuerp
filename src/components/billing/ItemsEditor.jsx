@@ -9,9 +9,14 @@ export const fromInventory = (inv) => ({
   ...emptyItem(),
   inventoryId: inv.id,
   description: inv.name || '',
+  salt: inv.salt || inv.composition || '',
+  manufacturer: inv.manufacturer || inv.company || '',
   hsn: inv.hsn || '',
   batch: inv.batchNo && inv.batchNo !== 'N/A' ? inv.batchNo : '',
   expiry: inv.expiryDate ? String(inv.expiryDate).slice(0, 7) : '',
+  packType: inv.packType || 'Strip',
+  packSize: inv.packSize || '',
+  packRate: inv.packRate || inv.rate || '',
   mrp: inv.mrp || '',
   rate: inv.rate || '',
   gstPercent: inv.gstPercent ?? 12,
@@ -36,41 +41,26 @@ function qrLookupValues(rawValue) {
   return [...new Set(values.filter(Boolean))];
 }
 
-function playBarcodeBeep() {
-  try {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    const audio = new AudioContextClass();
-    const oscillator = audio.createOscillator();
-    const gain = audio.createGain();
-    oscillator.frequency.value = 740;
-    gain.gain.setValueAtTime(0.045, audio.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.12);
-    oscillator.connect(gain);
-    gain.connect(audio.destination);
-    oscillator.start();
-    oscillator.stop(audio.currentTime + 0.12);
-    oscillator.onended = () => audio.close();
-  } catch {}
-}
-
-function ProductSearch({ inventory, items, onPick, onBarcodeNotFound }) {
+function ProductSearch({ inventory, onPick, onBarcodeNotFound }) {
   const [term, setTerm] = useState('');
   const [active, setActive] = useState(0);
   const [scanNotice, setScanNotice] = useState('');
   const inputRef = useRef(null);
   const scanHandlerRef = useRef(null);
   const idleScannerRef = useRef({ value: '', lastKeyAt: 0 });
+  const lastBarcodeRef = useRef({ code: '', scannedAt: 0 });
 
   const handleBarcode = (rawValue) => {
+    const scannedAt = Date.now();
+    const rawCode = String(rawValue || '').trim();
+    if (rawCode && lastBarcodeRef.current.code === rawCode && scannedAt - lastBarcodeRef.current.scannedAt < 1200) return;
+    lastBarcodeRef.current = { code: rawCode, scannedAt };
     const values = qrLookupValues(rawValue).map((value) => value.trim().toLowerCase());
     const medicine = inventory.find((item) => item.barcode && values.includes(String(item.barcode).trim().toLowerCase()));
     if (medicine) {
-      const alreadyInBill = items.some((item) => item.inventoryId === medicine.id);
       setScanNotice('');
       setTerm('');
       onPick(fromInventory(medicine));
-      if (alreadyInBill) playBarcodeBeep();
       inputRef.current?.focus();
       return;
     }
@@ -167,7 +157,7 @@ function ProductSearch({ inventory, items, onPick, onBarcodeNotFound }) {
       {scanNotice && (
         <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">
           <span>Barcode not found{scanNotice ? `: ${scanNotice}` : ''}</span>
-          {onBarcodeNotFound && <button type="button" onClick={() => { const code = scanNotice; setScanNotice(''); onBarcodeNotFound(code); }} className="rounded-md bg-amber-300 px-3 py-1.5 text-xs font-bold text-ink-950 hover:bg-amber-200">Add to Inventory</button>}
+          {onBarcodeNotFound && <button type="button" onClick={() => { const code = scanNotice; setScanNotice(''); onBarcodeNotFound(code); }} className="rounded-md bg-amber-300 px-3 py-1.5 text-xs font-bold text-ink-950 hover:bg-amber-200">Add New Medicine with this Barcode</button>}
         </div>
       )}
       {term && (
@@ -204,58 +194,100 @@ function ProductSearch({ inventory, items, onPick, onBarcodeNotFound }) {
 
 const NUM_FIELDS = [
   { key: 'qty', label: 'Qty' },
-  { key: 'free', label: 'Free' },
-  { key: 'rate', label: 'Rate' },
-  { key: 'disPercent', label: 'Dis %' },
-  { key: 'gstPercent', label: 'GST %', select: [0, 5, 12, 18, 28] },
+  { key: 'free', label: 'Free Qty' },
+  { key: 'disPercent', label: 'Disc %' },
+  { key: 'gstPercent', label: 'GST %', select: [0, 5, 12, 18] },
 ];
 
-const TEXT_FIELDS = [
+const DETAIL_FIELDS = [
   { key: 'hsn', label: 'HSN' },
-  { key: 'batch', label: 'Batch' },
-  { key: 'expiry', label: 'Expiry', placeholder: 'MM/YY' },
-  { key: 'mrp', label: 'MRP', type: 'number' },
+  { key: 'batch', label: 'Batch No' },
+  { key: 'expiry', label: 'Expiry (MM/YY)', placeholder: 'MM/YY' },
+  { key: 'mrp', label: 'MRP (₹)', type: 'number' },
 ];
 
 function ItemRow({ item, index, onChange, onRemove }) {
   const line = calcLine(item);
-  const set = (key) => (e) => onChange(index, key, e.target.value);
-  const small = 'w-full bg-ink-950 border border-white/10 rounded-md px-2 py-1.5 text-sm text-white outline-none focus:border-brand-sky';
+  const set = (key) => (event) => onChange(index, key, event.target.value);
+  const small = 'min-w-0 w-full rounded-md border border-white/10 bg-ink-950 px-2.5 py-2 text-sm text-white outline-none focus:border-brand-sky focus:ring-2 focus:ring-brand-sky/20';
+  const label = 'mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500';
   return (
-    <div className="rounded-xl border border-white/[0.07] bg-ink-950/50 p-3">
-      <div className="flex items-start gap-2">
-        <span className="text-xs font-bold text-slate-500 mt-2.5 w-5 shrink-0">{index + 1}</span>
-        <div className="flex-1 min-w-0">
-          <label className="sr-only" htmlFor={`desc-${item.id}`}>Item description</label>
-          <input id={`desc-${item.id}`} value={item.description} onChange={set('description')} placeholder="Item / medicine name" className={`${small} font-semibold`} />
-          <details className="mt-2"><summary className="cursor-pointer text-sm text-slate-400">Batch, expiry & MRP</summary><div className="grid grid-cols-2 gap-2 mt-2">
-            {TEXT_FIELDS.map((f) => (
-              <div key={f.key}>
-                <label htmlFor={`${f.key}-${item.id}`} className="text-[10px] uppercase text-slate-500">{f.label}</label>
-                <input id={`${f.key}-${item.id}`} type={f.type || 'text'} inputMode={f.type === 'number' ? 'decimal' : undefined} value={item[f.key]} onChange={set(f.key)} placeholder={f.placeholder} className={small} />
+    <div className="min-w-0 rounded-xl border border-white/[0.07] bg-ink-950/50 p-3">
+      <div className="flex min-w-0 items-start gap-2">
+        <span className="mt-2.5 w-5 shrink-0 text-xs font-bold text-slate-500">{index + 1}</span>
+        <div className="min-w-0 flex-1 space-y-2.5">
+          <div>
+            <label className="sr-only" htmlFor={`desc-${item.id}`}>Medicine Name</label>
+            <input id={`desc-${item.id}`} value={item.description} onChange={set('description')} placeholder="Medicine name" className={`${small} font-semibold`} />
+          </div>
+          <div className="grid min-w-0 grid-cols-2 gap-2">
+            <div className="min-w-0">
+              <label className={label} htmlFor={`salt-${item.id}`}>Salt / Composition</label>
+              <input id={`salt-${item.id}`} value={item.salt || ''} onChange={set('salt')} placeholder="Composition" className={small} />
+            </div>
+            <div className="min-w-0">
+              <label className={label} htmlFor={`manufacturer-${item.id}`}>Manufacturer / Company</label>
+              <input id={`manufacturer-${item.id}`} value={item.manufacturer || ''} onChange={set('manufacturer')} placeholder="Company" className={small} />
+            </div>
+          </div>
+          <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="min-w-0">
+              <label className={label} htmlFor={`packType-${item.id}`}>Pack Type</label>
+              <select id={`packType-${item.id}`} value={item.packType || 'Strip'} onChange={set('packType')} className={small}>
+                <option>Strip</option><option>Loose Tablets</option>
+              </select>
+            </div>
+            {item.packType === 'Loose Tablets' ? (
+              <>
+                <div className="min-w-0">
+                  <label className={label} htmlFor={`packSize-${item.id}`}>Tablets / Strip</label>
+                  <input id={`packSize-${item.id}`} type="number" min="1" inputMode="numeric" value={item.packSize || ''} onChange={set('packSize')} className={small} />
+                </div>
+                <div className="min-w-0">
+                  <label className={label} htmlFor={`packRate-${item.id}`}>Strip Rate (₹)</label>
+                  <input id={`packRate-${item.id}`} type="number" min="0" step="0.01" inputMode="decimal" value={item.packRate || ''} onChange={set('packRate')} className={small} />
+                </div>
+                <div className="min-w-0">
+                  <label className={label} htmlFor={`rate-${item.id}`}>Rate / Tablet</label>
+                  <input id={`rate-${item.id}`} type="number" value={item.rate || ''} readOnly className={`${small} text-slate-400`} />
+                </div>
+              </>
+            ) : (
+              <div className="min-w-0">
+                <label className={label} htmlFor={`rate-${item.id}`}>Rate / Strip (₹)</label>
+                <input id={`rate-${item.id}`} type="number" min="0" step="0.01" inputMode="decimal" value={item.rate || ''} onChange={set('rate')} className={small} />
               </div>
-            ))}
-          </div></details>
-          <div className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-5 gap-2 mt-2">
-            {NUM_FIELDS.map((f) => (
-              <div key={f.key}>
-                <label htmlFor={`${f.key}-${item.id}`} className="text-[10px] uppercase text-slate-500">{f.label}</label>
-                {f.select ? (
-                  <select id={`${f.key}-${item.id}`} value={item[f.key]} onChange={set(f.key)} className={small}>
-                    {f.select.map((v) => <option key={v} value={v}>{v}%</option>)}
+            )}
+            {NUM_FIELDS.map((field) => (
+              <div key={field.key} className="min-w-0">
+                <label className={label} htmlFor={`${field.key}-${item.id}`}>{field.label}</label>
+                {field.select ? (
+                  <select id={`${field.key}-${item.id}`} value={item[field.key]} onChange={set(field.key)} className={small}>
+                    {field.select.map((value) => <option key={value} value={value}>{value}%</option>)}
                   </select>
                 ) : (
-                  <input id={`${f.key}-${item.id}`} type="number" inputMode="decimal" min="0" value={item[f.key]} onChange={set(f.key)} className={small} />
+                  <input id={`${field.key}-${item.id}`} type="number" min="0" inputMode="decimal" value={item[field.key]} onChange={set(field.key)} className={small} />
                 )}
               </div>
             ))}
           </div>
+          <details className="rounded-lg border border-white/[0.06] px-2.5 py-2">
+            <summary className="cursor-pointer text-xs font-semibold text-slate-400">Batch, expiry, HSN & MRP</summary>
+            <div className="mt-2 grid min-w-0 grid-cols-2 gap-2">
+              {DETAIL_FIELDS.map((field) => (
+                <div key={field.key} className="min-w-0">
+                  <label htmlFor={`${field.key}-${item.id}`} className={label}>{field.label}</label>
+                  <input id={`${field.key}-${item.id}`} type={field.type || 'text'} inputMode={field.type === 'number' ? 'decimal' : undefined} value={item[field.key] || ''} onChange={set(field.key)} placeholder={field.placeholder} className={small} />
+                </div>
+              ))}
+            </div>
+          </details>
         </div>
-        <div className="flex flex-col items-end gap-2 shrink-0">
-          <button onClick={() => onRemove(index)} className="p-2 rounded-md text-slate-500 hover:text-red-400 hover:bg-red-500/10" aria-label={`Remove item ${index + 1}`}>
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <button type="button" onClick={() => onRemove(index)} className="rounded-md p-2 text-slate-500 hover:bg-red-500/10 hover:text-red-400" aria-label={`Remove item ${index + 1}`}>
             <Trash2 size={16} />
           </button>
-          <div className="text-right mt-auto">
+          <div className="mt-auto text-right">
             <div className="text-[10px] uppercase text-slate-500">Amount</div>
             <div className="text-sm font-bold text-white tabular">₹{formatINR(line.total)}</div>
           </div>
@@ -267,10 +299,26 @@ function ItemRow({ item, index, onChange, onRemove }) {
 
 export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFound }) {
   const onChange = (index, key, value) => {
-    setItems((prev) => prev.map((it, i) => {
-      if (i !== index) return it;
-      if (key === 'disPercent') value = Math.min(100, Math.max(0, toNumber(value))) || '';
-      return { ...it, [key]: value };
+    setItems((prev) => prev.map((item, i) => {
+      if (i !== index) return item;
+      if (key === 'disPercent') return { ...item, disPercent: Math.min(100, Math.max(0, toNumber(value))) || '' };
+      if (key === 'packType') {
+        const packRate = toNumber(item.packRate) || toNumber(item.rate);
+        if (value === 'Loose Tablets') {
+          const size = toNumber(item.packSize);
+          return { ...item, packType: value, packRate, rate: size > 0 ? Math.round((packRate / size) * 100) / 100 : '' };
+        }
+        return { ...item, packType: value, packRate: '', rate: packRate || item.rate };
+      }
+      if (key === 'rate' && item.packType !== 'Loose Tablets') return { ...item, rate: value, packRate: value };
+      if (item.packType === 'Loose Tablets' && ['packSize', 'packRate'].includes(key)) {
+        const packSize = key === 'packSize' ? value : item.packSize;
+        const packRate = key === 'packRate' ? value : item.packRate;
+        const size = toNumber(packSize);
+        const unitRate = size > 0 ? Math.round((toNumber(packRate) / size) * 100) / 100 : '';
+        return { ...item, [key]: value, rate: unitRate };
+      }
+      return { ...item, [key]: value };
     }));
   };
   const onRemove = (index) => setItems((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== index) : [emptyItem()]));
@@ -288,7 +336,7 @@ export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFo
 
   return (
     <div className="space-y-3">
-      <ProductSearch inventory={inventory} items={items} onPick={onPick} onBarcodeNotFound={onBarcodeNotFound} />
+      <ProductSearch inventory={inventory} onPick={onPick} onBarcodeNotFound={onBarcodeNotFound} />
       <div className="space-y-2">
         {items.map((item, idx) => (
           <ItemRow key={item.id} item={item} index={idx} onChange={onChange} onRemove={onRemove} />

@@ -35,15 +35,15 @@ export default async function handler(req, res) {
   if (!method(req, res, 'POST')) return;
   try {
     await authenticate(req);
-    const { fileData, mimeType, fileName } = req.body || {};
+    const { fileData, textData, mimeType, fileName } = req.body || {};
     if (!process.env.GEMINI_API_KEY) {
       return respond(res, 503, { error: 'Bill scanning is not configured yet. Ask your administrator to add GEMINI_API_KEY in Vercel project settings.' });
     }
-    if (typeof fileData !== 'string' || !fileData || fileData.length > 4_000_000) {
-      return respond(res, 400, { error: 'Choose a bill file smaller than 9 MB and try again.' });
-    }
+    const hasImagePayload = typeof fileData === 'string' && fileData.length > 0 && fileData.length <= 4_000_000;
+    const hasTextPayload = typeof textData === 'string' && textData.trim().length > 0 && textData.length <= 180_000;
+    if (!hasImagePayload && !hasTextPayload) return respond(res, 400, { error: 'Choose a smaller bill file or spreadsheet and try again.' });
     const supportedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
-    if (!supportedTypes.has(mimeType)) return respond(res, 400, { error: 'Upload a JPG, PNG, WebP, or PDF bill.' });
+    if (hasImagePayload && !supportedTypes.has(mimeType)) return respond(res, 400, { error: 'Upload a JPG, PNG, WebP, or PDF bill.' });
 
     const model = String(process.env.GEMINI_MODEL || 'gemini-2.5-flash').replace(/[^a-zA-Z0-9._-]/g, '');
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
@@ -51,8 +51,8 @@ export default async function handler(req, res) {
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [
-          { text: `Extract the supplier details and every line item from this pharmacy distributor invoice${fileName ? ` (${String(fileName).slice(0, 100)})` : ''}. Return numbers as numbers, use empty strings or zero when unreadable, normalize dates to YYYY-MM-DD when possible, and do not infer values that are not printed.` },
-          { inlineData: { mimeType, data: fileData } },
+          { text: `${hasTextPayload ? 'Extract supplier details and all medicine line items from this distributor spreadsheet text.' : 'Extract supplier details and every line item from this pharmacy distributor invoice.'}${fileName ? ` File: ${String(fileName).slice(0, 100)}.` : ''} Return numbers as numbers, use empty strings or zero when unreadable, normalize dates to YYYY-MM-DD when possible, and do not infer values that are not printed. Spreadsheet cells are tab-separated rows:\n${hasTextPayload ? textData : ''}` },
+          ...(hasImagePayload ? [{ inlineData: { mimeType, data: fileData } }] : []),
         ] }],
         generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0 },
       }),

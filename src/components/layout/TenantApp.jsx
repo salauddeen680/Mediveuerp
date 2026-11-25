@@ -73,6 +73,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
     suppliers: Array.isArray(data?.suppliers) ? data.suppliers : [],
   };
   const [drawer, setDrawer] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [editBill, setEditBill] = useState(null);
   const [activeSupplier, setActiveSupplier] = useState(null);
   const [inventoryBarcode, setInventoryBarcode] = useState('');
@@ -99,6 +100,26 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
 
   const storeName = userData?.settings?.general?.storeName || 'My Store';
 
+  useEffect(() => {
+    if (!drawer) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event) => { if (event.key === 'Escape') setDrawer(false); };
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [drawer]);
+
+  const toggleNavigation = () => {
+    if (window.matchMedia('(min-width: 1024px)').matches) {
+      setDesktopSidebarOpen((open) => !open);
+    } else {
+      setDrawer(true);
+    }
+  };
+
   const page = (() => {
     switch (canAccessView(role, path) ? path : 'dashboard') {
       case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onOpenBill={setEditBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} />;
@@ -120,7 +141,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
 
   return (
     <div className="flex h-dvh overflow-hidden bg-ink-950">
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/70 no-print">
+      <aside id="primary-sidebar" className={cn('hidden w-64 shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/70 no-print', desktopSidebarOpen && 'lg:flex')}>
         <div className="h-16 px-4 flex items-center border-b border-white/[0.07]"><BrandMark size="sm" /></div>
         <NavList path={path} go={go} onLogout={onLogout} role={role} />
         <div className="p-4 border-t border-white/[0.07] text-xs text-slate-500">
@@ -134,7 +155,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
       {drawer && (
         <div className="lg:hidden fixed inset-0 z-50 no-print" role="dialog" aria-modal="true" aria-label="Menu">
           <button className="absolute inset-0 bg-black/60" onClick={() => setDrawer(false)} aria-label="Close menu" />
-          <div className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-ink-900 border-r border-white/10 flex flex-col">
+          <div className="sidebar-drawer absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-ink-900 border-r border-white/10 flex flex-col">
             <div className="drawer-header h-16 px-4 flex items-center justify-between border-b border-white/10">
               <BrandMark size="sm" />
               <button onClick={() => setDrawer(false)} className="p-2 text-slate-400" aria-label="Close menu"><X size={20} /></button>
@@ -153,7 +174,9 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="tenant-header shrink-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <button onClick={() => setDrawer(true)} className="lg:hidden p-2 -ml-2 text-slate-300" aria-label="Open menu"><Menu size={22} /></button>
+            <button type="button" onClick={toggleNavigation} className="p-2 -ml-2 rounded-lg text-slate-300 hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky" aria-label="Toggle navigation menu" aria-expanded={window.matchMedia('(min-width: 1024px)').matches ? desktopSidebarOpen : drawer}>
+              <Menu size={22} aria-hidden="true" />
+            </button>
             <div className="lg:hidden"><BrandMark size="sm" /></div>
             <div className="hidden lg:block min-w-0">
               <div className="text-sm font-semibold text-white truncate">{NAV.find((n) => n.id === path)?.label || 'Dashboard'}</div>
@@ -187,7 +210,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
             Offline Mode — Changes will sync automatically when online
           </div>
         )}
-        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-6">
+        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-[calc(6rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] lg:pb-6">
           <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>
         </main>
       </div>

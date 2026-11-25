@@ -31,6 +31,7 @@ const allowedOrigins = new Set([
   'http://localhost',
   'capacitor://localhost',
   'https://mediveu.site',
+  'https://www.mediveu.site',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
 ]);
@@ -92,9 +93,12 @@ export async function requireOwner(uid) {
 }
 
 export function handleError(res, error) {
-  const statusCode = Number(error?.statusCode) || (error?.code === 'auth/id-token-expired' || error?.code === 'auth/argument-error' ? 401 : 500);
-  if (statusCode >= 500) console.error('Payment API request failed.', { code: error?.code, statusCode });
-  respond(res, statusCode, { error: statusCode >= 500 ? 'A secure payment operation could not be completed. Please retry or contact support.' : error.message });
+  const authError = String(error?.code || '').startsWith('auth/') || error?.statusCode === 401;
+  const statusCode = Number(error?.statusCode) || (authError ? 401 : 500);
+  if (statusCode >= 500) console.error('API request failed.', { code: error?.code, statusCode });
+  const message = authError ? 'Your sign-in session expired. Sign in again and retry.'
+    : statusCode >= 500 ? 'The request could not be completed. Please retry.' : error.message;
+  respond(res, statusCode, { error: message });
 }
 
 export function safeEqualHex(left, right) {

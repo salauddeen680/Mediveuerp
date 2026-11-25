@@ -1,5 +1,6 @@
 import React from 'react';
 import ItemsTable from './ItemsTable';
+import UpiQrCode from './UpiQrCode';
 import {
   PAPER, Paper, StoreLines, BuyerBlock, MetaGrid, TotalsBox, GstSlabTable, BankAndTerms,
   Signature, PoweredBy, visibleLines, words, dt, fmt,
@@ -26,7 +27,10 @@ function Footer({ doc, accent, showSlabs = true }) {
         <TotalsBox totals={totals} taxMode={options.taxMode} accent={accent} />
       </div>
       <div className="grid grid-cols-2 gap-5 mt-6 items-end">
-        <BankAndTerms store={store} />
+        <div className="flex min-w-0 items-end gap-3">
+          <BankAndTerms store={store} />
+          <UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={doc.invoice.invoiceNumber} />
+        </div>
         <Signature store={store} accent={accent} />
       </div>
       <PoweredBy />
@@ -74,8 +78,8 @@ export function PharmaTemplate({ doc }) {
           </div>
         </div>
         <div className="p-3 border-b border-gray-700"><BuyerBlock buyer={buyer} title="Party Details" accent={accent} /></div>
-        <ItemsTable lines={visibleLines(items)} accent={accent} variant="grid" minRows={12} fontSize={10}
-          columns={['sn', 'desc', 'hsn', 'batch', 'exp', 'mrp', 'qty', 'free', 'rate', 'dis', 'gst', 'amount']} />
+        <ItemsTable lines={visibleLines(items)} accent={accent} variant="grid" minRows={12} fontSize={8.5}
+          columns={['sn', 'item', 'pack', 'hsn', 'batch', 'exp', 'qty', 'free', 'mrp', 'rate', 'dis', 'gst', 'amount']} />
         <div className="flex justify-between text-[10px] px-3 py-1.5 border-t border-gray-700 bg-gray-50">
           <span>Total Items: <b>{visibleLines(items).length}</b></span>
           <span>Total Qty: <b>{totals.totalQty}</b></span>
