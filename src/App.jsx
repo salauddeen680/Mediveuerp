@@ -180,6 +180,12 @@ function AuthenticatedApp() {
               storeId: context.storeId,
               role: context.role || 'worker',
             }));
+            if (context.role === 'owner') {
+              void user.getIdToken().then((token) => fetch('/api/email/welcome', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+              })).catch(() => {});
+            }
           }
         }
         if (!active) return;

@@ -1,4 +1,5 @@
 import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from '../../server/billing.js';
+import { sendPlanActivatedForStore } from '../../server/email-events.js';
 
 const standardPlans = new Set([
   '7 Days Free Trial',
@@ -45,6 +46,9 @@ export default async function handler(req, res) {
     batch.set(db.doc(`users/${userId}`), update, { merge: true });
     batch.set(db.doc(`stores/${userId}`), update, { merge: true });
     await batch.commit();
+    await sendPlanActivatedForStore(userId).catch((error) => {
+      console.error('Plan activation email failed.', { storeId: userId, code: error?.code || 'email-error' });
+    });
     return respond(res, 200, { success: true, plan: finalPlan });
   } catch (error) {
     return handleError(res, error);

@@ -1,4 +1,5 @@
 import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from '../../server/billing.js';
+import { sendPlanActivatedForStore } from '../../server/email-events.js';
 
 const validId = (value) => /^[A-Za-z0-9_-]{1,128}$/.test(String(value || ''));
 const cleanText = (value, max) => String(value || '').trim().slice(0, max);
@@ -38,6 +39,11 @@ export default async function handler(req, res) {
         batch.set(ownerRef, { subscriptionEndsAt: nextExpiry, status: 'Active' }, { merge: true });
       }
       await batch.commit();
+      if (action === 'extend') {
+        await sendPlanActivatedForStore(storeId).catch((error) => {
+          console.error('Plan extension email failed.', { storeId, code: error?.code || 'email-error' });
+        });
+      }
       return respond(res, 200, { success: true });
     }
     if (action === 'broadcast') {
