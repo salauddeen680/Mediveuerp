@@ -1,10 +1,5 @@
 apply plugin: 'com.android.application'
 
-def githubRunNumber = System.getenv('GITHUB_RUN_NUMBER')
-def githubRunAttempt = Integer.parseInt(System.getenv('GITHUB_RUN_ATTEMPT') ?: '1')
-def generatedVersionCode = githubRunNumber
-    ? (Integer.parseInt(githubRunNumber) * 100 + githubRunAttempt)
-    : ((System.currentTimeMillis() - 1577836800000L) / 1000L).toInteger()
 def signingEnvironment = System.getenv()
 def releaseKeystore = file(signingEnvironment['ANDROID_KEYSTORE_PATH'] ?: 'mediveu-release.keystore')
 def releaseStorePassword = signingEnvironment['ANDROID_KEYSTORE_PASSWORD'] ?: 'mediveu123456'
@@ -18,8 +13,8 @@ android {
         applicationId "com.mediveuerp.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode = generatedVersionCode
-        versionName = "1.0.${githubRunNumber ?: generatedVersionCode}"
+        versionCode = 217819279
+        versionName = "1.0.37"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
