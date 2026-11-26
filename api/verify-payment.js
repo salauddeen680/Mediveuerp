@@ -1,4 +1,5 @@
 import { authenticate, crypto, db, FieldValue, handleCors, handleError, millis, method, plans, razorpay, requireOwner, respond, safeEqualHex, Timestamp } from '../server/billing.js';
+import { sendPlanActivatedForStore } from '../server/email-events.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
@@ -126,6 +127,11 @@ export default async function handler(req, res) {
       }
       return { alreadyProcessed: false, referralRewardDays };
     });
+    if (!result.alreadyProcessed) {
+      await sendPlanActivatedForStore(storeId).catch((error) => {
+        console.error('Payment activation email failed.', { storeId, code: error?.code || 'email-error' });
+      });
+    }
     return respond(res, 200, { verified: true, ...result });
   } catch (error) {
     return handleError(res, error);
