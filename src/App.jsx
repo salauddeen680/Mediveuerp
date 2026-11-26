@@ -114,6 +114,7 @@ function AuthenticatedApp() {
     setAuthReady(true);
     if (isAdminRoute()) return;
     if (u) {
+      u.getIdToken().then((token) => fetch('/api/usage/active', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })).catch((error) => console.warn('Activity heartbeat could not be recorded:', error));
       setView('tenant');
       setPath((p) => (['home', 'features', 'pricing', 'contact', 'login', 'register'].includes(p) ? 'dashboard' : p));
     } else {

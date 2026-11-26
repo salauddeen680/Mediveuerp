@@ -3,6 +3,8 @@ import { Capacitor } from '@capacitor/core';
 import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, MoreHorizontal, Gift, Monitor, Smartphone } from 'lucide-react';
 import { BrandMark, Spinner, cn } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../../firebase';
 import { canAccessView, canEditInventory, canManageBills, canManageStore, ROLE_LABELS } from '../../lib/storeAccess';
 import LegalDocuments from '../LegalDocuments';
 
@@ -78,7 +80,14 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const [editBill, setEditBill] = useState(null);
   const [activeSupplier, setActiveSupplier] = useState(null);
   const [inventoryBarcode, setInventoryBarcode] = useState('');
+  const [broadcast, setBroadcast] = useState(null);
+  const [dismissedBroadcast, setDismissedBroadcast] = useState('');
   const nativeApp = Capacitor.isNativePlatform();
+
+  useEffect(() => onSnapshot(doc(db, 'admin', 'broadcast'), (snapshot) => {
+    const data = snapshot.data();
+    setBroadcast(snapshot.exists() && data?.enabled ? data : null);
+  }, (error) => console.warn('Announcement could not be loaded:', error)), []);
   const online = useOnline();
   const role = user?.role || 'worker';
   const permissions = user?.permissions || {};
@@ -212,6 +221,13 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
           <div className="shrink-0 border-b border-amber-300/15 bg-amber-300/[0.07] px-4 py-2 text-center text-xs font-medium text-amber-100 sm:text-sm no-print" role="status" aria-live="polite">
             Offline Mode — Changes will sync automatically when online
           </div>
+        )}
+        {broadcast && dismissedBroadcast !== broadcast.updatedAt?.toMillis?.() && (
+          <section className={`relative shrink-0 border-b px-4 py-3 pr-12 ${broadcast.type === 'offer' ? 'border-amber-300/20 bg-amber-300/[0.08]' : broadcast.type === 'update' ? 'border-sky-300/20 bg-sky-300/[0.08]' : 'border-brand-sky/20 bg-brand-sky/[0.08]'}`} role="status" aria-live="polite">
+            <p className="text-sm font-semibold text-white">{broadcast.title}</p>
+            <p className="mt-0.5 text-xs text-slate-300">{broadcast.message}</p>
+            <button type="button" aria-label="Dismiss announcement" onClick={() => setDismissedBroadcast(broadcast.updatedAt?.toMillis?.() || 'dismissed')} className="absolute right-3 top-3 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"><X size={16}/></button>
+          </section>
         )}
         <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-[calc(6rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] lg:pb-6">
           <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>

@@ -1,4 +1,4 @@
-import { authenticate, handleCors, handleError, method, respond } from '../server/billing.js';
+import { authenticate, handleCors, handleError, method, recordStoreUsage, respond } from '../server/billing.js';
 import { generateGeminiJson } from '../server/gemini.js';
 
 const schema = {
@@ -15,7 +15,7 @@ export default async function handler(req, res) {
   if (handleCors(req, res)) return;
   if (!method(req, res, 'POST')) return;
   try {
-    await authenticate(req);
+    const uid = await authenticate(req);
     if (!process.env.GEMINI_API_KEY) return respond(res, 503, { error: 'Medicine label scanning is not configured. Ask your administrator to add GEMINI_API_KEY.' });
     const { fileData, mimeType } = req.body || {};
     if (typeof fileData !== 'string' || !fileData || fileData.length > 1_700_000) return respond(res, 400, { error: 'Choose a clear photo smaller than 1.2 MB.' });
@@ -28,6 +28,7 @@ export default async function handler(req, res) {
       ] }],
       schema,
     });
+    await recordStoreUsage(uid, 'labelScans');
     return respond(res, 200, {
       name: String(parsed.name || '').slice(0, 160), manufacturer: String(parsed.manufacturer || '').slice(0, 160), barcode: String(parsed.barcode || '').replace(/\D/g, '').slice(0, 32),
       packSize: String(parsed.packSize || '').slice(0, 80), composition: String(parsed.composition || '').slice(0, 300), mrp: Number(parsed.mrp) || 0,
