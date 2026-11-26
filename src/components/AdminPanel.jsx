@@ -1,423 +1,121 @@
-import React, { useState, useEffect } from 'react';
-import { Shield, Users, CreditCard, Activity, LogOut, CheckCircle, AlertTriangle, Search, Lock, Unlock, RefreshCw, Save, Edit, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Activity, AlertTriangle, ArrowDownUp, BarChart3, Bell, Check, ChevronRight, Clock3, CreditCard, Download, FileText, LogOut, MessageCircle, Package, RefreshCw, Search, Shield, Store, Users, X } from 'lucide-react';
+import { collection, doc, getDoc, getDocs, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { collection, doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
+import logo from '../logo.webp';
 
-async function sendAdminRequest(endpoint, payload) {
-  const currentUser = auth.currentUser;
-  if (!currentUser || currentUser.email?.toLowerCase() !== 'admin@mediveu.com') {
-    throw new Error('Sign in with the Super Admin Firebase account before making changes.');
-  }
-  const token = await currentUser.getIdToken();
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(payload),
-  });
+const DAY = 86400000;
+const asMillis = (value) => value?.toMillis?.() || (value?.seconds ? value.seconds * 1000 : typeof value === 'string' ? Date.parse(value) || 0 : Number(value) || 0);
+const money = (value) => `₹${Math.round(value || 0).toLocaleString('en-IN')}`;
+const dateLabel = (value) => value ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const timeAgo = (value) => { if (!value) return 'No activity recorded'; const diff = Math.max(0, Date.now() - value); if (diff < 3600000) return `${Math.max(1, Math.floor(diff / 60000))}m ago`; if (diff < DAY) return `${Math.floor(diff / 3600000)}h ago`; return `${Math.floor(diff / DAY)}d ago`; };
+const classifyPlan = (plan = '') => /year|2799/i.test(plan) ? 'yearly' : /month|249/i.test(plan) ? 'monthly' : /trial|7 days/i.test(plan) ? 'trial' : /lifetime/i.test(plan) ? 'lifetime' : /custom/i.test(plan) ? 'custom' : 'trial';
+const getExpiry = (source, plan, createdAt) => { const expiry = asMillis(source?.subscriptionEndsAt || source?.subscription?.endsAt); if (expiry) return expiry; const days = classifyPlan(plan) === 'trial' ? 7 : classifyPlan(plan) === 'monthly' ? 30 : classifyPlan(plan) === 'yearly' ? 365 : 0; return days ? createdAt + days * DAY : 0; };
+
+async function sendAdminRequest(action, payload = {}) {
+  const user = auth.currentUser;
+  if (!user || user.email?.toLowerCase() !== 'admin@mediveu.com') throw new Error('Sign in with the Super Admin Firebase account before making changes.');
+  const token = await user.getIdToken();
+  const response = await fetch('/api/admin/operations', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action, ...payload }) });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'The server could not complete this admin request.');
   return result;
 }
 
-import logo from '../logo.webp';
+function Metric({ icon: Icon, label, value, note, tone = 'teal' }) {
+  const tones = { teal: 'text-teal-300 bg-teal-400/10', blue: 'text-sky-300 bg-sky-400/10', violet: 'text-violet-300 bg-violet-400/10', amber: 'text-amber-300 bg-amber-400/10' };
+  return <article className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-sm sm:p-5"><div className="flex items-center justify-between gap-2"><span className="text-xs font-medium text-slate-400 sm:text-sm">{label}</span><span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${tones[tone]}`}><Icon size={17} /></span></div><p className="mt-3 truncate text-2xl font-bold tracking-tight text-white sm:text-3xl">{value}</p>{note && <p className="mt-1 truncate text-xs text-slate-500">{note}</p>}</article>;
+}
+
+function TrendChart({ tenants, days }) {
+  const points = Array.from({ length: days }, (_, i) => { const date = new Date(); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - (days - i - 1)); const end = date.getTime() + DAY; return { label: date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), signups: tenants.filter((t) => t.createdAt >= date.getTime() && t.createdAt < end).length, paid: tenants.filter((t) => t.convertedAt >= date.getTime() && t.convertedAt < end).length }; });
+  const max = Math.max(1, ...points.flatMap((p) => [p.signups, p.paid]));
+  const width = 640; const height = 160; const x = (i) => (i / Math.max(1, points.length - 1)) * width; const y = (n) => height - (n / max) * (height - 20) - 10;
+  const line = (field) => points.map((p, i) => `${i ? 'L' : 'M'} ${x(i)} ${y(p[field])}`).join(' ');
+  return <div className="min-w-0"><div className="mb-3 flex gap-4 text-xs"><span className="inline-flex items-center gap-2 text-slate-400"><i className="h-2 w-2 rounded-full bg-teal-400" />New stores</span><span className="inline-flex items-center gap-2 text-slate-400"><i className="h-2 w-2 rounded-full bg-violet-400" />Paid conversions</span></div><svg viewBox={`0 0 ${width} ${height}`} className="h-40 w-full overflow-visible" role="img" aria-label={`Store registrations and conversions over ${days} days`}><path d={line('signups')} fill="none" stroke="#2dd4bf" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/><path d={line('paid')} fill="none" stroke="#a78bfa" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{points.map((p, i) => <g key={p.label}><circle cx={x(i)} cy={y(p.signups)} r="3" fill="#2dd4bf"/><circle cx={x(i)} cy={y(p.paid)} r="3" fill="#a78bfa"/></g>)}</svg><div className="mt-2 flex justify-between text-[10px] text-slate-500"><span>{points[0]?.label}</span><span>{points[Math.floor(points.length / 2)]?.label}</span><span>{points.at(-1)?.label}</span></div></div>;
+}
+
+function Distribution({ values }) {
+  const total = Math.max(1, values.reduce((sum, item) => sum + item.value, 0));
+  return <div className="space-y-3">{values.map((item) => <div key={item.label}><div className="mb-1.5 flex justify-between gap-2 text-xs"><span className="text-slate-300">{item.label}</span><span className="text-slate-400">{item.value}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-800"><div className={`h-full rounded-full ${item.color}`} style={{ width: `${Math.max(item.value ? 3 : 0, (item.value / total) * 100)}%` }} /></div></div>)}</div>;
+}
 
 export default function AdminPanel({ navigate, showToast }) {
-  const [tenants, setTenants] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [accountFilter, setAccountFilter] = useState('owners');
-  const [globalUserLimit, setGlobalUserLimit] = useState(50);
-  const [actionLoading, setActionLoading] = useState(null);
+  const [tenants, setTenants] = useState([]); const [loading, setLoading] = useState(true); const [globalUserLimit, setGlobalUserLimit] = useState(50); const [actionLoading, setActionLoading] = useState('');
+  const [searchTerm, setSearchTerm] = useState(''); const [filter, setFilter] = useState('All'); const [sort, setSort] = useState('Newest'); const [range, setRange] = useState('30D'); const [selected, setSelected] = useState(null); const [draft, setDraft] = useState({}); const [plan, setPlan] = useState('Monthly Plan (₹249)'); const [customDays, setCustomDays] = useState('');
+  const [broadcast, setBroadcast] = useState({ enabled: false, title: '', message: '', type: 'info' }); const [refreshKey, setRefreshKey] = useState(0);
 
-  const [showPlanModal, setShowPlanModal] = useState(false);
-  const [currentEditUser, setCurrentEditUser] = useState(null);
-  const [newPlanValue, setNewPlanValue] = useState('');
-  const [customDays, setCustomDays] = useState('');
+  const loadDirectory = async (snapshot) => {
+    try {
+      const owners = snapshot.docs.map((userDoc) => ({ id: userDoc.id, ...userDoc.data() })).filter((u) => !['manager', 'worker', 'accountant'].includes(String(u.role || 'owner').toLowerCase()));
+      const resolved = await Promise.all(owners.map(async (owner) => {
+        const storeId = owner.storeId || owner.id; const storeRef = doc(db, 'stores', storeId); const [storeSnap, settingsSnap, billsSnap, inventorySnap, membersSnap, paymentsSnap, usageSnap] = await Promise.all([
+          getDoc(storeRef), getDoc(doc(db, 'stores', storeId, 'settings', 'general')), getDocs(collection(db, 'stores', storeId, 'bills')), getDocs(collection(db, 'stores', storeId, 'inventory')), getDocs(collection(db, 'stores', storeId, 'members')), getDocs(collection(db, 'users', owner.id, 'payments')), getDoc(doc(db, 'admin', 'usage', 'stores', storeId)),
+        ]);
+        const store = storeSnap.data() || {}; const settings = settingsSnap.data() || {}; const planName = store.plan || owner.plan || store.subscription?.plan || owner.subscription?.plan || '7 Days Free Trial';
+        const createdAt = asMillis(store.createdAt || owner.createdAt) || Date.now(); const expiryAt = getExpiry(store, planName, createdAt); const statusSource = store.status || owner.status || 'Active'; const status = statusSource === 'Suspended' ? 'Suspended' : expiryAt > 0 && expiryAt <= Date.now() ? 'Expired' : statusSource;
+        const bills = billsSnap.docs.map((item) => item.data()); const usage = usageSnap.data() || {}; const scans = Number(usage.purchaseBillScans || 0) + Number(usage.labelScans || 0);
+        const paid = /captured|paid|success/i;
+        const payments = paymentsSnap.docs.map((item) => item.data());
+        const paidAt = payments.filter((p) => paid.test(String(p.status || ''))).map((p) => asMillis(p.verifiedAt || p.createdAt));
+        const recentPaid = paidAt.sort((a, b) => a - b)[0] || 0;
+        const displayName = store.name || settings.storeName || owner.storeName || owner.name || owner.displayName || owner.email?.split('@')[0] || `Store ${storeId.slice(0, 6)}`;
+        return { id: owner.id, storeId, email: owner.email || '', ownerName: owner.name || owner.displayName || owner.email?.split('@')[0] || 'Store owner', storeName: displayName, phone: settings.phone || store.phone || owner.phone || '', plan: planName, planType: classifyPlan(planName), status, createdAt, expiryAt, remainingDays: expiryAt ? Math.ceil((expiryAt - Date.now()) / DAY) : null, lastActive: asMillis(store.lastActiveAt || owner.lastActiveAt || store.updatedAt || owner.updatedAt), billsCount: bills.length, stockCount: inventorySnap.size, staffCount: Math.max(0, membersSnap.size - 1), scansCount: scans, adminNotes: store.adminNotes || '', convertedAt: recentPaid, payments: payments.filter((p) => paid.test(String(p.status || ''))).map((p) => ({ amount: (Number(p.amount) || 0) / 100, at: asMillis(p.verifiedAt || p.createdAt) })),
+        };
+      }));
+      setTenants(resolved); setLoading(false);
+    } catch (error) { console.error('Admin directory load failed:', error); setLoading(false); showToast(`Could not load store analytics: ${error.message}`, 'error'); }
+  };
 
   useEffect(() => {
-    fetchAdminConfig(); 
-    const unsubscribe = listenToTenantsRealTime();
-    return () => unsubscribe();
-  }, []);
-
-  const fetchAdminConfig = async () => {
-    try {
-      const configRef = doc(db, 'admin', 'config');
-      const configSnap = await getDoc(configRef);
-      if (configSnap.exists()) {
-        setGlobalUserLimit(configSnap.data().userLimit ?? 50);
-      }
-    } catch (error) {
-      console.error("Config fetch error:", error);
-    }
-  };
-
-  const saveLimitToDb = async () => {
-    try {
-      setActionLoading('limit');
-      await sendAdminRequest('/api/admin/update-limit', { userLimit: globalUserLimit });
-      showToast('Server capacity limit saved.');
-    } catch (error) {
-      showToast(`Failed to save the limit: ${error.message}`, 'error');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  const listenToTenantsRealTime = () => {
+    getDoc(doc(db, 'admin', 'config')).then((snap) => { if (snap.exists()) setGlobalUserLimit(snap.data().userLimit ?? 50); }).catch((error) => console.error('Config fetch error:', error));
+    getDoc(doc(db, 'admin', 'broadcast')).then((snap) => { if (snap.exists()) setBroadcast((previous) => ({ ...previous, ...snap.data() })); }).catch((error) => console.error('Broadcast fetch error:', error));
     setLoading(true);
-    
-    return onSnapshot(collection(db, 'users'), async (snapshot) => {
-      const tenantPromises = snapshot.docs.map(async (userDoc) => {
-        const userId = userDoc.id;
-        const userData = userDoc.data();
-        
-        const role = String(userData.role || 'owner').toLowerCase();
-        const isStaff = ['manager', 'worker', 'accountant'].includes(role);
-        const ownerStoreId = isStaff ? userData.storeId : userId;
-        let storeName = 'Unknown Store';
-        let storePhone = 'N/A';
-        let ownerStore = {};
-        try {
-          if (ownerStoreId) {
-            const storeSnapshot = await getDoc(doc(db, 'stores', ownerStoreId));
-            if (storeSnapshot.exists()) ownerStore = storeSnapshot.data();
-            const settingsSnapshot = await getDoc(doc(db, 'stores', ownerStoreId, 'settings', 'general'));
-            if (settingsSnapshot.exists()) storePhone = settingsSnapshot.data().phone || storePhone;
-            storeName = ownerStore.name || (settingsSnapshot.exists() ? settingsSnapshot.data().storeName : '') || storeName;
-          }
-        } catch (e) {
-          console.log('Store settings not found for account', userId);
-        }
+    const unsubscribe = onSnapshot(collection(db, 'users'), loadDirectory, (error) => { console.error('Admin store listener failed:', error); setLoading(false); showToast('Live store data could not be loaded.', 'error'); });
+    return () => unsubscribe();
+  }, [refreshKey]);
 
-        let totalDays = 0;
-        let remainingDays = 0;
-        const planSource = isStaff ? ownerStore : userData;
-        const planStr = String(planSource.plan || '').toLowerCase();
-        
-        if (planStr.includes('7 days') || planStr.includes('trial')) totalDays = 7;
-        else if (planStr.includes('monthly') || planStr.includes('249')) totalDays = 30;
-        else if (planStr.includes('yearly') || planStr.includes('2799')) totalDays = 365;
-        else if (planStr.includes('lifetime')) remainingDays = 'Lifetime';
-        else if (planStr.includes('custom')) {
-          const match = planStr.match(/\d+/);
-          if (match) totalDays = parseInt(match[0], 10);
-        }
+  const owners = tenants; const active = owners.filter((t) => t.status === 'Active'); const paidStores = active.filter((t) => ['monthly', 'yearly', 'lifetime', 'custom'].includes(t.planType)); const trials = active.filter((t) => t.planType === 'trial'); const expired = owners.filter((t) => t.status === 'Expired'); const suspended = owners.filter((t) => t.status === 'Suspended');
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0); const rangeDays = range === 'Today' ? 1 : range === '7D' ? 7 : range === '30D' ? 30 : Infinity; const since = rangeDays === Infinity ? 0 : Date.now() - (range === 'Today' ? Date.now() - todayStart.getTime() : rangeDays * DAY);
+  const activeMonthly = active.filter((t) => t.planType === 'monthly').length; const activeYearly = active.filter((t) => t.planType === 'yearly').length; const mrr = activeMonthly * 249 + activeYearly * (2799 / 12);
+  const totalRevenue = owners.reduce((sum, tenant) => sum + tenant.payments.filter((payment) => !since || payment.at >= since).reduce((subtotal, payment) => subtotal + payment.amount, 0), 0); const conversion = owners.length ? Math.round((owners.filter((t) => t.convertedAt > 0).length / owners.length) * 100) : 0;
+  const expiring = owners.filter((t) => t.status === 'Active' && t.expiryAt && t.expiryAt > Date.now() && t.expiryAt <= Date.now() + 3 * DAY);
+  const dormant = trials.filter((t) => t.createdAt < Date.now() - 2 * DAY && t.billsCount === 0);
+  const sevenActive = owners.filter((t) => t.lastActive && t.lastActive >= Date.now() - 7 * DAY).length; const oneDayActive = owners.filter((t) => t.lastActive && t.lastActive >= Date.now() - DAY).length;
+  const filtered = useMemo(() => {
+    let list = tenants.filter((t) => `${t.storeName} ${t.email} ${t.phone} ${t.ownerName}`.toLowerCase().includes(searchTerm.toLowerCase()));
+    if (filter === 'Paid') list = list.filter((t) => ['monthly', 'yearly', 'lifetime', 'custom'].includes(t.planType) && t.status === 'Active');
+    if (filter === 'Trial') list = list.filter((t) => t.planType === 'trial' && t.status === 'Active');
+    if (filter === 'Expiring Soon') list = list.filter((t) => t.status === 'Active' && t.expiryAt > Date.now() && t.expiryAt <= Date.now() + 3 * DAY);
+    if (filter === 'Expired') list = list.filter((t) => t.status === 'Expired');
+    if (filter === 'Inactive') list = list.filter((t) => t.planType === 'trial' && t.createdAt < Date.now() - 2 * DAY && t.billsCount === 0);
+    return [...list].sort((a, b) => sort === 'Expiring Soonest' ? (a.expiryAt || Infinity) - (b.expiryAt || Infinity) : sort === 'Most Active' ? b.billsCount - a.billsCount : b.createdAt - a.createdAt);
+  }, [tenants, searchTerm, filter, sort]);
 
-        let derivedStatus = isStaff ? (ownerStore.status || 'Active') : (userData.status || 'Active');
-        const createdAtRaw = planSource.createdAt || Date.now();
-        const createdAtMs = typeof createdAtRaw === 'object' && createdAtRaw.seconds ? createdAtRaw.seconds * 1000 : Number(createdAtRaw);
-        const expiryRaw = planSource.subscriptionEndsAt;
-        const expiryMs = expiryRaw?.toMillis?.() || (expiryRaw ? Number(expiryRaw) : 0);
+  const saveLimit = async () => { setActionLoading('limit'); try { const token = await auth.currentUser.getIdToken(); const response = await fetch('/api/admin/update-limit', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ userLimit: globalUserLimit }) }); const result = await response.json().catch(() => ({})); if (!response.ok) throw new Error(result.error || 'Save failed'); showToast('Platform capacity limit saved.'); } catch (error) { showToast(error.message, 'error'); } finally { setActionLoading(''); } };
+  const mutate = async (action, payload, success) => { setActionLoading(action); try { await sendAdminRequest(action, payload); showToast(success); setSelected(null); } catch (error) { showToast(error.message, 'error'); } finally { setActionLoading(''); } };
+  const openDetail = (tenant) => { setSelected(tenant); setDraft({ name: tenant.storeName, phone: tenant.phone, notes: tenant.adminNotes }); setPlan(tenant.plan); };
+  const exportCsv = () => { const escape = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`; const rows = [['Store Name', 'Owner', 'Phone', 'Email', 'Plan', 'Expiry', 'Bills Count'], ...filtered.map((t) => [t.storeName, t.ownerName, t.phone, t.email, t.plan, dateLabel(t.expiryAt), t.billsCount])]; const csv = `\uFEFF${rows.map((row) => row.map(escape).join(',')).join('\r\n')}`; const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); link.download = 'mediveu-stores.csv'; link.click(); URL.revokeObjectURL(link.href); };
+  const whatsapp = (tenant) => { if (!tenant.phone) { showToast('No phone number is on file for this store.', 'error'); return; } const phone = tenant.phone.replace(/\D/g, '').replace(/^0+/, ''); const fullPhone = phone.startsWith('91') ? phone : `91${phone}`; const message = `Hello ${tenant.ownerName}, this is the Mediveu ERP team. We hope the platform is helping your pharmacy. ${tenant.status === 'Expired' ? 'Your subscription has expired. Reply here if you would like help renewing.' : 'Your plan is nearing its expiry. Reply here if you would like help renewing.'} Thank you!`; window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer'); };
 
-        if (isStaff) remainingDays = null;
-        if (!isStaff && expiryMs > 0 && expiryMs <= Date.now()) derivedStatus = 'Expired';
-        if (isStaff && totalDays > 0 && remainingDays !== 'Lifetime') {
-          const ownerExpiry = expiryMs || createdAtMs + totalDays * 24 * 60 * 60 * 1000;
-          if (ownerExpiry <= Date.now()) derivedStatus = 'Expired';
-        }
-        if (!isStaff && totalDays > 0 && remainingDays !== 'Lifetime' && !expiryMs) {
-          const expiryTimestamp = createdAtMs + (totalDays * 24 * 60 * 60 * 1000);
-          const timeDiff = expiryTimestamp - Date.now();
-          
-          if (timeDiff <= 0) {
-            derivedStatus = 'Expired';
-            remainingDays = 0;
-          } else {
-            remainingDays = Math.ceil(timeDiff / (1000 * 60 * 60 * 24));
-          }
-        }
-        
-        return {
-          id: userId,
-          email: userData.email || `Store ID: ${userId.slice(0, 6)}`,
-          storeName,
-          phone: storePhone,
-          role,
-          isStaff,
-          ownerStoreId,
-          status: derivedStatus,
-          plan: isStaff ? `${role === 'manager' ? 'Manager' : role === 'accountant' ? 'Accountant' : 'Worker'} (Under ${storeName})` : (userData.plan || '7 Days Free Trial'),
-          createdAt: createdAtMs,
-          remainingDays: isStaff ? null : remainingDays
-        };
-      });
-
-      const tenantList = await Promise.all(tenantPromises);
-      setTenants(tenantList);
-      setLoading(false);
-    }, (error) => {
-      console.error("Error with real-time fetching:", error);
-      setLoading(false);
-    });
-  };
-
-  const toggleTenantStatus = async (tenantId, currentStatus) => {
-    const newStatus = (currentStatus === 'Active' || currentStatus === 'Expired') ? 'Suspended' : 'Active';
-    try {
-      setActionLoading(tenantId);
-      await Promise.all([
-        setDoc(doc(db, 'users', tenantId), { status: newStatus }, { merge: true }),
-        setDoc(doc(db, 'stores', tenantId), { status: newStatus }, { merge: true }),
-      ]);
-    } catch (error) {
-      console.error("Error updating status:", error);
-      // 🔥 Yahan Asli error message dikhega
-      showToast(`Failed to update store status: ${error.message}`, 'error');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  const openEditPlanModal = (tenant) => {
-    setCurrentEditUser(tenant);
-    if (tenant.plan.includes('Custom')) {
-      setNewPlanValue('Custom Days');
-      const match = tenant.plan.match(/\d+/);
-      setCustomDays(match ? match[0] : '');
-    } else {
-      setNewPlanValue(tenant.plan);
-      setCustomDays('');
-    }
-    setShowPlanModal(true);
-  };
-
-  const saveUpdatedPlan = async () => {
-    if (!currentEditUser) return;
-    try {
-      setActionLoading(currentEditUser.id);
-      await sendAdminRequest('/api/admin/update-plan', {
-        userId: currentEditUser.id,
-        plan: newPlanValue,
-        customDays: newPlanValue === 'Custom Days' ? Number(customDays) : null,
-      });
-      setShowPlanModal(false);
-      showToast(`Plan updated to ${newPlanValue === 'Custom Days' ? `Custom Plan (${customDays} Days)` : newPlanValue} for ${currentEditUser.storeName}.`);
-    } catch (error) {
-      console.error('Error updating plan:', error);
-      showToast(`Failed to update the plan: ${error.message}`, 'error');
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  const filteredTenants = tenants.filter((tenant) => {
-    const matchesType = accountFilter === 'all' || (accountFilter === 'staff' ? tenant.isStaff : !tenant.isStaff);
-    const matchesSearch = String(tenant.storeName).toLowerCase().includes(searchTerm.toLowerCase()) || String(tenant.email).toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesType && matchesSearch;
-  });
-
-  const ownerTenants = tenants.filter((tenant) => !tenant.isStaff);
-  const activeStores = ownerTenants.filter(t => t.status === 'Active');
-  const monthlyCount = activeStores.filter(t => String(t.plan).includes('249') || String(t.plan).toLowerCase().includes('monthly')).length;
-  const yearlyCount = activeStores.filter(t => String(t.plan).includes('2799') || String(t.plan).toLowerCase().includes('yearly')).length;
-  const totalRevenue = (monthlyCount * 249) + (yearlyCount * 2799);
-
-  return (
-    <div className="flex h-dvh bg-slate-950 text-slate-100 overflow-hidden font-sans relative">
-      <aside className="hidden md:flex w-64 shrink-0 bg-slate-900 border-r border-slate-800 flex-col">
-        <div className="h-16 flex items-center px-6 border-b border-slate-800 text-red-500 font-bold text-lg gap-2">
-          <img src={logo} alt="Logo" className="h-8 w-auto object-contain rounded-md shadow-sm" />
-          <span className="truncate">Super Admin</span>
-        </div>
-        <div className="p-4 space-y-2 flex-1">
-          <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Management</div>
-          <button className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium bg-red-500/10 text-red-400">
-            <Users size={18} /> Tenant Stores ({tenants.length})
-          </button>
-        </div>
-        <div className="p-4 border-t border-slate-800">
-          <button onClick={() => navigate('public', 'home')} className="w-full flex items-center gap-2 text-slate-400 hover:text-white px-3 py-2 rounded-lg transition-colors cursor-pointer">
-            <LogOut size={18} /> Exit Admin Console
-          </button>
-        </div>
-      </aside>
-
-      <main className="min-h-0 min-w-0 flex-1 overflow-auto bg-slate-950 p-4 sm:p-6 lg:p-8">
-        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <h1 className="text-3xl font-bold text-white">System Control Panel</h1>
-            <p className="text-slate-400 text-sm mt-1">Manage all registered medical stores, subscription plans, and access limits.</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button onClick={() => navigate('public', 'home')} className="md:hidden flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200">
-              <LogOut size={16} /> Exit Admin
-            </button>
-            <button onClick={() => setLoading(true)} className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 px-4 py-2 rounded-lg text-sm font-medium border border-slate-700 cursor-pointer transition-all">
-              <RefreshCw size={16} className={loading ? "animate-spin" : ""} /> Refresh Data
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-lg">
-            <div className="text-slate-400 text-sm font-medium">Total Stores</div>
-            <div className="text-3xl font-bold text-white mt-2">{ownerTenants.length} <span className="text-xs text-slate-500 font-normal">/ Max: {globalUserLimit}</span></div>
-          </div>
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-lg">
-            <div className="text-slate-400 text-sm font-medium">Monthly Plans</div>
-            <div className="text-3xl font-bold text-teal-400 mt-2">{monthlyCount} Active</div>
-          </div>
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-lg">
-            <div className="text-slate-400 text-sm font-medium">Yearly Plans</div>
-            <div className="text-3xl font-bold text-indigo-400 mt-2">{yearlyCount} Active</div>
-          </div>
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-lg">
-            <div className="text-slate-400 text-sm font-medium">Total Revenue</div>
-            <div className="text-3xl font-bold text-green-400 mt-2">₹{totalRevenue}</div>
-          </div>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-6 flex flex-wrap items-center justify-between gap-4 shadow-lg">
-          <div className="flex items-center gap-3">
-            <Shield className="text-red-400" size={20} />
-            <div>
-              <h4 className="text-sm font-semibold text-white">Platform User Limit Control</h4>
-              <p className="text-xs text-slate-400">Set maximum registered store capacity allowed on the server.</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <input type="number" value={globalUserLimit} onChange={(e) => setGlobalUserLimit(Number(e.target.value))} className="w-24 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white text-center focus:outline-none focus:border-red-500"/>
-            <button onClick={saveLimitToDb} disabled={actionLoading === 'limit'} className="bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1 cursor-pointer shadow-md">
-              <Save size={14} /> {actionLoading === 'limit' ? 'Saving…' : 'Save Limit'}
-            </button>
-            <span className="ml-2 text-xs bg-red-500/10 text-red-400 px-3 py-1.5 rounded-lg border border-red-500/20 font-medium">
-              {tenants.length >= globalUserLimit ? 'Limit Reached' : 'Capacity Safe'}
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
-          <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3"><h3 className="font-semibold text-white">Tenant Stores Directory</h3>
-              <div className="flex rounded-lg border border-slate-700 bg-slate-950 p-1" role="group" aria-label="Filter account type">{[['owners', 'Store Owners'], ['staff', 'Staff'], ['all', 'All']].map(([value, label]) => <button key={value} type="button" aria-pressed={accountFilter === value} onClick={() => setAccountFilter(value)} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${accountFilter === value ? 'bg-red-500/15 text-red-300' : 'text-slate-400 hover:text-white'}`}>{label}</button>)}</div>
-            </div>
-            <div className="relative w-full sm:w-72">
-              <Search className="absolute left-3 top-2.5 text-slate-400" size={16} />
-              <input type="text" placeholder="Search store or email..." className="w-full bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-sm text-white focus:outline-none focus:border-red-500" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}/>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-950 text-slate-400 uppercase text-xs border-b border-slate-800">
-                <tr>
-                  <th className="px-6 py-4">Store Name</th>
-                  <th className="px-6 py-4">Owner Email</th>
-                  <th className="px-6 py-4">Phone</th>
-                  <th className="px-6 py-4">Plan / Billing</th>
-                  <th className="px-6 py-4">Account Status</th>
-                  <th className="px-6 py-4 text-right">Actions / Control</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? (
-                  <tr><td colSpan="6" className="text-center py-12 text-slate-500">Loading store databases...</td></tr>
-                ) : filteredTenants.length === 0 ? (
-                  <tr><td colSpan="6" className="text-center py-12 text-slate-500">No stores found matching your search.</td></tr>
-                ) : (
-                  filteredTenants.map((t) => (
-                    <tr key={t.id} className="border-b border-slate-800 hover:bg-slate-800/40 transition-colors">
-                      <td className="px-6 py-4 font-medium text-white">{t.storeName}</td>
-                      <td className="px-6 py-4 text-slate-300">{t.email}</td>
-                      <td className="px-6 py-4 text-slate-300">{t.phone}</td>
-                      
-                      <td className="px-6 py-4">
-                        {t.isStaff ? <div className="space-y-1"><span className="inline-flex rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-300">{t.plan}</span><p className="text-[11px] text-slate-400">Linked to Owner&apos;s Plan</p></div> : <div className="flex items-center gap-2">
-                          <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                            String(t.plan).includes('2799') || String(t.plan).toLowerCase().includes('yearly') ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
-                              : String(t.plan).includes('Custom') ? 'bg-orange-500/10 text-orange-400 border-orange-500/20'
-                              : 'bg-teal-500/10 text-teal-400 border-teal-500/20'
-                          }`}>{t.plan}</span>
-                          <button onClick={() => openEditPlanModal(t)} className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-700 transition-colors cursor-pointer" title="Change Plan"><Edit size={14} /></button>
-                        </div>}
-                        {/* Display Days Left */}
-                        {t.status === 'Active' && t.remainingDays !== 'Lifetime' && t.remainingDays > 0 && (
-                          <div className="text-[11px] text-slate-400 mt-1 font-medium tracking-wide">
-                            ⏳ {t.remainingDays} days remaining
-                          </div>
-                        )}
-                        {t.status === 'Active' && t.remainingDays === 'Lifetime' && (
-                          <div className="text-[11px] text-emerald-400 mt-1 font-medium tracking-wide">
-                            ∞ Lifetime Access
-                          </div>
-                        )}
-                      </td>
-                      
-                      <td className="px-6 py-4">
-                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                          t.status === 'Active' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' 
-                          : t.status === 'Expired' ? 'bg-red-600/20 text-red-500 border-red-500/40 animate-pulse'
-                          : 'bg-red-500/10 text-red-400 border-red-500/20'
-                        }`}>
-                          {t.isStaff ? `Linked to Owner's Plan · ${t.status}` : t.status}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        {!t.isStaff ? <button onClick={() => toggleTenantStatus(t.id, t.status)} disabled={actionLoading === t.id}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ml-auto ${
-                            t.status === 'Active' || t.status === 'Expired'
-                              ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20'
-                              : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20'
-                          }`}
-                        >
-                          {t.status === 'Active' || t.status === 'Expired' ? <Lock size={12} /> : <Unlock size={12} />}
-                          {actionLoading === t.id ? 'Processing...' : ((t.status === 'Active' || t.status === 'Expired') ? 'Suspend' : 'Activate')}
-                        </button> : <span className="text-xs text-slate-500">Managed by store owner</span>}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </main>
-
-      {showPlanModal && currentEditUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="flex justify-between items-center p-4 border-b border-slate-700 bg-slate-900">
-              <h2 className="text-lg font-bold text-white flex items-center gap-2"><CreditCard size={18} className="text-teal-400" /> Update Store Plan</h2>
-              <button onClick={() => setShowPlanModal(false)} className="text-slate-400 hover:text-white cursor-pointer"><X size={20} /></button>
-            </div>
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="text-xs text-slate-400 uppercase font-semibold">Store Name</label>
-                <div className="text-white font-medium mt-1">{currentEditUser.storeName}</div>
-                {currentEditUser.status === 'Expired' && (
-                  <div className="text-xs text-red-400 mt-1 flex items-center gap-1">
-                    <AlertTriangle size={12}/> Current plan has expired. Upgrading will restore access.
-                  </div>
-                )}
-              </div>
-              
-              <div>
-                <label className="text-xs text-slate-400 uppercase font-semibold">Select New Plan</label>
-                <select value={newPlanValue} onChange={(e) => setNewPlanValue(e.target.value)} className="w-full mt-2 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-white focus:outline-none focus:border-teal-500">
-                  <option value="7 Days Free Trial">7 Days Free Trial</option>
-                  <option value="Monthly Plan (₹249)">Monthly Plan (₹249)</option>
-                  <option value="Yearly Plan (₹2799)">Yearly Plan (₹2799)</option>
-                  <option value="Lifetime Access">Lifetime Access (Unlimited)</option>
-                  <option value="Custom Days">Custom Days (Enter Manually)</option>
-                </select>
-              </div>
-
-              {newPlanValue === 'Custom Days' && (
-                <div className="mt-3 bg-slate-900 p-3 rounded-lg border border-slate-700">
-                  <label className="text-xs text-orange-400 uppercase font-semibold">Enter Number of Days</label>
-                  <input type="number" value={customDays} onChange={(e) => setCustomDays(e.target.value)} placeholder="Example: 15, 45, 90..." className="w-full mt-2 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-orange-500"/>
-                  <p className="text-[10px] text-slate-500 mt-2">Validity will be calculated starting from today.</p>
-                </div>
-              )}
-
-              <button onClick={saveUpdatedPlan} disabled={actionLoading === currentEditUser.id} className="w-full mt-4 bg-teal-500 hover:bg-teal-600 disabled:opacity-60 text-white font-bold py-2.5 rounded-lg transition-colors cursor-pointer shadow-lg">
-                {actionLoading === currentEditUser.id ? 'Saving…' : 'Save Updated Plan'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  return <div className="flex h-dvh min-w-0 overflow-hidden bg-[#080f1c] font-sans text-slate-100">
+    <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-800 bg-[#0c1524] md:flex"><div className="flex h-16 items-center gap-3 border-b border-slate-800 px-5"><img src={logo} alt="Mediveu" className="h-8 rounded-md"/><span className="font-semibold">Operations</span></div><div className="flex-1 p-4"><div className="mb-3 text-[10px] font-semibold uppercase tracking-[.18em] text-slate-500">Command center</div><div className="flex items-center gap-3 rounded-xl border border-teal-400/15 bg-teal-400/10 px-3 py-3 text-sm font-medium text-teal-200"><BarChart3 size={17}/> Store analytics</div></div><div className="border-t border-slate-800 p-4"><button onClick={() => navigate('public', 'home')} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-400 hover:bg-slate-800 hover:text-white"><LogOut size={16}/> Exit admin</button></div></aside>
+    <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8"><div className="mx-auto max-w-[1500px]">
+      <header className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><div className="min-w-0"><div className="mb-1 text-xs font-medium uppercase tracking-[.16em] text-teal-300">Mediveu ERP · Super Admin</div><h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">Operations command center</h1><p className="mt-1 text-sm text-slate-400">Revenue, store health and follow-ups in one place.</p></div><div className="flex flex-wrap items-center gap-2"><button onClick={() => { setLoading(true); setRefreshKey((value) => value + 1); }} className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800"><RefreshCw size={15} className={loading ? 'animate-spin' : ''}/> Refresh</button><button onClick={() => navigate('public', 'home')} className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300 md:hidden"><LogOut size={15}/> Exit</button></div></header>
+      <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Analytics date range">{['Today', '7D', '30D', 'All Time'].map((item) => <button key={item} onClick={() => setRange(item)} aria-pressed={range === item} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${range === item ? 'bg-teal-400 text-slate-950' : 'border border-slate-700 bg-slate-900 text-slate-400 hover:text-white'}`}>{item}</button>)}</div>
+      <section className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4"><Metric icon={CreditCard} label="Monthly recurring revenue" value={money(mrr)} note={`${activeMonthly} monthly · ${activeYearly} annualized yearly`} tone="teal"/><Metric icon={BarChart3} label="Collected subscription revenue" value={money(totalRevenue)} note="Verified captured payments on record" tone="blue"/><Metric icon={Store} label="Registered stores" value={`${owners.length} / ${globalUserLimit}`} note={`${paidStores.length} paid · ${trials.length} free trial`} tone="violet"/><Metric icon={Activity} label="Trial → paid conversion" value={`${conversion}%`} note={`${owners.filter((t) => t.convertedAt).length} stores with verified payment`} tone="amber"/></section>
+      <section className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"><Metric icon={Check} label="Paid stores" value={paidStores.length} tone="teal"/><Metric icon={Clock3} label="Active trials" value={trials.length} tone="blue"/><Metric icon={AlertTriangle} label="Expiring soon" value={expiring.length} tone="amber"/><Metric icon={X} label="Expired" value={expired.length} tone="violet"/><Metric icon={Shield} label="Suspended" value={suspended.length} tone="amber"/><Metric icon={Users} label="Stores active · 24h / 7d" value={`${oneDayActive} / ${sevenActive}`} note={`${owners.reduce((sum, t) => sum + t.billsCount, 0)} bills · ${owners.reduce((sum, t) => sum + t.scansCount, 0)} AI scans`} tone="blue"/></section>
+      <section className="mb-6 grid min-w-0 gap-4 lg:grid-cols-[1.55fr_1fr]"><article className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5"><div className="mb-5"><h2 className="font-semibold text-white">Signups & paid conversions</h2><p className="mt-1 text-xs text-slate-500">Daily store registrations and first verified payments</p></div><TrendChart tenants={owners} days={range === '7D' || range === 'Today' ? 7 : 30}/></article><article className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5"><h2 className="font-semibold text-white">Plan & status distribution</h2><p className="mb-5 mt-1 text-xs text-slate-500">Current store subscription health</p><Distribution values={[{ label: 'Paid', value: paidStores.length, color: 'bg-teal-400' }, { label: 'Free trial', value: trials.length, color: 'bg-sky-400' }, { label: 'Expiring soon', value: expiring.length, color: 'bg-amber-400' }, { label: 'Expired', value: expired.length, color: 'bg-rose-400' }, { label: 'Suspended', value: suspended.length, color: 'bg-slate-500' }]}/></article></section>
+      <section className="mb-6 grid gap-4 lg:grid-cols-2"><article className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5"><div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold text-white">Follow-up queue</h2><p className="mt-1 text-xs text-slate-500">Renewals and trials that need a nudge</p></div><span className="rounded-full bg-amber-400/10 px-2.5 py-1 text-xs text-amber-200">{expiring.length + dormant.length} actions</span></div><div className="space-y-2">{[...expiring.map((t) => ({ ...t, follow: `Expires in ${Math.max(0, t.remainingDays)}d` })), ...dormant.map((t) => ({ ...t, follow: 'Trial · no bills' }))].slice(0, 6).map((t) => <div key={`${t.id}-${t.follow}`} className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-white">{t.storeName}</p><p className="truncate text-xs text-slate-500">{t.follow} · {t.phone || t.email}</p></div><button onClick={() => whatsapp(t)} aria-label={`WhatsApp ${t.storeName}`} title="WhatsApp follow-up" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20"><MessageCircle size={17}/></button></div>)}{!expiring.length && !dormant.length && <p className="rounded-xl border border-dashed border-slate-800 px-4 py-6 text-center text-sm text-slate-500">No stores need a follow-up right now.</p>}</div></article><article className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5"><div className="mb-4"><h2 className="font-semibold text-white">Most active stores</h2><p className="mt-1 text-xs text-slate-500">Invoices and stock records added</p></div><div className="space-y-3">{[...owners].sort((a, b) => (b.billsCount + b.stockCount) - (a.billsCount + a.stockCount)).slice(0, 5).map((t, i) => <button key={t.id} onClick={() => openDetail(t)} className="flex w-full min-w-0 items-center gap-3 rounded-xl p-2 text-left hover:bg-slate-800/70"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-800 text-xs font-bold text-slate-300">{String(i + 1).padStart(2, '0')}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-white">{t.storeName}</span><span className="block truncate text-xs text-slate-500">{t.stockCount} items · {timeAgo(t.lastActive)}</span></span><span className="shrink-0 text-sm font-semibold text-teal-300">{t.billsCount} bills</span></button>)}</div></article></section>
+      <section className="mb-6 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5"><div className="mb-4 flex flex-col justify-between gap-3 md:flex-row md:items-center"><div><h2 className="font-semibold text-white">Platform user limit control</h2><p className="mt-1 text-xs text-slate-500">Set maximum registered store capacity. Existing control preserved.</p></div><div className="flex flex-wrap items-center gap-2"><input aria-label="Platform user limit" type="number" min="1" value={globalUserLimit} onChange={(e) => setGlobalUserLimit(Number(e.target.value))} className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-center text-sm text-white"/><button onClick={saveLimit} disabled={actionLoading === 'limit'} className="rounded-lg bg-teal-400 px-3 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">{actionLoading === 'limit' ? 'Saving…' : 'Save limit'}</button><span className="text-xs text-slate-400">{owners.length >= globalUserLimit ? 'Capacity reached' : `${Math.max(0, globalUserLimit - owners.length)} slots available`}</span></div></div></section>
+      <section className="mb-6 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5"><div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center"><div><h2 className="font-semibold text-white">Store directory</h2><p className="mt-1 text-xs text-slate-500">{filtered.length} stores · select a store to open its CRM record</p></div><button onClick={exportCsv} className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"><Download size={15}/> Export filtered CSV</button></div><div className="mb-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto]"><div className="relative min-w-0"><Search className="absolute left-3 top-2.5 text-slate-500" size={16}/><input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search store, owner, email or phone" className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-9 pr-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-teal-400"/></div><label className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-slate-400"><ArrowDownUp size={14}/><select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort stores" className="min-w-0 bg-transparent py-2.5 text-xs text-slate-200 outline-none"><option>Newest</option><option>Expiring Soonest</option><option>Most Active</option></select></label><span className="hidden items-center gap-2 text-xs text-slate-500 md:flex"><FileText size={14}/>{owners.reduce((sum, t) => sum + t.billsCount, 0)} bills · {owners.reduce((sum, t) => sum + t.scansCount, 0)} AI scans</span></div><div className="mb-4 flex gap-2 overflow-x-auto pb-1">{['All', 'Paid', 'Trial', 'Expiring Soon', 'Expired', 'Inactive'].map((item) => <button key={item} onClick={() => setFilter(item)} aria-pressed={filter === item} className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium ${filter === item ? 'border-teal-300/30 bg-teal-300/10 text-teal-200' : 'border-slate-700 text-slate-400 hover:text-white'}`}>{item}</button>)}</div>
+      <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[850px] text-left text-xs"><thead className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-500"><tr>{['Store / Owner', 'Contact', 'Plan / Status', 'Expiry', 'Activity', 'Bills / AI', 'WhatsApp'].map((label) => <th key={label} className="px-3 py-3 font-semibold">{label}</th>)}</tr></thead><tbody>{filtered.map((t) => <tr key={t.id} onClick={() => openDetail(t)} className="cursor-pointer border-b border-slate-800/70 transition hover:bg-slate-800/40"><td className="max-w-[220px] px-3 py-3"><span className="block truncate font-semibold text-white">{t.storeName}</span><span className="mt-1 block truncate text-slate-500">{t.ownerName}</span></td><td className="max-w-[190px] px-3 py-3"><span className="block truncate text-slate-300">{t.email}</span><span className="mt-1 block truncate text-slate-500">{t.phone || 'No phone'}</span></td><td className="px-3 py-3"><span className="block text-slate-200">{t.plan}</span><span className={`mt-1 inline-block rounded-full px-2 py-0.5 ${t.status === 'Active' ? 'bg-emerald-400/10 text-emerald-300' : t.status === 'Expired' ? 'bg-rose-400/10 text-rose-300' : 'bg-amber-400/10 text-amber-300'}`}>{t.status}</span></td><td className="whitespace-nowrap px-3 py-3 text-slate-400">{dateLabel(t.expiryAt)}</td><td className="whitespace-nowrap px-3 py-3 text-slate-400">{timeAgo(t.lastActive)}</td><td className="px-3 py-3 text-slate-300">{t.billsCount} / {t.scansCount}</td><td className="px-3 py-3"><button type="button" onClick={(event) => { event.stopPropagation(); whatsapp(t); }} aria-label={`WhatsApp ${t.storeName}`} className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20"><MessageCircle size={15}/></button></td></tr>)}</tbody></table></div>
+      <div className="space-y-2 md:hidden">{filtered.map((t) => <div key={t.id} className="flex min-w-0 items-stretch gap-2"><div role="button" tabIndex={0} onClick={() => openDetail(t)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openDetail(t); } }} className="min-w-0 flex-1 cursor-pointer rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-left"><div className="flex min-w-0 items-start justify-between gap-2"><span className="min-w-0"><span className="block truncate text-sm font-semibold text-white">{t.storeName}</span><span className="mt-1 block truncate text-xs text-slate-500">{t.ownerName} · {t.email}</span></span><span className={`shrink-0 rounded-full px-2 py-1 text-[10px] ${t.status === 'Active' ? 'bg-emerald-400/10 text-emerald-300' : t.status === 'Expired' ? 'bg-rose-400/10 text-rose-300' : 'bg-amber-400/10 text-amber-300'}`}>{t.status}</span></div><div className="mt-3 grid grid-cols-2 gap-x-2 gap-y-2 text-[11px]"><span className="truncate text-slate-400">{t.phone || 'No phone on file'}</span><span className="truncate text-slate-400">{t.plan}</span><span className="text-slate-500">Expires {dateLabel(t.expiryAt)}</span><span className="text-slate-500">{t.billsCount} bills · {t.scansCount} scans</span></div></div><button type="button" onClick={() => whatsapp(t)} aria-label={`WhatsApp ${t.storeName}`} className="grid w-11 shrink-0 place-items-center rounded-xl border border-emerald-400/20 bg-emerald-400/10 text-emerald-300"><MessageCircle size={17}/></button></div>)}{!filtered.length && <p className="py-8 text-center text-sm text-slate-500">{loading ? 'Loading stores…' : 'No stores match these filters.'}</p>}</div>
+      {!filtered.length && !loading && <p className="hidden py-8 text-center text-sm text-slate-500 md:block">No stores match these filters.</p>}
+      </section>
+      <section className="mb-8 rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5"><div className="mb-4 flex items-center gap-2"><Bell size={17} className="text-amber-300"/><div><h2 className="font-semibold text-white">In-app broadcast</h2><p className="mt-1 text-xs text-slate-500">Publish an announcement for store owners</p></div></div><div className="grid gap-3 md:grid-cols-2"><input value={broadcast.title} onChange={(e) => setBroadcast({ ...broadcast, title: e.target.value })} maxLength={100} placeholder="Announcement title" className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-teal-400"/><select value={broadcast.type} onChange={(e) => setBroadcast({ ...broadcast, type: e.target.value })} className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option value="info">Information</option><option value="offer">Offer</option><option value="update">Product update</option></select><textarea value={broadcast.message} onChange={(e) => setBroadcast({ ...broadcast, message: e.target.value })} maxLength={500} rows={2} placeholder="Write a short message for store owners" className="md:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-teal-400"/></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-xs text-slate-400"><input type="checkbox" checked={broadcast.enabled} onChange={(e) => setBroadcast({ ...broadcast, enabled: e.target.checked })} className="accent-teal-400"/> Announcement visible in app</label><button onClick={() => mutate('broadcast', broadcast, 'Broadcast settings saved.')} disabled={Boolean(actionLoading)} className="rounded-lg bg-teal-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">{actionLoading === 'broadcast' ? 'Saving…' : 'Save announcement'}</button></div></section>
+      <footer className="pb-6 text-center text-[11px] text-slate-600">Mediveu ERP · Secure Super Admin console</footer>
+    </div></main>
+    {selected && <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><aside role="dialog" aria-modal="true" aria-labelledby="store-detail-title" className="flex h-full w-full max-w-lg flex-col overflow-y-auto border-l border-slate-700 bg-[#0c1524] shadow-2xl"><header className="sticky top-0 flex items-center justify-between border-b border-slate-800 bg-[#0c1524] p-4"><div className="min-w-0"><p className="text-[10px] uppercase tracking-[.16em] text-teal-300">Store CRM</p><h2 id="store-detail-title" className="truncate text-lg font-semibold text-white">{selected.storeName}</h2></div><button onClick={() => setSelected(null)} aria-label="Close store details" className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"><X size={18}/></button></header><div className="space-y-5 p-4 sm:p-5"><div className="grid grid-cols-2 gap-3">{[['Staff', selected.staffCount], ['Inventory', selected.stockCount], ['Bills', selected.billsCount], ['AI scans', selected.scansCount]].map(([label, value]) => <div key={label} className="rounded-xl border border-slate-800 bg-slate-900 p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-lg font-semibold text-white">{value}</p></div>)}</div><div className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-sm"><p className="font-medium text-white">{selected.ownerName}</p><p className="mt-1 break-all text-slate-400">{selected.email}</p><p className="mt-1 text-slate-400">{selected.phone || 'No phone number'}</p><p className="mt-3 text-xs text-slate-500">Last active {timeAgo(selected.lastActive)} · {selected.billsCount} invoices recorded</p></div><div className="space-y-3"><h3 className="text-sm font-semibold text-white">Store profile & internal notes</h3><label className="block text-xs text-slate-400">Store name<input value={draft.name || ''} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"/></label><label className="block text-xs text-slate-400">Phone number<input value={draft.phone || ''} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"/></label><label className="block text-xs text-slate-400">Private CRM notes<textarea rows={3} value={draft.notes || ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"/></label><button onClick={() => mutate('store-profile', { storeId: selected.storeId, ...draft }, 'Store profile saved.')} disabled={Boolean(actionLoading)} className="w-full rounded-lg border border-slate-700 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800">{actionLoading === 'store-profile' ? 'Saving…' : 'Save profile & notes'}</button></div><div className="space-y-3"><h3 className="text-sm font-semibold text-white">Subscription operations</h3><select value={plan} onChange={(e) => setPlan(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option>7 Days Free Trial</option><option>Monthly Plan (₹249)</option><option>Yearly Plan (₹2799)</option><option>Lifetime Access</option><option>Custom Days</option></select>{plan === 'Custom Days' && <input type="number" min="1" max="36500" value={customDays} onChange={(e) => setCustomDays(e.target.value)} placeholder="Custom duration in days" className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"/>}<button onClick={async () => { setActionLoading('plan'); try { const user = auth.currentUser; const token = await user.getIdToken(); const response = await fetch('/api/admin/update-plan', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ userId: selected.id, plan, customDays: plan === 'Custom Days' ? Number(customDays) : null }) }); const result = await response.json().catch(() => ({})); if (!response.ok) throw new Error(result.error || 'Plan update failed'); showToast('Subscription plan updated.'); setSelected(null); } catch (error) { showToast(error.message, 'error'); } finally { setActionLoading(''); } }} disabled={Boolean(actionLoading)} className="w-full rounded-lg bg-teal-400 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-50">{actionLoading === 'plan' ? 'Updating…' : 'Update plan'}</button><button onClick={() => mutate('extend', { storeId: selected.storeId }, 'Plan extended by 7 days.')} disabled={Boolean(actionLoading)} className="w-full rounded-lg border border-teal-400/30 bg-teal-400/10 py-2.5 text-sm font-semibold text-teal-200">+7 days quick extend</button><button onClick={() => mutate('store-status', { storeId: selected.storeId, status: selected.status === 'Suspended' ? 'Active' : 'Suspended' }, selected.status === 'Suspended' ? 'Store reactivated.' : 'Store suspended.')} disabled={Boolean(actionLoading)} className={`w-full rounded-lg border py-2.5 text-sm font-semibold ${selected.status === 'Suspended' ? 'border-emerald-400/30 text-emerald-300' : 'border-rose-400/30 text-rose-300'}`}>{selected.status === 'Suspended' ? 'Reactivate store' : 'Suspend store'}</button><button onClick={() => whatsapp(selected)} className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-400/10 py-2.5 text-sm font-semibold text-emerald-300"><MessageCircle size={16}/> WhatsApp follow-up</button></div></div></aside></div>}
+  </div>;
 }

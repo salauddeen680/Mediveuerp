@@ -1,4 +1,4 @@
-import { authenticate, handleCors, handleError, method, respond } from '../server/billing.js';
+import { authenticate, handleCors, handleError, method, recordStoreUsage, respond } from '../server/billing.js';
 import { generateGeminiJson } from '../server/gemini.js';
 
 const schema = {
@@ -38,7 +38,7 @@ export default async function handler(req, res) {
   if (handleCors(req, res)) return;
   if (!method(req, res, 'POST')) return;
   try {
-    await authenticate(req);
+    const uid = await authenticate(req);
     const { fileData, textData, mimeType, fileName } = req.body || {};
     if (!process.env.GEMINI_API_KEY) {
       return respond(res, 503, { error: 'Bill scanning is not configured yet. Ask your administrator to add GEMINI_API_KEY in Vercel project settings.' });
@@ -59,6 +59,7 @@ export default async function handler(req, res) {
       validate: (value) => Array.isArray(value.items) && value.items.length > 0,
     });
     if (!Array.isArray(parsed.items) || !parsed.items.length) return respond(res, 422, { error: 'No invoice line items could be read. Try a clearer photo or PDF.' });
+    await recordStoreUsage(uid, 'purchaseBillScans');
     return respond(res, 200, {
       supplierName: String(parsed.supplierName || '').slice(0, 160),
       supplierGstin: String(parsed.supplierGstin || '').slice(0, 32),

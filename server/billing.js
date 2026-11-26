@@ -74,6 +74,18 @@ export async function authenticate(req) {
   return decoded.uid;
 }
 
+export async function recordStoreUsage(uid, field = 'active') {
+  if (!['active', 'purchaseBillScans', 'labelScans'].includes(field)) return;
+  const user = await db.doc(`users/${uid}`).get();
+  const storeId = user.get('storeId') || uid;
+  const update = { lastActiveAt: FieldValue.serverTimestamp() };
+  if (field !== 'active') update[field] = FieldValue.increment(1);
+  await Promise.all([
+    db.doc(`admin/usage/stores/${storeId}`).set(update, { merge: true }),
+    db.doc(`stores/${storeId}`).set({ lastActiveAt: FieldValue.serverTimestamp() }, { merge: true }),
+  ]);
+}
+
 export async function authenticateSuperAdmin(req) {
   const token = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) throw Object.assign(new Error('Sign in with the Super Admin Firebase account to continue.'), { statusCode: 401 });
