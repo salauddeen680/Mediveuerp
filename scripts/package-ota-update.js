@@ -8,19 +8,8 @@ const distDirectory = path.join(projectRoot, 'dist');
 const publicDirectory = path.join(projectRoot, 'public');
 const bundleUrl = 'https://www.mediveu.site/app-bundle.zip';
 const apkUrl = 'https://www.mediveu.site/mediveu.apk';
-const githubRunNumber = process.env.GITHUB_RUN_NUMBER;
-const githubRunAttempt = Number.parseInt(process.env.GITHUB_RUN_ATTEMPT || '1', 10);
-const latestApkVersion = githubRunNumber
-  ? Number.parseInt(githubRunNumber, 10) * 100 + githubRunAttempt
-  : Math.floor((Date.now() - 1577836800000) / 1000);
-
-function timestampVersion(date = new Date()) {
-  const iso = date.toISOString();
-  const datePart = iso.slice(0, 10).replaceAll('-', '');
-  const timePart = iso.slice(11, 19).replaceAll(':', '');
-  const milliseconds = iso.slice(20, 23);
-  return `${datePart}.${timePart}.${milliseconds}`;
-}
+const packageManifest = JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8'));
+const nativeVersion = packageManifest.version;
 
 async function addDirectoryToZip(zip, directory, relativeDirectory = '') {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -43,8 +32,14 @@ async function addDirectoryToZip(zip, directory, relativeDirectory = '') {
 const indexPath = path.join(distDirectory, 'index.html');
 await readFile(indexPath);
 
-const version = timestampVersion();
-const versionManifest = JSON.stringify({ webVersion: version, version, bundleUrl, latestApkVersion, apkUrl }, null, 2);
+const versionManifest = JSON.stringify({
+  version: nativeVersion,
+  webVersion: nativeVersion,
+  minNativeVersion: nativeVersion,
+  requiresNativeApkUpdate: false,
+  bundleUrl,
+  apkUrl,
+}, null, 2);
 const zip = new JSZip();
 await addDirectoryToZip(zip, distDirectory);
 const bundle = await zip.generateAsync({
@@ -60,4 +55,4 @@ await Promise.all([
   writeFile(path.join(distDirectory, 'app-version.json'), versionManifest),
 ]);
 
-console.log(`Packaged OTA bundle ${version} (${bundle.length} bytes)`);
+console.log(`Packaged OTA bundle ${nativeVersion} (${bundle.length} bytes)`);
