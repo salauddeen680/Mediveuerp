@@ -1,5 +1,5 @@
-import { authenticate, handleCors, handleError, method, requireOwner, respond } from '../../server/billing.js';
-import { sendPlanActivatedForStore } from '../../server/email-events.js';
+import { authenticate, handleCors, handleError, method, requireOwner, respond } from './billing.js';
+import { sendPlanActivatedForStore } from './email-events.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;

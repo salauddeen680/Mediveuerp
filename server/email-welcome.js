@@ -1,5 +1,5 @@
-import { authenticate, db, FieldValue, handleCors, handleError, method, requireOwner, respond } from '../../server/billing.js';
-import { adminSignupAlertEmail, welcomeEmail } from '../../server/mailer.js';
+import { authenticate, db, FieldValue, handleCors, handleError, method, requireOwner, respond } from './billing.js';
+import { adminSignupAlertEmail, welcomeEmail } from './mailer.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;

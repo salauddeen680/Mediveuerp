@@ -1,5 +1,5 @@
-import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from '../../server/billing.js';
-import { sendPlanActivatedForStore } from '../../server/email-events.js';
+import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from './billing.js';
+import { sendPlanActivatedForStore } from './email-events.js';
 
 const validId = (value) => /^[A-Za-z0-9_-]{1,128}$/.test(String(value || ''));
 const cleanText = (value, max) => String(value || '').trim().slice(0, max);
