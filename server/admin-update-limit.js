@@ -1,4 +1,4 @@
-import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from '../../server/billing.js';
+import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from './billing.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;

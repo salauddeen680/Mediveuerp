@@ -1,5 +1,5 @@
-import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from '../../server/billing.js';
-import { sendPlanActivatedForStore } from '../../server/email-events.js';
+import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from './billing.js';
+import { sendPlanActivatedForStore } from './email-events.js';
 
 const standardPlans = new Set([
   '7 Days Free Trial',

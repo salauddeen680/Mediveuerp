@@ -16,7 +16,7 @@ async function sendAdminRequest(action, payload = {}) {
   const user = auth.currentUser;
   if (!user || user.email?.toLowerCase() !== 'admin@mediveu.com') throw new Error('Sign in with the Super Admin Firebase account before making changes.');
   const token = await user.getIdToken();
-  const response = await fetch('/api/admin/operations', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action, ...payload }) });
+  const response = await fetch('/api/admin?action=operations', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action, ...payload }) });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'The server could not complete this admin request.');
   return result;
@@ -26,7 +26,8 @@ async function requestEmailTools(action, method = 'POST') {
   const user = auth.currentUser;
   if (!user || user.email?.toLowerCase() !== 'admin@mediveu.com') throw new Error('Sign in with the Super Admin Firebase account before managing email.');
   const token = await user.getIdToken();
-  const response = await fetch('/api/admin/email-tools', {
+  const emailAction = method === 'GET' ? 'status' : action === 'send-test' ? 'test' : action;
+  const response = await fetch(`/api/email?action=${encodeURIComponent(emailAction)}`, {
     method,
     headers: { Authorization: `Bearer ${token}`, ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
     ...(method === 'POST' ? { body: JSON.stringify({ action }) } : {}),
@@ -108,7 +109,7 @@ export default function AdminPanel({ navigate, showToast }) {
     return [...list].sort((a, b) => sort === 'Expiring Soonest' ? (a.expiryAt || Infinity) - (b.expiryAt || Infinity) : sort === 'Most Active' ? b.billsCount - a.billsCount : b.createdAt - a.createdAt);
   }, [tenants, searchTerm, filter, sort]);
 
-  const saveLimit = async () => { setActionLoading('limit'); try { const token = await auth.currentUser.getIdToken(); const response = await fetch('/api/admin/update-limit', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ userLimit: globalUserLimit }) }); const result = await response.json().catch(() => ({})); if (!response.ok) throw new Error(result.error || 'Save failed'); showToast('Platform capacity limit saved.'); } catch (error) { showToast(error.message, 'error'); } finally { setActionLoading(''); } };
+  const saveLimit = async () => { setActionLoading('limit'); try { const token = await auth.currentUser.getIdToken(); const response = await fetch('/api/admin?action=update-limit', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ userLimit: globalUserLimit }) }); const result = await response.json().catch(() => ({})); if (!response.ok) throw new Error(result.error || 'Save failed'); showToast('Platform capacity limit saved.'); } catch (error) { showToast(error.message, 'error'); } finally { setActionLoading(''); } };
   const mutate = async (action, payload, success) => { setActionLoading(action); try { await sendAdminRequest(action, payload); showToast(success); setSelected(null); } catch (error) { showToast(error.message, 'error'); } finally { setActionLoading(''); } };
   const runEmailAction = async (action) => {
     setEmailAction(action);

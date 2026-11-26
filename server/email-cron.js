@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
-import { handleCors, method, respond } from '../../server/billing.js';
-import { runExpiryReminders } from '../../server/expiry-reminders.js';
+import { handleCors, method, respond } from './billing.js';
+import { runExpiryReminders } from './expiry-reminders.js';
 
 function validCronAuthorization(header) {
   const secret = process.env.CRON_SECRET;

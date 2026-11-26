@@ -181,7 +181,7 @@ function AuthenticatedApp() {
               role: context.role || 'worker',
             }));
             if (context.role === 'owner') {
-              void user.getIdToken().then((token) => fetch('/api/email/welcome', {
+              void user.getIdToken().then((token) => fetch('/api/email?action=welcome', {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}` },
               })).catch(() => {});

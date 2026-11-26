@@ -1,6 +1,6 @@
-import { authenticateSuperAdmin, handleCors, handleError, method, respond } from '../../server/billing.js';
-import { runExpiryReminders } from '../../server/expiry-reminders.js';
-import { getEmailConfiguration, testEmail } from '../../server/mailer.js';
+import { authenticateSuperAdmin, handleCors, handleError, method, respond } from './billing.js';
+import { runExpiryReminders } from './expiry-reminders.js';
+import { getEmailConfiguration, testEmail } from './mailer.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
