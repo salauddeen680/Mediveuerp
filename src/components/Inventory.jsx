@@ -264,7 +264,6 @@ export default function Inventory({ user, canEdit = true, canDeleteOrAdjust = fa
             />
           </div>
           <RecordExportButtons user={user} type="inventory" canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} showToast={showToast} />
-          <RecordExportButtons user={user} type="purchases" canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} showToast={showToast} />
           {canEdit && <ImportPurchaseBill user={user} showToast={showToast} canEdit={canEdit} canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} canManageKhata={user?.permissions?.canManageKhata === true || user?.role === 'owner'} />}
           {canEdit && <button
             onClick={() => { setEditItemId(null); setFormData({ name: '', barcode: '', manufacturer: '', packSize: '', composition: '', mfgDate: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', mrp: '', gstPercent: 12 }); setShowModal(true); }}

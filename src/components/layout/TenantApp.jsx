@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, MoreHorizontal, Gift, Monitor, Smartphone } from 'lucide-react';
 import { BrandMark, Spinner, cn } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
@@ -77,6 +78,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const [editBill, setEditBill] = useState(null);
   const [activeSupplier, setActiveSupplier] = useState(null);
   const [inventoryBarcode, setInventoryBarcode] = useState('');
+  const nativeApp = Capacitor.isNativePlatform();
   const online = useOnline();
   const role = user?.role || 'worker';
   const permissions = user?.permissions || {};
@@ -149,7 +151,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
           <div className="text-slate-300 font-semibold truncate">{storeName}</div>
           <div className="truncate">{user.email}</div>
           <span className="mt-2 inline-flex rounded-full border border-brand-sky/25 bg-brand-sky/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-brand-sky">{ROLE_LABELS[role] || ROLE_LABELS.worker}</span>
-              <button type="button" aria-pressed={showViewToggle} onClick={() => { (showViewToggle ? onHideViewToggle : onShowViewToggle)(); setDrawer(false); }} className="mt-3 block text-xs font-semibold text-slate-300 hover:text-white">{showViewToggle ? 'Hide view switcher' : 'Show view switcher'}</button>
+              {nativeApp && <button type="button" aria-pressed={showViewToggle} onClick={() => { (showViewToggle ? onHideViewToggle : onShowViewToggle)(); setDrawer(false); }} className="mt-3 block text-xs font-semibold text-slate-300 hover:text-white">{showViewToggle ? 'Hide view switcher' : 'Show view switcher'}</button>}
         </div>
       </aside>
 
@@ -166,7 +168,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
               <div className="truncate font-semibold text-white">{storeName}</div>
               <div className="mt-1 truncate">{user.email}</div>
               <span className="mt-2 inline-flex rounded-full border border-brand-sky/25 bg-brand-sky/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-brand-sky">{ROLE_LABELS[role] || ROLE_LABELS.worker}</span>
-              <button type="button" aria-pressed={showViewToggle} onClick={() => { (showViewToggle ? onHideViewToggle : onShowViewToggle)(); setDrawer(false); }} className="mt-3 block text-xs font-semibold text-slate-300 hover:text-white">{showViewToggle ? 'Hide view switcher' : 'Show view switcher'}</button>
+              {nativeApp && <button type="button" aria-pressed={showViewToggle} onClick={() => { (showViewToggle ? onHideViewToggle : onShowViewToggle)(); setDrawer(false); }} className="mt-3 block text-xs font-semibold text-slate-300 hover:text-white">{showViewToggle ? 'Hide view switcher' : 'Show view switcher'}</button>}
             </div>
           </div>
         </div>
@@ -185,7 +187,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
             </div>
           </div>
           <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2">
-            {showViewToggle && (
+            {nativeApp && showViewToggle && (
               <div className="view-mode-toggle view-mode-toggle-tenant no-print">
                 <button className="view-mode-toggle-action" type="button" onClick={onSwitchSiteView}
                   aria-label={`Switch to ${siteView === 'mobile' ? 'Desktop Site View' : 'Mobile View'}`} title={`Switch to ${siteView === 'mobile' ? 'Desktop Site View' : 'Mobile View'}`}>
