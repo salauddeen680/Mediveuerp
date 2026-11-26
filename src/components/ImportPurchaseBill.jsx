@@ -9,7 +9,7 @@ import { getApiUrl } from '../lib/api';
 import { readableFirebaseError } from '../lib/firebaseError';
 import BillCameraCapture from './BillCameraCapture';
 
-const emptyLine = () => ({ name: '', manufacturer: '', composition: '', batch: '', expiry: '', qty: 0, freeQty: 0, ptr: 0, mrp: 0, discountPercent: 0, gstPercent: 12, hsn: '', lineTotal: 0 });
+const emptyLine = () => ({ name: '', manufacturer: '', composition: '', batch: '', expiry: '', qty: 1, freeQty: 0, ptr: 0, mrp: 0, discountPercent: 0, gstPercent: 12, hsn: '', lineTotal: 0 });
 const fields = [
   ['name', 'Medicine name'], ['manufacturer', 'Company / Manufacturer'], ['composition', 'Salt / Composition'], ['hsn', 'HSN'],
   ['batch', 'Batch'], ['expiry', 'Expiry'], ['qty', 'Qty'], ['freeQty', 'Free qty'], ['ptr', 'PTR / Rate'], ['mrp', 'MRP'],
@@ -82,7 +82,7 @@ function mapRows(rows, mapping, headerIndex = 0) {
     return {
       ...emptyLine(), name: String(value('name')).trim(), manufacturer: String(value('manufacturer')).trim(), composition: String(value('composition')).trim(),
       batch: String(value('batch')).trim(), expiry: parseDate(value('expiry')),
-      qty: Number(String(value('qty')).replace(/,/g, '')) || 0, freeQty: Number(String(value('freeQty')).replace(/,/g, '')) || 0,
+      qty: Number(String(value('qty')).replace(/,/g, '')) || 1, freeQty: Number(String(value('freeQty')).replace(/,/g, '')) || 0,
       ptr: Number(String(value('ptr')).replace(/[₹,]/g, '')) || 0, mrp: Number(String(value('mrp')).replace(/[₹,]/g, '')) || 0,
       discountPercent: Number(String(value('discountPercent')).replace(/[%,]/g, '')) || 0,
       gstPercent: Number(String(value('gstPercent')).replace(/[%,]/g, '')) || 0, hsn: String(value('hsn')).trim(),
@@ -102,6 +102,8 @@ function blobToBase64(blob) {
 
 export default function ImportPurchaseBill({ user, showToast, canEdit = true, canViewPurchaseRateAndProfit = false, canManageKhata = false }) {
   const visibleFields = canViewPurchaseRateAndProfit ? fields : fields.filter(([key]) => key !== 'ptr');
+  const essentialFields = visibleFields.filter(([key]) => ['name', 'batch', 'expiry', 'qty', 'ptr', 'mrp'].includes(key));
+  const optionalItemFields = visibleFields.filter(([key]) => !['name', 'batch', 'expiry', 'qty', 'ptr', 'mrp'].includes(key));
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('scan');
   const [busy, setBusy] = useState(false);
@@ -189,7 +191,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
         invoiceNumber: result.invoiceNumber || current.invoiceNumber, invoiceDate: parseDate(result.invoiceDate) || current.invoiceDate,
       }));
       setSupplierId('');
-      setItems((result.items || []).map((item) => ({ ...emptyLine(), ...item, batch: item.batch || '', expiry: parseDate(item.expiry) })));
+      setItems((result.items || []).map((item) => ({ ...emptyLine(), ...item, qty: Number(item.qty) > 0 ? Number(item.qty) : 1, batch: item.batch || '', expiry: parseDate(item.expiry) })));
       setTab('review');
     } catch (caught) {
       setError(caught.message || 'This bill could not be imported.');
@@ -209,7 +211,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
       const text = sheetRows.map((row) => row.map((cell) => String(cell ?? '')).join('\t')).join('\n').slice(0, 180_000);
       const result = await parseWithAI({ textData: text, fileName });
       setBill((current) => ({ ...current, supplierName: result.supplierName || current.supplierName, supplierGstin: result.supplierGstin || current.supplierGstin, invoiceNumber: result.invoiceNumber || current.invoiceNumber, invoiceDate: parseDate(result.invoiceDate) || current.invoiceDate }));
-      setItems((result.items || []).map((item) => ({ ...emptyLine(), ...item, batch: item.batch || '', expiry: parseDate(item.expiry) })));
+      setItems((result.items || []).map((item) => ({ ...emptyLine(), ...item, qty: Number(item.qty) > 0 ? Number(item.qty) : 1, batch: item.batch || '', expiry: parseDate(item.expiry) })));
       setTab('review');
     } catch (caught) { setError(caught.message || 'The spreadsheet could not be extracted.'); }
     finally { setBusy(false); }
@@ -232,10 +234,9 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
 
   const confirmStock = async () => {
     if (!user?.storeId || !user?.uid) return setError('Your store session is not ready. Sign in and try again.');
+    const resolvedSupplierName = bill.supplierName.trim() || 'Direct Stock / General Supplier';
     const selectedSupplier = suppliers.find((supplier) => supplier.id === supplierId)
-      || suppliers.find((supplier) => supplier.name?.trim().toLowerCase() === bill.supplierName.trim().toLowerCase());
-    if (!selectedSupplier && !bill.supplierName.trim()) return setError('Choose a supplier or enter the supplier name to create one.');
-    if (!bill.invoiceNumber.trim()) return setError('Enter the supplier invoice number before saving.');
+      || suppliers.find((supplier) => supplier.name?.trim().toLowerCase() === resolvedSupplierName.toLowerCase());
     const cleanItems = items.map((item) => ({
       ...item, name: item.name.trim().toUpperCase(), batch: item.batch.trim().toUpperCase() || 'N/A',
       qty: Number(item.qty) || 0, freeQty: Number(item.freeQty) || 0, ptr: Number(item.ptr) || 0, mrp: Number(item.mrp) || 0,
@@ -261,7 +262,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
       const batch = writeBatch(db);
       if (!supplier) {
         const supplierRef = doc(collection(storeCollection(user.storeId, 'suppliers')));
-        supplier = { id: supplierRef.id, name: bill.supplierName.trim(), gstin: bill.supplierGstin.trim() };
+        supplier = { id: supplierRef.id, name: resolvedSupplierName, gstin: bill.supplierGstin.trim() };
         batch.set(supplierRef, { ...supplier, phone: '', address: '', createdAt: serverTimestamp() });
       }
       const inventoryRef = storeCollection(user.storeId, 'inventory');
@@ -297,7 +298,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
       if (paymentMode === 'Credit') {
         batch.set(doc(collection(storeCollection(user.storeId, 'supplier_transactions'))), {
           supplierId: supplier.id, supplierName: supplier.name, type: 'DEBIT', amount: totals,
-          description: `Purchase Bill: ${bill.invoiceNumber.trim()} (Credit)`, date: bill.invoiceDate, timestamp: serverTimestamp(),
+          description: `Purchase Bill: ${bill.invoiceNumber.trim() || 'Cash Purchase'} (Credit)`, date: bill.invoiceDate, timestamp: serverTimestamp(),
         });
       }
       await batch.commit();
@@ -339,18 +340,21 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
           </div>
           {busy && <p className="mt-4 flex items-center justify-center gap-2 text-sm text-brand-sky"><Loader2 className="animate-spin" size={17} /> {tab === 'scan' ? 'Reading and extracting invoice…' : 'Reading spreadsheet…'}</p>}
         </main> : <main className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
-          <section className="grid gap-3 rounded-xl border border-white/10 bg-slate-900 p-4 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="text-xs font-bold text-slate-400">Supplier<select value={supplierId} onChange={(event) => { const next = suppliers.find((supplier) => supplier.id === event.target.value); setSupplierId(event.target.value); if (next) setBill((current) => ({ ...current, supplierName: next.name, supplierGstin: next.gstin || current.supplierGstin })); }} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option value="">{bill.supplierName ? `Create: ${bill.supplierName}` : 'Choose or enter below'}</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
-            <label className="text-xs font-bold text-slate-400">Supplier name<input value={bill.supplierName} onChange={(event) => { setBill((current) => ({ ...current, supplierName: event.target.value })); setSupplierId(''); }} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" placeholder="Auto-create when saved" /></label>
-            <label className="text-xs font-bold text-slate-400">Invoice number<input value={bill.invoiceNumber} onChange={(event) => setBill((current) => ({ ...current, invoiceNumber: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
-            <label className="text-xs font-bold text-slate-400">Invoice date<input type="date" value={bill.invoiceDate} onChange={(event) => setBill((current) => ({ ...current, invoiceDate: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
-            <label className="text-xs font-bold text-slate-400 sm:col-span-2">Supplier GSTIN<input value={bill.supplierGstin} onChange={(event) => setBill((current) => ({ ...current, supplierGstin: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
-            <fieldset className="sm:col-span-2"><legend className="mb-1.5 text-xs font-bold text-slate-400">Payment mode</legend><div className="flex gap-2">{['Paid', 'Credit'].map((mode) => <button key={mode} type="button" disabled={mode === 'Credit' && !canManageKhata} aria-pressed={paymentMode === mode} onClick={() => setPaymentMode(mode)} className={`rounded-lg border px-4 py-2 text-sm font-bold ${paymentMode === mode ? 'border-brand-sky bg-brand-sky/10 text-brand-sky' : 'border-slate-700 text-slate-400'}`}>{mode === 'Credit' ? 'Credit / Udhaar' : 'Paid'}</button>)}</div></fieldset>
-          </section>
           <section className="rounded-xl border border-white/10 bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-4"><div><h3 className="font-bold text-white">Review line items <span className="ml-1 text-xs font-medium text-slate-500">{items.length} rows</span></h3>{fileName && <p className="mt-1 text-xs text-slate-500">{fileName}</p>}</div><button type="button" onClick={addItem} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-sm font-bold text-brand-sky hover:bg-white/5"><Plus size={16} /> Add row</button></div>
-            {!items.length ? <p className="p-8 text-center text-sm text-slate-400">No bill items found. Add a row to enter the purchase manually.</p> : <><div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[1400px] text-left"><thead><tr>{visibleFields.map(([, label]) => <th key={label} className="px-3 py-3 text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</th>)}<th className="px-3 py-3" /></tr></thead><tbody className="divide-y divide-white/5">{items.map((item, index) => <tr key={index}>{visibleFields.map(([key, label]) => <td key={key} className="p-2"><input aria-label={`${label}, row ${index + 1}`} type={['qty', 'freeQty', 'ptr', 'mrp', 'discountPercent', 'gstPercent'].includes(key) ? 'number' : key === 'expiry' ? 'date' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="w-full min-w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white focus:border-brand-sky focus:outline-none" /></td>)}<td className="p-2"><button type="button" aria-label={`Delete row ${index + 1}`} onClick={() => setItems((current) => current.filter((_, position) => position !== index))} className="rounded-md p-2 text-rose-300 hover:bg-rose-400/10"><Trash2 size={16} /></button></td></tr>)}</tbody></table></div>
-              <div className="space-y-3 p-3 md:hidden">{items.map((item, index) => <article key={index} className="rounded-xl border border-slate-700 bg-slate-950 p-3"><div className="mb-3 flex items-center justify-between"><span className="text-xs font-bold uppercase tracking-wider text-brand-sky">Medicine {index + 1}</span><button type="button" aria-label={`Delete row ${index + 1}`} onClick={() => setItems((current) => current.filter((_, position) => position !== index))} className="p-2 text-rose-300"><Trash2 size={16} /></button></div><div className="grid grid-cols-2 gap-3">{visibleFields.map(([key, label]) => <label key={key} className={`${key === 'name' ? 'col-span-2' : ''} text-[11px] font-bold text-slate-400`}>{label}<input aria-label={`${label}, row ${index + 1}`} type={['qty', 'freeQty', 'ptr', 'mrp', 'discountPercent', 'gstPercent'].includes(key) ? 'number' : key === 'expiry' ? 'date' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2.5 text-sm text-white focus:border-brand-sky focus:outline-none" /></label>)}</div></article>)}</div></>}
+            {!items.length ? <p className="p-8 text-center text-sm text-slate-400">No bill items found. Add a row to enter the purchase manually.</p> : <div className="grid gap-3 p-3 xl:grid-cols-2">{items.map((item, index) => <article key={index} className="rounded-xl border border-slate-700 bg-slate-950 p-4"><div className="mb-3 flex items-center justify-between"><span className="text-xs font-bold uppercase tracking-wider text-brand-sky">Medicine {index + 1}</span><button type="button" aria-label={`Delete row ${index + 1}`} onClick={() => setItems((current) => current.filter((_, position) => position !== index))} className="rounded-lg p-2 text-rose-300 hover:bg-rose-400/10"><Trash2 size={16} /></button></div><div className="grid gap-3 sm:grid-cols-2">{essentialFields.map(([key, label]) => <label key={key} className={`${key === 'name' ? 'sm:col-span-2' : ''} text-xs font-bold text-slate-400`}>{label}<input aria-label={`${label}, row ${index + 1}`} type={['qty', 'ptr', 'mrp'].includes(key) ? 'number' : key === 'expiry' ? 'date' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-brand-sky focus:outline-none" /></label>)}</div></article>)}</div>}
+            <details className="border-t border-white/10 p-4">
+              <summary className="cursor-pointer text-sm font-bold text-slate-300 marker:text-brand-sky">Optional Bill &amp; Tax Details</summary>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="text-xs font-bold text-slate-400">Supplier<select value={supplierId} onChange={(event) => { const next = suppliers.find((supplier) => supplier.id === event.target.value); setSupplierId(event.target.value); if (next) setBill((current) => ({ ...current, supplierName: next.name, supplierGstin: next.gstin || current.supplierGstin })); }} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option value="">{bill.supplierName ? `Create: ${bill.supplierName}` : 'Direct Stock / General Supplier'}</option>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
+                <label className="text-xs font-bold text-slate-400">Supplier name<input value={bill.supplierName} onChange={(event) => { setBill((current) => ({ ...current, supplierName: event.target.value })); setSupplierId(''); }} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" placeholder="Optional" /></label>
+                <label className="text-xs font-bold text-slate-400">Invoice number<input value={bill.invoiceNumber} onChange={(event) => setBill((current) => ({ ...current, invoiceNumber: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" placeholder="Optional" /></label>
+                <label className="text-xs font-bold text-slate-400">Invoice date<input type="date" value={bill.invoiceDate} onChange={(event) => setBill((current) => ({ ...current, invoiceDate: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
+                <label className="text-xs font-bold text-slate-400">Supplier GSTIN<input value={bill.supplierGstin} onChange={(event) => setBill((current) => ({ ...current, supplierGstin: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
+                <fieldset><legend className="mb-1.5 text-xs font-bold text-slate-400">Payment mode</legend><div className="flex gap-2">{['Paid', 'Credit'].map((mode) => <button key={mode} type="button" disabled={mode === 'Credit' && !canManageKhata} aria-pressed={paymentMode === mode} onClick={() => setPaymentMode(mode)} className={`rounded-lg border px-4 py-2 text-sm font-bold ${paymentMode === mode ? 'border-brand-sky bg-brand-sky/10 text-brand-sky' : 'border-slate-700 text-slate-400'}`}>{mode === 'Credit' ? 'Credit / Udhaar' : 'Paid'}</button>)}</div></fieldset>
+              </div>
+              {optionalItemFields.length > 0 && <div className="mt-5 space-y-3">{items.map((item, index) => <fieldset key={index} className="rounded-xl border border-white/10 p-3"><legend className="px-2 text-xs font-bold text-slate-300">Additional details · Medicine {index + 1}</legend><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{optionalItemFields.map(([key, label]) => <label key={key} className="text-xs font-bold text-slate-400">{label}<input aria-label={`${label}, row ${index + 1}`} type={['freeQty', 'discountPercent', 'gstPercent'].includes(key) ? 'number' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white focus:border-brand-sky focus:outline-none" /></label>)}</div></fieldset>)}</div>}
+            </details>
           </section>
         </main>}
         {error && <p role="alert" className="mx-4 mb-3 rounded-lg border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200 sm:mx-6">{error}</p>}

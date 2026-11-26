@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Camera as CapacitorCamera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Camera, CameraOff, Flashlight, FlashlightOff, X } from 'lucide-react';
 
 const FORMATS = [
@@ -37,6 +39,7 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
   const [starting, setStarting] = useState(false);
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [cameraSession, setCameraSession] = useState(0);
 
   useEffect(() => { onScanRef.current = onScan; }, [onScan]);
 
@@ -58,11 +61,25 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
       setTorchAvailable(false);
       setTorchOn(false);
       try {
+        if (Capacitor.isNativePlatform()) {
+          const permission = await CapacitorCamera.requestPermissions({ permissions: ['camera'] });
+          if (permission.camera !== 'granted') {
+            const denied = new Error('Camera permission was denied. Allow camera access in Android app settings or browser permissions, then try again.');
+            denied.name = 'NotAllowedError';
+            throw denied;
+          }
+        }
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('CAMERA_UNAVAILABLE');
-        const permissionStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        });
+        let permissionStream;
+        try {
+          permissionStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false,
+          });
+        } catch {
+          permissionStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+        const cameraId = permissionStream.getVideoTracks()[0]?.getSettings?.().deviceId;
         permissionStream.getTracks().forEach((track) => track.stop());
         if (disposed) return;
 
@@ -74,7 +91,7 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
         scanner = new Html5Qrcode(readerId, { verbose: false, formatsToSupport });
         scannerRef.current = scanner;
         await scanner.start(
-          { facingMode: { ideal: 'environment' } },
+          cameraId || { facingMode: 'environment' },
           { fps: 12, qrbox: (viewWidth, viewHeight) => ({ width: Math.min(360, viewWidth * 0.86), height: Math.min(180, viewHeight * 0.52) }) },
           (decodedText) => {
             if (disposed) return;
@@ -127,17 +144,60 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
         try { scanner.clear(); } catch {}
       }
     };
-  }, [active, readerId]);
+  }, [active, cameraSession, readerId]);
 
   const toggleTorch = async () => {
     const scanner = scannerRef.current;
-    if (!scanner) return;
+    if (!scanner) {
+      setError('The flashlight is unavailable until the camera starts.');
+      return;
+    }
+    if (!torchAvailable) {
+      setError('This camera does not support a flashlight.');
+      return;
+    }
     const next = !torchOn;
     try {
-      await scanner.applyVideoConstraints({ advanced: [{ torch: next }] });
+      const track = scanner.getRunningTrack?.();
+      if (track?.applyConstraints) {
+        await track.applyConstraints({ advanced: [{ torch: next }] });
+      } else {
+        await scanner.applyVideoConstraints({ advanced: [{ torch: next }] });
+      }
       setTorchOn(next);
+      setError('');
     } catch {
       setError('This camera could not change the flashlight setting.');
+    }
+  };
+
+  const capturePhotoToScan = async () => {
+    const scanner = scannerRef.current;
+    if (scanner?.isScanning) {
+      try { await scanner.stop(); } catch {}
+    }
+    scannerRef.current = null;
+    try {
+      const photo = await CapacitorCamera.getPhoto({
+        quality: 90,
+        allowEditing: false,
+        resultType: CameraResultType.Uri,
+        source: CameraSource.Camera,
+      });
+      const response = await fetch(photo.webPath);
+      if (!response.ok) throw new Error('The captured photo could not be loaded.');
+      const imageFile = new File([await response.blob()], `barcode-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      const { Html5Qrcode } = await import('html5-qrcode');
+      const value = String(await Html5Qrcode.scanFile(imageFile, true) || '').trim();
+      if (!value) throw new Error('No barcode was found. Try a closer, well-lit photo.');
+      notifySuccessfulScan();
+      onScanRef.current?.(value);
+      setActive(false);
+    } catch (photoError) {
+      if (!photoError?.message?.toLowerCase().includes('cancel')) {
+        setError(photoError?.message || 'The photo could not be scanned. Try again or continue with live scanning.');
+      }
+      setCameraSession((session) => session + 1);
     }
   };
 
@@ -162,11 +222,9 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
                 <p className="mt-0.5 text-xs text-slate-400">Rear camera · EAN, UPC, Code 39/128 and QR</p>
               </div>
               <div className="flex items-center gap-1">
-                {torchAvailable && (
-                  <button type="button" onClick={toggleTorch} aria-pressed={torchOn} aria-label={torchOn ? 'Turn flashlight off' : 'Turn flashlight on'} className="rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white">
-                    {torchOn ? <FlashlightOff size={18} /> : <Flashlight size={18} />}
-                  </button>
-                )}
+                <button type="button" onClick={toggleTorch} aria-pressed={torchOn} aria-label={torchOn ? 'Turn flashlight off' : 'Turn flashlight on'} className="rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white">
+                  {torchOn ? <FlashlightOff size={18} /> : <Flashlight size={18} />}
+                </button>
                 <button type="button" onClick={() => setActive(false)} aria-label="Close scanner" className="rounded-lg p-2 text-slate-300 hover:bg-white/10 hover:text-white"><X size={18} /></button>
               </div>
             </header>
@@ -176,10 +234,12 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
                 {starting ? 'Requesting camera permission and starting camera…' : 'Center a barcode in the frame. Scanned items are added to the bill immediately.'}
               </p>
               {error && <p className="mt-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-100" role="alert">{error}</p>}
-              {!torchAvailable && !starting && <p className="mt-2 text-center text-[11px] text-slate-500">Flashlight controls are not available on this camera.</p>}
             </div>
-            <footer className="border-t border-white/10 p-3">
-              <button type="button" onClick={() => setActive(false)} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-white/[0.07] px-4 text-sm font-semibold text-white hover:bg-white/[0.12]">
+            <footer className="flex flex-col gap-2 border-t border-white/10 p-3 sm:flex-row">
+              <button type="button" onClick={capturePhotoToScan} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-brand-sky px-4 text-sm font-semibold text-slate-950 hover:brightness-110">
+                <Camera size={16} aria-hidden="true" /> Capture Photo to Scan
+              </button>
+              <button type="button" onClick={() => setActive(false)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-white/[0.07] px-4 text-sm font-semibold text-white hover:bg-white/[0.12]">
                 <CameraOff size={16} aria-hidden="true" /> Stop scanner
               </button>
             </footer>
