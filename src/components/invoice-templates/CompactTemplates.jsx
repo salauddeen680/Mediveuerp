@@ -1,7 +1,7 @@
 import React from 'react';
 import ItemsTable from './ItemsTable';
-import { PAPER, Paper, StoreLines, BuyerBlock, MetaGrid, TotalsBox, Signature, visibleLines, words, dt, fmt } from './shared';
-import { documentLabel } from '../../lib/invoice';
+import { PAPER, Paper, StoreLines, BuyerBlock, MetaGrid, TotalsBox, Signature, visibleLines, words, dt, fmt, InlineField, InlineSelect } from './shared';
+import { DOCUMENT_TYPES, documentLabel } from '../../lib/invoice';
 import { toNumber } from '../../lib/format';
 
 export function CompactTemplate({ doc }) {
@@ -11,13 +11,13 @@ export function CompactTemplate({ doc }) {
   return (
     <Paper width={PAPER.a5} className="p-5">
       <div className="text-center pb-2 border-b-2" style={{ borderColor: accent }}>
-        <div className="text-[18px] font-extrabold uppercase" style={{ color: accent }}>{store.storeName || 'Your Store'}</div>
-        <StoreLines store={store} center />
+        <div className="text-[18px] font-extrabold uppercase" style={{ color: accent }}><InlineField value={store.storeName} onChange={doc.onEdit ? (value) => doc.onEdit('store', 'storeName', value) : undefined} label="Store name" optional placeholder="Your Store" /></div>
+        <StoreLines store={store} center onEdit={doc.onEdit} />
       </div>
-      <div className="text-center text-[11px] font-bold tracking-widest my-2">{documentLabel(invoice.docType).toUpperCase()}</div>
+      <div className="text-center text-[11px] font-bold tracking-widest my-2"><InlineSelect value={invoice.docType} options={DOCUMENT_TYPES.map(({ id, label }) => ({ value: id, label }))} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'docType', value) : undefined} label="Document type" /></div>
       <div className="grid grid-cols-2 gap-3 mb-3">
-        <BuyerBlock buyer={buyer} accent={accent} />
-        <MetaGrid invoice={invoice} />
+        <BuyerBlock buyer={buyer} accent={accent} onEdit={doc.onEdit} />
+        <MetaGrid invoice={invoice} onEdit={doc.onEdit} />
       </div>
       <ItemsTable lines={visibleLines(items)} accent={accent} variant="grid" fontSize={8.5}
         columns={['sn', 'descFull', 'batch', 'exp', 'mrp', 'qty', 'rate', 'amount']} />

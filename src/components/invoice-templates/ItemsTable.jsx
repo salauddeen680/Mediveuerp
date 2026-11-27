@@ -2,30 +2,41 @@ import React from 'react';
 import { fmt } from './shared';
 import { toNumber } from '../../lib/format';
 
+const editValue = (line, field, value, type = 'text') => line._onEdit
+  ? <input className="invoice-editable invoice-table-input" type={type} value={value ?? ''} onChange={(event) => line._onEdit(field, event.target.value)} aria-label={`${line.description || 'Item'} ${field}`} />
+  : value;
+
 const fullDescription = (line) => (
   <div>
-    <div className="font-semibold text-gray-900">{line.description}</div>
-    {(line.salt || line.manufacturer) && <div className="text-[9px] text-gray-500">{[line.salt, line.manufacturer].filter(Boolean).join(' · ')}</div>}
+    <div className="font-semibold text-gray-900">{editValue(line, 'description', line.description)}</div>
+    {(line.salt || line.manufacturer || line._onEdit) && <details className="invoice-item-details">
+      <summary className="no-print text-[9px] cursor-pointer text-gray-500">Item details</summary>
+      <div className="grid grid-cols-2 gap-x-1 text-[9px] text-gray-500">
+        <span>Salt {editValue(line, 'salt', line.salt)}</span><span>Manufacturer {editValue(line, 'manufacturer', line.manufacturer)}</span>
+        <span>HSN {editValue(line, 'hsn', line.hsn)}</span><span>Batch {editValue(line, 'batch', line.batch)}</span>
+        <span>Expiry {editValue(line, 'expiry', line.expiry)}</span><span>MRP {editValue(line, 'mrp', line.mrp, 'number')}</span>
+      </div>
+    </details>}
     {(line.batch || line.expiry || line.hsn) && <div className="text-[9px] text-gray-500">{[line.hsn && `HSN ${line.hsn}`, line.batch && `B: ${line.batch}`, line.expiry && `Exp: ${line.expiry}`].filter(Boolean).join(' · ')}</div>}
   </div>
 );
 
 const COLS = {
   sn: { label: '#', align: 'center', w: 26, get: (l) => l.sn },
-  desc: { label: 'Description', align: 'left', get: (l) => <span className="font-semibold text-gray-900">{l.description}</span> },
+  desc: { label: 'Description', align: 'left', get: fullDescription },
   descFull: { label: 'Product', align: 'left', get: fullDescription },
   item: { label: 'Item', align: 'left', get: fullDescription },
-  hsn: { label: 'HSN', align: 'center', w: 50, get: (l) => l.hsn },
-  batch: { label: 'Batch', align: 'center', w: 56, get: (l) => l.batch },
-  exp: { label: 'Exp', align: 'center', w: 42, get: (l) => l.expiry },
-  pack: { label: 'Pack', align: 'center', w: 42, get: (l) => l.packType === 'Loose Tablets' ? 'Loose' : (l.packType || 'Strip') },
-  mrp: { label: 'MRP', align: 'right', w: 50, get: (l) => (toNumber(l.mrp) ? fmt(l.mrp) : '') },
-  qty: { label: 'Qty', align: 'center', w: 36, get: (l) => l.calc.qty },
-  free: { label: 'Free', align: 'center', w: 32, get: (l) => toNumber(l.free) || '' },
-  unit: { label: 'Unit', align: 'center', w: 36, get: (l) => l.unit },
-  rate: { label: 'Rate', align: 'right', w: 56, get: (l) => fmt(l.calc.rate) },
-  dis: { label: 'Dis%', align: 'center', w: 34, get: (l) => toNumber(l.disPercent) || '' },
-  gst: { label: 'GST%', align: 'center', w: 36, get: (l) => toNumber(l.gstPercent) },
+  hsn: { label: 'HSN', align: 'center', w: 50, get: (l) => editValue(l, 'hsn', l.hsn) },
+  batch: { label: 'Batch', align: 'center', w: 56, get: (l) => editValue(l, 'batch', l.batch) },
+  exp: { label: 'Exp', align: 'center', w: 42, get: (l) => editValue(l, 'expiry', l.expiry) },
+  pack: { label: 'Pack', align: 'center', w: 42, get: (l) => editValue(l, 'packType', l.packType === 'Loose Tablets' ? 'Loose' : (l.packType || 'Strip')) },
+  mrp: { label: 'MRP', align: 'right', w: 50, get: (l) => editValue(l, 'mrp', toNumber(l.mrp) ? l.mrp : '', 'number') },
+  qty: { label: 'Qty', align: 'center', w: 36, get: (l) => editValue(l, 'qty', l.calc.qty, 'number') },
+  free: { label: 'Free', align: 'center', w: 32, get: (l) => editValue(l, 'free', toNumber(l.free) || '', 'number') },
+  unit: { label: 'Unit', align: 'center', w: 36, get: (l) => editValue(l, 'unit', l.unit) },
+  rate: { label: 'Rate', align: 'right', w: 56, get: (l) => editValue(l, 'rate', l.rate, 'number') },
+  dis: { label: 'Dis%', align: 'center', w: 34, get: (l) => editValue(l, 'disPercent', toNumber(l.disPercent) || '', 'number') },
+  gst: { label: 'GST%', align: 'center', w: 36, get: (l) => editValue(l, 'gstPercent', toNumber(l.gstPercent), 'number') },
   taxable: { label: 'Taxable', align: 'right', w: 64, get: (l) => fmt(l.calc.taxable) },
   amount: { label: 'Amount', align: 'right', w: 70, get: (l) => <span className="font-semibold text-gray-900">{fmt(l.calc.total)}</span> },
 };

@@ -59,6 +59,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     notes: '',
   }));
   const [buyer, setBuyer] = useState(blankBuyer);
+  const [storeOverrides, setStoreOverrides] = useState({});
   const [items, setItems] = useState(() => [emptyItem()]);
   const [extraDiscount, setExtraDiscount] = useState('');
   const [additionalCharge, setAdditionalCharge] = useState('');
@@ -93,6 +94,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setInvoice((prev) => ({ ...prev, ...inv, date: inv.date || inv.invoiceDate || prev.date }));
     const b = editBill.buyerDetails || {};
     setBuyer({ ...blankBuyer(), ...b, stateName: b.stateName || b.state || '' });
+    setStoreOverrides(editBill.storeDetails || {});
     setItems(editBill.items?.length ? editBill.items.map((i) => ({ ...emptyItem(), ...i, batch: i.batch || i.code || '' })) : [emptyItem()]);
     numberTouched.current = true;
   }, [editBill]);
@@ -120,14 +122,29 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }, [items, taxMode, extraDiscount, additionalCharge, amountReceived]);
   const template = getTemplate(templateId);
 
+  const editInvoiceDocument = (section, key, value) => {
+    if (section === 'invoice') {
+      if (key === 'invoiceNumber') numberTouched.current = true;
+      if (key === 'taxMode') { changeTaxMode(value); return; }
+      setInvoice((current) => ({ ...current, [key]: value }));
+    } else if (section === 'buyer') {
+      setBuyer((current) => ({ ...current, [key]: value }));
+    } else if (section === 'store') {
+      setStoreOverrides((current) => ({ ...current, [key]: value }));
+    } else if (section === 'item') {
+      setItems((current) => current.map((item, index) => index === key.index ? { ...item, [key.field]: value } : item));
+    }
+  };
+
   const docData = useMemo(() => ({
-    store: general,
+    store: { ...general, ...storeOverrides },
     buyer,
     invoice,
-    items: taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items,
+    items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined })),
     totals,
     options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived) },
-  }), [general, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived]);
+    onEdit: canWrite ? editInvoiceDocument : undefined,
+  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, canWrite]);
 
   const sampleDoc = useMemo(() => ({
     store: { storeName: general.storeName || 'Your Medical Store', address: general.address || 'Main Market, City', phone: general.phone || '98XXXXXX10', gstin: general.gstin || '07ABCDE1234F1Z5', dlNumber: general.dlNumber || '20B/21B-1234' },
@@ -195,13 +212,22 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       gstPercent: item.gstPercent ?? 12,
       qty: quantity,
     }));
-    setItems((current) => [...current.filter((item) => item.description || toNumber(item.rate)), ...preparedItems]);
+    setItems((current) => {
+      const next = [...current.filter((item) => item.description || toNumber(item.rate))];
+      preparedItems.forEach((prepared) => {
+        const existingIndex = next.findIndex((item) => item.inventoryId && item.inventoryId === prepared.inventoryId);
+        if (existingIndex >= 0) next[existingIndex] = { ...next[existingIndex], ...prepared };
+        else next.push(prepared);
+      });
+      return next;
+    });
   };
 
   const resetBill = useCallback(() => {
     setSavedId(null);
     numberTouched.current = false;
     setBuyer(blankBuyer());
+    setStoreOverrides({});
     setItems([emptyItem()]);
     setExtraDiscount('');
     setAdditionalCharge('');
@@ -281,6 +307,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const billPayload = {
       invoiceDetails: invoice,
       buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
+      storeDetails: { ...general, ...storeOverrides },
       customerId,
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
@@ -388,7 +415,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       showToast(existing ? 'Invoice updated' : 'Invoice saved');
     }
     return billRef.id;
-  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit]);
+  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides]);
 
   const handleSaveDraft = async () => {
     if (!user || locked || !canWrite) return;
@@ -410,6 +437,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const draftData = {
       invoiceDetails: invoice,
       buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
+      storeDetails: { ...general, ...storeOverrides },
       customerId,
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,

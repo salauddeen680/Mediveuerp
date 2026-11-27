@@ -15,9 +15,17 @@ export default function VoiceBillingAssistant({ inventory, onApply }) {
   const recognitionRef = useRef(null);
   const nativeListenerRef = useRef(null);
   const nativeStateListenerRef = useRef(null);
+  const appliedTranscriptRef = useRef('');
   const Recognition = typeof window !== 'undefined' ? speechApi() : null;
   const isNative = Capacitor.isNativePlatform();
   const parsed = parseVoiceDraft(transcript, inventory);
+
+  useEffect(() => {
+    if (!listening || !transcript || transcript === appliedTranscriptRef.current || !parsed.matchedItems.length) return;
+    appliedTranscriptRef.current = transcript;
+    onApply(parsed);
+    setMessage('Matched items are appearing in the invoice. Review quantities and prices before saving.');
+  }, [listening, transcript]);
 
   useEffect(() => () => {
     recognitionRef.current?.stop();
@@ -41,6 +49,7 @@ export default function VoiceBillingAssistant({ inventory, onApply }) {
       return;
     }
 
+    appliedTranscriptRef.current = transcript;
     if (isNative) {
       try {
         const permission = await SpeechRecognition.requestPermissions();
