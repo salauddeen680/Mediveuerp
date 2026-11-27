@@ -9,20 +9,21 @@ import { getApiUrl } from '../lib/api';
 import { readableFirebaseError } from '../lib/firebaseError';
 import BillCameraCapture from './BillCameraCapture';
 
-const emptyLine = () => ({ name: '', manufacturer: '', composition: '', batch: '', expiry: '', qty: 1, freeQty: 0, ptr: 0, mrp: 0, discountPercent: 0, gstPercent: 12, hsn: '', lineTotal: 0 });
+const emptyLine = () => ({ name: '', sku: '', category: '', unit: 'piece', manufacturer: '', composition: '', batch: '', expiry: '', qty: 1, freeQty: 0, ptr: 0, mrp: 0, discountPercent: 0, gstPercent: 12, hsn: '', lineTotal: 0 });
 const fields = [
-  ['name', 'Medicine name'], ['manufacturer', 'Company / Manufacturer'], ['composition', 'Salt / Composition'], ['hsn', 'HSN'],
+  ['name', 'Product / medicine name'], ['sku', 'SKU / Product code'], ['category', 'Category'], ['unit', 'Unit'], ['manufacturer', 'Company / Manufacturer'], ['composition', 'Composition'], ['hsn', 'HSN'],
   ['batch', 'Batch'], ['expiry', 'Expiry'], ['qty', 'Qty'], ['freeQty', 'Free qty'], ['ptr', 'PTR / Rate'], ['mrp', 'MRP'],
   ['discountPercent', 'Discount %'], ['gstPercent', 'GST %'], ['lineTotal', 'Line total'],
 ];
 const aliases = {
-  name: ['medicine name', 'medicine', 'product name', 'item name', 'item', 'product', 'drug name', 'particulars', 'description', 'brand', 'material', 'item description', 'product description', 'medicine description', 'stock name'],
-  manufacturer: ['manufacturer', 'company', 'company name', 'manufacturer name', 'mfr', 'brand company'], composition: ['salt', 'composition', 'salt composition', 'generic name', 'molecule'],
-  lineTotal: ['line total', 'amount', 'net amount', 'total amount', 'item total', 'value'],
-  batch: ['batch', 'batch no', 'batch number', 'b no', 'b no.', 'lot', 'lot no', 'lot number'], expiry: ['expiry', 'expiry date', 'exp date', 'exp', 'exp date', 'expiry month'],
-  qty: ['qty', 'quantity', 'purchase qty', 'units', 'pack', 'pcs', 'piece', 'strip', 'sale qty', 'received qty'], 'freeQty': ['free qty', 'free', 'scheme qty', 'bonus qty', 'sch', 'scheme', 'free units'],
-  ptr: ['ptr', 'ptr rate', 'rate', 'purchase rate', 'purchase price', 'price', 'taxable rate', 'p rate', 'p.rate', 'cost', 'cost price', 'unit rate'], mrp: ['mrp', 'retail price', 'maximum retail price'],
-  discountPercent: ['discount', 'discount %', 'disc %', 'discount percent', 'disc', 'dis %', 'dis percent'], gstPercent: ['gst', 'gst %', 'tax %', 'gst percent', 'tax', 'igst', 'cgst'], hsn: ['hsn', 'hsn code', 'hsn/sac', 'sac code'],
+  name: ['medicine name', 'product name', 'item name', 'drug name', 'particulars', 'description', 'brand', 'material', 'item description', 'product description', 'medicine description', 'stock name', 'medicine', 'product', 'item'],
+  sku: ['sku', 'product code', 'item code', 'stock code', 'article number', 'item no'], category: ['category', 'product category', 'item category'], unit: ['unit of measure', 'uom', 'unit', 'pack size'],
+  manufacturer: ['manufacturer', 'company name', 'manufacturer name', 'brand company', 'company', 'mfr'], composition: ['salt composition', 'generic name', 'composition', 'molecule', 'salt'],
+  lineTotal: ['line total', 'net amount', 'total amount', 'item total', 'amount', 'value'],
+  batch: ['batch number', 'batch no', 'lot number', 'lot no', 'batch', 'b no', 'b no.'], expiry: ['expiry date', 'exp date', 'expiry month', 'expiry', 'exp'],
+  qty: ['purchase qty', 'sale qty', 'received qty', 'quantity', 'qty', 'pcs', 'piece', 'strip', 'pack'], freeQty: ['free qty', 'free units', 'scheme qty', 'bonus qty', 'free', 'scheme', 'sch'],
+  ptr: ['purchase rate', 'purchase price', 'taxable rate', 'cost price', 'unit rate', 'ptr rate', 'p rate', 'p.rate', 'ptr', 'rate', 'price', 'cost'], mrp: ['maximum retail price', 'retail price', 'mrp'],
+  discountPercent: ['discount percent', 'discount %', 'disc %', 'dis percent', 'dis %', 'discount', 'disc'], gstPercent: ['gst percent', 'gst %', 'tax %', 'igst', 'cgst', 'gst', 'tax'], hsn: ['hsn code', 'hsn/sac', 'sac code', 'hsn'],
 };
 const normalizeHeader = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
 const parseDate = (value) => {
@@ -50,7 +51,11 @@ function findHeaderRow(rows) {
   let best = { index: 0, score: 0 };
   rows.slice(0, 25).forEach((row, index) => {
     const headers = row.map(normalizeHeader);
-    const mapping = Object.fromEntries(fields.map(([key]) => [key, headers.findIndex((header) => aliases[key].some((alias) => header === normalizeHeader(alias) || header.includes(normalizeHeader(alias)) || normalizeHeader(alias).includes(header) && header.length > 2))]));
+    const mapping = Object.fromEntries(fields.map(([key]) => [key, headers.findIndex((header) => {
+      if (!header || (key === 'qty' && /^(free|bonus|scheme)\b/.test(header))) return false;
+      const candidates = aliases[key].map(normalizeHeader).sort((a, b) => b.length - a.length);
+      return candidates.some((alias) => header === alias || (alias.length >= 4 && (header.startsWith(`${alias} `) || header.endsWith(` ${alias}`))));
+    })]));
     const score = Object.values(mapping).filter((column) => column >= 0).length + (mapping.name >= 0 ? 4 : 0);
     if (score > best.score) best = { index, score, mapping };
   });
@@ -79,10 +84,12 @@ function extractSheetHeader(rows) {
 function mapRows(rows, mapping, headerIndex = 0) {
   return rows.slice(headerIndex + 1).filter((row) => row.some((cell) => String(cell ?? '').trim())).map((row) => {
     const value = (key) => mapping[key] < 0 ? '' : row[mapping[key]] ?? '';
+    const rawQty = String(value('qty')).replace(/,/g, '').trim();
     return {
-      ...emptyLine(), name: String(value('name')).trim(), manufacturer: String(value('manufacturer')).trim(), composition: String(value('composition')).trim(),
+      ...emptyLine(), name: String(value('name')).trim(), sku: String(value('sku')).trim(), category: String(value('category')).trim(), unit: String(value('unit') || 'piece').trim(),
+      manufacturer: String(value('manufacturer')).trim(), composition: String(value('composition')).trim(),
       batch: String(value('batch')).trim(), expiry: parseDate(value('expiry')),
-      qty: Number(String(value('qty')).replace(/,/g, '')) || 1, freeQty: Number(String(value('freeQty')).replace(/,/g, '')) || 0,
+      qty: rawQty === '' ? 1 : Number(rawQty) || 0, freeQty: Number(String(value('freeQty')).replace(/,/g, '')) || 0,
       ptr: Number(String(value('ptr')).replace(/[₹,]/g, '')) || 0, mrp: Number(String(value('mrp')).replace(/[₹,]/g, '')) || 0,
       discountPercent: Number(String(value('discountPercent')).replace(/[%,]/g, '')) || 0,
       gstPercent: Number(String(value('gstPercent')).replace(/[%,]/g, '')) || 0, hsn: String(value('hsn')).trim(),
@@ -100,7 +107,8 @@ function blobToBase64(blob) {
   });
 }
 
-export default function ImportPurchaseBill({ user, showToast, canEdit = true, canViewPurchaseRateAndProfit = false, canManageKhata = false }) {
+export default function ImportPurchaseBill({ user, storeType = 'pharmacy', showToast, canEdit = true, canViewPurchaseRateAndProfit = false, canManageKhata = false }) {
+  const itemLabel = storeType === 'retail' ? 'product' : 'medicine';
   const visibleFields = canViewPurchaseRateAndProfit ? fields : fields.filter(([key]) => key !== 'ptr');
   const essentialFields = visibleFields.filter(([key]) => ['name', 'batch', 'expiry', 'qty', 'ptr', 'mrp'].includes(key));
   const optionalItemFields = visibleFields.filter(([key]) => !['name', 'batch', 'expiry', 'qty', 'ptr', 'mrp'].includes(key));
@@ -163,7 +171,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         if (!sheet) throw new Error('This spreadsheet has no readable sheet.');
         const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false });
-        if (rows.length < 2) throw new Error('The spreadsheet needs a header row and at least one medicine row.');
+        if (rows.length < 2) throw new Error(`The spreadsheet needs a header row and at least one ${itemLabel} row.`);
         const detected = findHeaderRow(rows);
         const mapping = detected.mapping || Object.fromEntries(fields.map(([key]) => [key, -1]));
         const sheetHeader = extractSheetHeader(rows);
@@ -177,7 +185,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
         setSheetRows(rows); setHeaderIndex(detected.index); setColumnMapping(mapping);
         if (mapping.name < 0) { setTab('mapper'); return; }
         const parsed = mapRows(rows, mapping, detected.index);
-        if (!parsed.length) throw new Error('No medicine rows were found below the detected header.');
+        if (!parsed.length) throw new Error(`No ${itemLabel} rows were found below the detected header.`);
         setItems(parsed); setTab('review'); return;
       }
       if (!isImage && !isPdf) throw new Error('Choose an image, PDF, CSV, TSV, TXT, XLS, or XLSX file.');
@@ -202,7 +210,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
   const addItem = () => setItems((current) => [...current, emptyLine()]);
   const applyColumnMapping = () => {
     const parsed = mapRows(sheetRows, columnMapping, headerIndex);
-    if (!parsed.length) return setError('No medicine names were found in the selected column. Check your mapping.');
+    if (!parsed.length) return setError(`No ${itemLabel} names were found in the selected column. Check your mapping.`);
     setItems(parsed); setError(''); setTab('review');
   };
   const extractSheetWithAI = async () => {
@@ -226,7 +234,9 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
     }
   };
   const downloadSample = () => {
-    const csv = 'Medicine Name,Batch,Expiry,Qty,Free Qty,PTR/Rate,MRP,Discount %,GST %,HSN\nPARACETAMOL 650MG,BT2401,2027-12-31,10,1,12.5,20,5,12,30049099\n';
+    const csv = storeType === 'retail'
+      ? 'Product Name,SKU,Category,Unit,Qty,Purchase Rate,MRP,Discount %,GST %,HSN\nCoffee Mug,MUG-001,Kitchenware,piece,10,125,249,0,18,69120010\n'
+      : 'Medicine Name,Batch,Expiry,Qty,Free Qty,PTR/Rate,MRP,Discount %,GST %,HSN\nPARACETAMOL 650MG,BT2401,2027-12-31,10,1,12.5,20,5,12,30049099\n';
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     link.download = 'purchase-bill-sample.csv'; link.click(); URL.revokeObjectURL(link.href);
@@ -238,7 +248,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
     const selectedSupplier = suppliers.find((supplier) => supplier.id === supplierId)
       || suppliers.find((supplier) => supplier.name?.trim().toLowerCase() === resolvedSupplierName.toLowerCase());
     const cleanItems = items.map((item) => ({
-      ...item, name: item.name.trim().toUpperCase(), batch: item.batch.trim().toUpperCase() || 'N/A',
+      ...item, name: item.name.trim(), sku: String(item.sku || '').trim(), category: String(item.category || '').trim(), unit: String(item.unit || 'piece').trim(), batch: item.batch.trim().toUpperCase() || 'N/A',
       qty: Number(item.qty) || 0, freeQty: Number(item.freeQty) || 0, ptr: Number(item.ptr) || 0, mrp: Number(item.mrp) || 0,
       discountPercent: Number(item.discountPercent) || 0, gstPercent: Number(item.gstPercent) || 0,
     }));
@@ -282,6 +292,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
         const payload = {
           qty: (Number(existing?.data().qty) || 0) + line.qty + line.freeQty,
           rate: billedRate, mrp: line.mrp, gstPercent: line.gstPercent, hsn: line.hsn,
+          sku: line.sku || existing?.data().sku || '', category: line.category || existing?.data().category || '', unit: line.unit || existing?.data().unit || 'piece',
           manufacturer: line.manufacturer || existing?.data().manufacturer || '', composition: line.composition || existing?.data().composition || '',
           expiryDate: line.expiry || existing?.data().expiryDate || '', updatedAt: serverTimestamp(),
         };
@@ -317,7 +328,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
     {open && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-0 backdrop-blur-sm sm:p-4" role="dialog" aria-modal="true" aria-labelledby="purchase-import-title">
       <div className="flex max-h-dvh w-full max-w-7xl flex-col overflow-hidden border border-slate-700 bg-slate-950 text-slate-100 shadow-2xl sm:max-h-[94vh] sm:rounded-2xl">
         <header className="flex items-center justify-between border-b border-white/10 bg-slate-900 px-4 py-4 sm:px-6">
-          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-sky">Purchases · Stock intake</p><h2 id="purchase-import-title" className="mt-1 text-xl font-black text-white">Import Purchase Bill</h2></div>
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-sky">Purchases · Stock intake</p><h2 id="purchase-import-title" className="mt-1 text-xl font-black text-white">Import Purchase Bill · {itemLabel === 'product' ? 'Retail' : 'Pharmacy'}</h2></div>
           <button type="button" aria-label="Close import dialog" disabled={busy} onClick={close} className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white"><X size={20} /></button>
         </header>
         <div className="flex gap-1 border-b border-white/10 px-4 pt-3 sm:px-6" role="tablist" aria-label="Bill import method">
@@ -333,7 +344,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
           <div className="flex flex-wrap gap-3"><button type="button" disabled={busy || columnMapping?.name < 0} onClick={applyColumnMapping} className="rounded-xl bg-emerald-400 px-5 py-3 font-bold text-slate-950 disabled:opacity-50">Import mapped columns</button><button type="button" disabled={busy} onClick={extractSheetWithAI} className="rounded-xl border border-brand-sky/40 px-5 py-3 font-bold text-brand-sky disabled:opacity-50">{busy ? 'Extracting…' : 'Extract with AI'}</button><button type="button" onClick={() => setTab('upload')} className="rounded-xl border border-slate-700 px-5 py-3 font-bold text-slate-300">Choose another file</button></div>
         </main> : tab !== 'review' ? <main className="flex-1 overflow-y-auto p-4 sm:p-6">
           <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onFile(event.dataTransfer.files?.[0]); }} className="mx-auto max-w-3xl rounded-2xl border border-dashed border-slate-600 bg-slate-900/70 p-6 text-center sm:p-10">
-            {tab === 'scan' ? <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-brand-sky/10 text-brand-sky"><ScanLine size={26} /></div><h3 className="text-lg font-bold text-white">Scan a distributor invoice</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">Capture a clear photo or browse any image, PDF, spreadsheet, or text bill. Photos are compressed to a 1400px JPEG under 1.2 MB before secure extraction.</p>
+            {tab === 'scan' ? <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-brand-sky/10 text-brand-sky"><ScanLine size={26} /></div><h3 className="text-lg font-bold text-white">Scan a supplier invoice</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">Capture a clear photo or browse any image, PDF, spreadsheet, or text bill. Photos are compressed to a 1400px JPEG under 1.2 MB before secure extraction.</p>
               <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => setCameraOpen(true)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-sky px-5 font-bold text-slate-950 hover:brightness-110"><Camera size={18} /> Use camera</button><button type="button" onClick={() => openNativePicker(CameraSource.PHOTOS)} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><Upload size={18} /> Choose photo</button><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = '.jpg,.jpeg,.png,.webp,.heic,.pdf,.csv,.xlsx,.xls,.tsv,.txt,image/*,application/pdf,text/*'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><FileText size={18} /> Browse files</button></div>
             </> : <><div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-emerald-400/10 text-emerald-300"><FileSpreadsheet size={26} /></div><h3 className="text-lg font-bold text-white">Import a bill spreadsheet</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-400">CSV and Excel files are parsed on your device. We’ll map familiar headers to reviewable stock fields.</p><div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row"><button type="button" onClick={() => { if (pickerRef.current) { pickerRef.current.accept = '.jpg,.jpeg,.png,.webp,.heic,.pdf,.csv,.xlsx,.xls,.tsv,.txt,image/*,application/pdf,text/csv'; pickerRef.current.removeAttribute('capture'); pickerRef.current.click(); } }} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-5 font-bold text-slate-950 hover:brightness-110"><Upload size={18} /> Choose a bill file</button><button type="button" onClick={downloadSample} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-slate-600 px-5 font-bold text-white hover:bg-white/5"><FileText size={17} /> Download Sample CSV</button></div><p className="mt-5 text-xs text-slate-500">Medicine Name, Batch, Expiry, Qty, Free Qty, PTR/Rate, MRP, Discount %, GST %, HSN</p></>}
             <input ref={pickerRef} type="file" className="sr-only" onChange={(event) => { onFile(event.target.files?.[0]); event.target.value = ''; }} />
@@ -342,7 +353,7 @@ export default function ImportPurchaseBill({ user, showToast, canEdit = true, ca
         </main> : <main className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
           <section className="rounded-xl border border-white/10 bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-4"><div><h3 className="font-bold text-white">Review line items <span className="ml-1 text-xs font-medium text-slate-500">{items.length} rows</span></h3>{fileName && <p className="mt-1 text-xs text-slate-500">{fileName}</p>}</div><button type="button" onClick={addItem} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-sm font-bold text-brand-sky hover:bg-white/5"><Plus size={16} /> Add row</button></div>
-            {!items.length ? <p className="p-8 text-center text-sm text-slate-400">No bill items found. Add a row to enter the purchase manually.</p> : <div className="grid gap-3 p-3 xl:grid-cols-2">{items.map((item, index) => <article key={index} className="rounded-xl border border-slate-700 bg-slate-950 p-4"><div className="mb-3 flex items-center justify-between"><span className="text-xs font-bold uppercase tracking-wider text-brand-sky">Medicine {index + 1}</span><button type="button" aria-label={`Delete row ${index + 1}`} onClick={() => setItems((current) => current.filter((_, position) => position !== index))} className="rounded-lg p-2 text-rose-300 hover:bg-rose-400/10"><Trash2 size={16} /></button></div><div className="grid gap-3 sm:grid-cols-2">{essentialFields.map(([key, label]) => <label key={key} className={`${key === 'name' ? 'sm:col-span-2' : ''} text-xs font-bold text-slate-400`}>{label}<input aria-label={`${label}, row ${index + 1}`} type={['qty', 'ptr', 'mrp'].includes(key) ? 'number' : key === 'expiry' ? 'date' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-brand-sky focus:outline-none" /></label>)}</div></article>)}</div>}
+            {!items.length ? <p className="p-8 text-center text-sm text-slate-400">No bill items found. Add a row to enter the purchase manually.</p> : <div className="grid gap-3 p-3 xl:grid-cols-2">{items.map((item, index) => <article key={index} className="rounded-xl border border-slate-700 bg-slate-950 p-4"><div className="mb-3 flex items-center justify-between"><span className="text-xs font-bold uppercase tracking-wider text-brand-sky">{itemLabel} {index + 1}</span><button type="button" aria-label={`Delete row ${index + 1}`} onClick={() => setItems((current) => current.filter((_, position) => position !== index))} className="rounded-lg p-2 text-rose-300 hover:bg-rose-400/10"><Trash2 size={16} /></button></div><div className="grid gap-3 sm:grid-cols-2">{essentialFields.map(([key, label]) => <label key={key} className={`${key === 'name' ? 'sm:col-span-2' : ''} text-xs font-bold text-slate-400`}>{label}<input aria-label={`${label}, row ${index + 1}`} type={['qty', 'ptr', 'mrp'].includes(key) ? 'number' : key === 'expiry' ? 'date' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white focus:border-brand-sky focus:outline-none" /></label>)}</div></article>)}</div>}
             <details className="border-t border-white/10 p-4">
               <summary className="cursor-pointer text-sm font-bold text-slate-300 marker:text-brand-sky">Optional Bill &amp; Tax Details</summary>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

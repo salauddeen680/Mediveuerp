@@ -48,13 +48,13 @@ function Home({ setTab }) {
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(30,123,240,0.25),transparent_60%)]" aria-hidden="true" />
         <div className="relative max-w-6xl mx-auto px-4 pt-16 pb-20 md:pt-24 md:pb-28 text-center">
           <span className="inline-flex items-center gap-2 text-xs font-semibold text-brand-green border border-brand-green/30 bg-brand-green/10 rounded-full px-3 py-1">
-            <ShieldCheck size={14} /> Complete Medical Store ERP
+            <ShieldCheck size={14} /> Complete Pharmacy &amp; Retail ERP
           </span>
           <h1 className="mt-6 text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white text-balance leading-[1.05]">
-            Smart billing & stock for <span className="gradient-text">medical stores</span>
+            Smart billing & stock for <span className="gradient-text">every store</span>
           </h1>
           <p className="mt-5 text-base md:text-lg text-slate-400 max-w-2xl mx-auto text-pretty">
-            MEDIVEU ERP helps pharmacies and wholesalers create GST invoices in seconds, manage batch-wise stock and party ledgers on mobile, laptop or desktop, even offline.
+            MEDIVEU ERP helps pharmacies, wholesalers and retail stores create GST invoices in seconds, manage products and stock on mobile, laptop or desktop, even offline.
           </p>
           <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
             <Button onClick={() => setTab('register')} className="px-6 py-3">Start 7-day free trial <ArrowRight size={16} /></Button>
@@ -280,7 +280,7 @@ function ForgotPassword({ setTab, showToast }) {
 
 function Register({ setTab, showToast }) {
   const [form, setForm] = useState(() => ({
-    storeName: '', phone: '', email: '', password: '', invitationCode: '',
+    storeName: '', storeType: 'pharmacy', phone: '', email: '', password: '', invitationCode: '',
     ownerReferralCode: new URLSearchParams(window.location.search).get('ref') || '',
   }));
   const [busy, setBusy] = useState(false);
@@ -293,6 +293,7 @@ function Register({ setTab, showToast }) {
     const ownerReferralCode = invitationCode ? '' : form.ownerReferralCode.trim();
     const registration = {
       storeName: form.storeName.trim(),
+      storeType: form.storeType,
       phone: form.phone.trim(),
       invitationCode,
     };
@@ -322,6 +323,7 @@ function Register({ setTab, showToast }) {
           <Field label="Owner referral code (optional)" id="owner-referral-code" value={form.ownerReferralCode} onChange={set('ownerReferralCode')} autoComplete="off" placeholder="MEDI-…" />
           <p className="-mt-2 text-xs text-slate-500">For tracking owner referrals and rewards only. It never signs you in or grants store access.</p>
         </>}
+        {!form.invitationCode.trim() && <Field as="select" label="Business type" value={form.storeType} onChange={set('storeType')}><option value="pharmacy">Pharmacy / Medical store</option><option value="retail">General retail store</option></Field>}
         <Field label="Store Name" value={form.storeName} onChange={set('storeName')} required={!form.invitationCode.trim()} placeholder={form.invitationCode.trim() ? 'Not needed when joining a store' : ''} />
         <Field label="Mobile" type="tel" inputMode="tel" value={form.phone} onChange={set('phone')} />
         <Field label="Email" type="email" value={form.email} onChange={set('email')} required autoComplete="email" />

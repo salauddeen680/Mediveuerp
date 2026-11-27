@@ -57,6 +57,7 @@ function profileDefaults(user, registration, includeOwnerPlan = true) {
       subscriptionEndsAt: trialExpiry,
     } : {}),
     storeName: String(registration.storeName || '').trim().slice(0, 120),
+    storeType: registration.storeType === 'retail' ? 'retail' : 'pharmacy',
     phone: String(registration.phone || '').trim().slice(0, 40),
   };
 }
@@ -229,6 +230,7 @@ async function initializeOwnerStore(user, registration) {
     transaction.set(storeRef, {
       ownerUid: user.uid,
       name: storeName,
+      storeType: existingStore.storeType === 'retail' || registration.storeType === 'retail' ? 'retail' : 'pharmacy',
       status,
       plan: planName,
       planName,
@@ -264,6 +266,7 @@ async function migrateLegacyCollections(user, storeId, profile) {
     await setDoc(doc(db, 'stores', storeId, 'settings', 'general'), {
       storeName,
       phone: String(profile.phone || ''),
+      storeType: profile.storeType === 'retail' ? 'retail' : 'pharmacy',
       address: '',
       gstin: '',
       dlNumber: '',

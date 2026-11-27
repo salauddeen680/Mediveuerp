@@ -43,7 +43,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     ? permissions.canCreateBill !== false
     : permissions.canEditOrDeleteBill === true && (role !== 'worker' || savedBill?.createdBy === user?.uid)));
 
-  const [templateId, setTemplateId] = useState(invoiceSettings.defaultTemplate || 'pharma');
+  const [templateId, setTemplateId] = useState(invoiceSettings.defaultTemplate || (userData?.storeType === 'retail' ? 'classic' : 'pharma'));
   const [accent, setAccent] = useState(invoiceSettings.accent || ACCENTS[0]);
   const [taxMode, setTaxMode] = useState('intra');
   const getInvoiceNumber = () => (navigator.onLine
@@ -591,7 +591,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
           <Card className="p-4">
             <h2 className="text-sm font-semibold text-white mb-3">Items</h2>
-            <ItemsEditor items={items} setItems={setItems} inventory={inventory} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
+            <ItemsEditor items={items} setItems={setItems} inventory={inventory} storeType={userData?.storeType} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
           </Card>
 
           <Card className="p-4">

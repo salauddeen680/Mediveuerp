@@ -5,7 +5,7 @@ import { formatINR, toNumber } from '../../lib/format';
 import { isComposing } from '../ui';
 import BarcodeScanner from '../BarcodeScanner';
 
-export const fromInventory = (inv) => ({
+export const fromInventory = (inv, retailMode = false) => ({
   ...emptyItem(),
   inventoryId: inv.id,
   description: inv.name || '',
@@ -14,7 +14,7 @@ export const fromInventory = (inv) => ({
   hsn: inv.hsn || '',
   batch: inv.batchNo && inv.batchNo !== 'N/A' ? inv.batchNo : '',
   expiry: inv.expiryDate ? String(inv.expiryDate).slice(0, 7) : '',
-  packType: inv.packType || 'Strip',
+  packType: inv.packType || (retailMode ? 'Unit' : 'Strip'),
   packSize: inv.packSize || '',
   packRate: inv.packRate || inv.rate || '',
   mrp: inv.mrp || '',
@@ -26,13 +26,13 @@ function qrLookupValues(rawValue) {
   const values = [String(rawValue || '').trim()];
   try {
     const parsed = JSON.parse(rawValue);
-    ['barcode', 'code', 'sku', 'medicineId', 'productId', 'id', 'name'].forEach((key) => {
+    ['barcode', 'gtin', 'ean', 'upc', 'code', 'sku', 'productCode', 'medicineId', 'productId', 'id', 'name'].forEach((key) => {
       if (parsed?.[key] != null) values.push(String(parsed[key]).trim());
     });
   } catch {
     try {
       const url = new URL(rawValue);
-      ['barcode', 'code', 'sku', 'medicineId', 'productId', 'id', 'name'].forEach((key) => {
+      ['barcode', 'gtin', 'ean', 'upc', 'code', 'sku', 'productCode', 'medicineId', 'productId', 'id', 'name'].forEach((key) => {
         const value = url.searchParams.get(key);
         if (value) values.push(value.trim());
       });
@@ -41,7 +41,8 @@ function qrLookupValues(rawValue) {
   return [...new Set(values.filter(Boolean))];
 }
 
-function ProductSearch({ inventory, onPick, onBarcodeNotFound }) {
+function ProductSearch({ inventory, onPick, onBarcodeNotFound, canViewPurchaseRateAndProfit, retailMode }) {
+  const itemLabel = retailMode ? 'product' : 'medicine';
   const [term, setTerm] = useState('');
   const [active, setActive] = useState(0);
   const [scanNotice, setScanNotice] = useState('');
@@ -56,11 +57,12 @@ function ProductSearch({ inventory, onPick, onBarcodeNotFound }) {
     if (rawCode && lastBarcodeRef.current.code === rawCode && scannedAt - lastBarcodeRef.current.scannedAt < 1200) return;
     lastBarcodeRef.current = { code: rawCode, scannedAt };
     const values = qrLookupValues(rawValue).map((value) => value.trim().toLowerCase());
-    const medicine = inventory.find((item) => item.barcode && values.includes(String(item.barcode).trim().toLowerCase()));
+    const medicine = inventory.find((item) => [item.barcode, item.sku, item.productCode, item.id]
+      .some((value) => value && values.includes(String(value).trim().toLowerCase())));
     if (medicine) {
       setScanNotice('');
       setTerm('');
-      onPick(fromInventory(medicine));
+      onPick(fromInventory(medicine, retailMode));
       inputRef.current?.focus();
       return;
     }
@@ -101,7 +103,7 @@ function ProductSearch({ inventory, onPick, onBarcodeNotFound }) {
     const q = term.trim().toLowerCase();
     if (!q) return [];
     return inventory
-      .filter((i) => [i.name, i.batchNo, i.hsn, i.barcode].some((v) => String(v || '').toLowerCase().includes(q)))
+      .filter((i) => [i.name, i.batchNo, i.hsn, i.barcode, i.sku, i.category].some((v) => String(v || '').toLowerCase().includes(q)))
       .slice(0, 8);
   }, [term, inventory]);
 
@@ -119,7 +121,8 @@ function ProductSearch({ inventory, onPick, onBarcodeNotFound }) {
       e.preventDefault();
       if (!term.trim()) return;
       const codes = qrLookupValues(term).map((value) => value.toLowerCase());
-      const exactBarcode = inventory.find((item) => item.barcode && codes.includes(String(item.barcode).trim().toLowerCase()));
+      const exactBarcode = inventory.find((item) => [item.barcode, item.sku, item.productCode]
+        .some((value) => value && codes.includes(String(value).trim().toLowerCase())));
       if (exactBarcode) {
         handleBarcode(term);
         return;
@@ -143,7 +146,7 @@ function ProductSearch({ inventory, onPick, onBarcodeNotFound }) {
             value={term}
             onChange={(e) => { setTerm(e.target.value); setActive(0); setScanNotice(''); }}
             onKeyDown={onKeyDown}
-            placeholder="Search medicine or scan barcode, press Enter"
+            placeholder={`Search ${itemLabel} or scan barcode, press Enter`}
             className="field py-3 pl-10 pr-3"
             autoComplete="off"
             role="combobox"
@@ -156,8 +159,8 @@ function ProductSearch({ inventory, onPick, onBarcodeNotFound }) {
       </div>
       {scanNotice && (
         <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">
-          <span>Barcode not found{scanNotice ? `: ${scanNotice}` : ''}</span>
-          {onBarcodeNotFound && <button type="button" onClick={() => { const code = scanNotice; setScanNotice(''); onBarcodeNotFound(code); }} className="rounded-md bg-amber-300 px-3 py-1.5 text-xs font-bold text-ink-950 hover:bg-amber-200">Add New Medicine with this Barcode</button>}
+          <span>Product code not found{scanNotice ? `: ${scanNotice}` : ''}</span>
+          {onBarcodeNotFound && <button type="button" onClick={() => { const code = scanNotice; setScanNotice(''); onBarcodeNotFound(code); }} className="rounded-md bg-amber-300 px-3 py-1.5 text-xs font-bold text-ink-950 hover:bg-amber-200">Add New {retailMode ? 'Product' : 'Medicine'} with this Code</button>}
         </div>
       )}
       {term && (
@@ -206,21 +209,22 @@ const DETAIL_FIELDS = [
   { key: 'mrp', label: 'MRP (₹)', type: 'number' },
 ];
 
-function ItemRow({ item, index, onChange, onRemove }) {
+function ItemRow({ item, index, onChange, onRemove, retailMode }) {
   const line = calcLine(item);
   const set = (key) => (event) => onChange(index, key, event.target.value);
   const small = 'min-w-0 w-full rounded-md border border-white/10 bg-ink-950 px-2.5 py-2 text-sm text-white outline-none focus:border-brand-sky focus:ring-2 focus:ring-brand-sky/20';
   const label = 'mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500';
+  const itemLabel = retailMode ? 'Product' : 'Medicine';
   return (
     <div className="min-w-0 rounded-xl border border-white/[0.07] bg-ink-950/50 p-3">
       <div className="flex min-w-0 items-start gap-2">
         <span className="mt-2.5 w-5 shrink-0 text-xs font-bold text-slate-500">{index + 1}</span>
         <div className="min-w-0 flex-1 space-y-2.5">
           <div>
-            <label className="sr-only" htmlFor={`desc-${item.id}`}>Medicine Name</label>
-            <input id={`desc-${item.id}`} value={item.description} onChange={set('description')} placeholder="Medicine name" className={`${small} font-semibold`} />
+            <label className="sr-only" htmlFor={`desc-${item.id}`}>{itemLabel} Name</label>
+            <input id={`desc-${item.id}`} value={item.description} onChange={set('description')} placeholder={`${itemLabel} name`} className={`${small} font-semibold`} />
           </div>
-          <div className="grid min-w-0 grid-cols-2 gap-2">
+          {!retailMode && <div className="grid min-w-0 grid-cols-2 gap-2">
             <div className="min-w-0">
               <label className={label} htmlFor={`salt-${item.id}`}>Salt / Composition</label>
               <input id={`salt-${item.id}`} value={item.salt || ''} onChange={set('salt')} placeholder="Composition" className={small} />
@@ -229,12 +233,12 @@ function ItemRow({ item, index, onChange, onRemove }) {
               <label className={label} htmlFor={`manufacturer-${item.id}`}>Manufacturer / Company</label>
               <input id={`manufacturer-${item.id}`} value={item.manufacturer || ''} onChange={set('manufacturer')} placeholder="Company" className={small} />
             </div>
-          </div>
+          </div>}
           <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="min-w-0">
-              <label className={label} htmlFor={`packType-${item.id}`}>Pack Type</label>
-              <select id={`packType-${item.id}`} value={item.packType || 'Strip'} onChange={set('packType')} className={small}>
-                <option>Strip</option><option>Loose Tablets</option>
+              <label className={label} htmlFor={`packType-${item.id}`}>{retailMode ? 'Sale unit' : 'Pack Type'}</label>
+              <select id={`packType-${item.id}`} value={retailMode ? 'Unit' : item.packType || 'Strip'} onChange={set('packType')} className={small}>
+                {retailMode ? <><option value="Unit">Unit</option><option value="Pack">Pack</option></> : <><option>Strip</option><option>Loose Tablets</option></>}
               </select>
             </div>
             {item.packType === 'Loose Tablets' ? (
@@ -254,7 +258,7 @@ function ItemRow({ item, index, onChange, onRemove }) {
               </>
             ) : (
               <div className="min-w-0">
-                <label className={label} htmlFor={`rate-${item.id}`}>Rate / Strip (₹)</label>
+                <label className={label} htmlFor={`rate-${item.id}`}>{retailMode ? 'Rate / Unit (₹)' : 'Rate / Strip (₹)'}</label>
                 <input id={`rate-${item.id}`} type="number" min="0" step="0.01" inputMode="decimal" value={item.rate || ''} onChange={set('rate')} className={small} />
               </div>
             )}
@@ -297,7 +301,8 @@ function ItemRow({ item, index, onChange, onRemove }) {
   );
 }
 
-export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFound, canViewPurchaseRateAndProfit = false }) {
+export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFound, canViewPurchaseRateAndProfit = false, storeType = 'pharmacy' }) {
+  const retailMode = storeType === 'retail';
   const onChange = (index, key, value) => {
     setItems((prev) => prev.map((item, i) => {
       if (i !== index) return item;
@@ -336,10 +341,10 @@ export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFo
 
   return (
     <div className="space-y-3">
-      <ProductSearch inventory={inventory} onPick={onPick} onBarcodeNotFound={onBarcodeNotFound} />
+      <ProductSearch inventory={inventory} onPick={onPick} onBarcodeNotFound={onBarcodeNotFound} canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} retailMode={retailMode} />
       <div className="space-y-2">
         {items.map((item, idx) => (
-          <ItemRow key={item.id} item={item} index={idx} onChange={onChange} onRemove={onRemove} />
+          <ItemRow key={item.id} item={item} index={idx} onChange={onChange} onRemove={onRemove} retailMode={retailMode} />
         ))}
       </div>
       <button onClick={() => setItems((p) => [...p, emptyItem()])} className="btn-secondary w-full border-dashed">

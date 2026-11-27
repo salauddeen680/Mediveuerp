@@ -77,6 +77,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   };
   const [drawer, setDrawer] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [wideViewport, setWideViewport] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   const [editBill, setEditBill] = useState(null);
   const [activeSupplier, setActiveSupplier] = useState(null);
   const [inventoryBarcode, setInventoryBarcode] = useState('');
@@ -124,18 +125,26 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
     };
   }, [drawer]);
 
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const updateViewport = (event) => {
+      setWideViewport(event.matches);
+      if (event.matches) setDrawer(false);
+    };
+    setWideViewport(media.matches);
+    media.addEventListener('change', updateViewport);
+    return () => media.removeEventListener('change', updateViewport);
+  }, []);
+
   const toggleNavigation = () => {
-    if (window.matchMedia('(min-width: 1024px)').matches) {
-      setDesktopSidebarOpen((open) => !open);
-    } else {
-      setDrawer(true);
-    }
+    if (wideViewport) setDesktopSidebarOpen((open) => !open);
+    else setDrawer(true);
   };
 
   const page = (() => {
     switch (canAccessView(role, path, permissions) ? path : 'dashboard') {
       case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onOpenBill={setEditBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} />;
-      case 'inventory': return <Inventory user={user} showToast={showToast} canEdit={canEditInventory(role, permissions)} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} initialBarcode={inventoryBarcode} />;
+      case 'inventory': return <Inventory user={user} storeType={userData?.storeType} showToast={showToast} canEdit={canEditInventory(role, permissions)} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} initialBarcode={inventoryBarcode} />;
       case 'customers': return <Customers user={user} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} canManageBills={canManageBills(role, permissions)} />;
       case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
       case 'supplierLedger': return <SupplierLedger user={user} supplier={activeSupplier} onBack={() => go('suppliers')} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
@@ -184,9 +193,9 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
       )}
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="tenant-header shrink-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
+        <header className="tenant-header shrink-0 flex flex-nowrap items-center justify-between gap-2 px-3 sm:px-4 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <button type="button" onClick={toggleNavigation} className="p-2 -ml-2 rounded-lg text-slate-300 hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky" aria-label="Toggle navigation menu" aria-expanded={window.matchMedia('(min-width: 1024px)').matches ? desktopSidebarOpen : drawer}>
+            <button type="button" onClick={toggleNavigation} className="p-2 -ml-2 rounded-lg text-slate-300 hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky" aria-label="Toggle navigation menu" aria-expanded={wideViewport ? desktopSidebarOpen : drawer}>
               <Menu size={22} aria-hidden="true" />
             </button>
             <div className="lg:hidden"><BrandMark size="sm" /></div>
@@ -195,7 +204,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
               <div className="text-xs text-slate-500 truncate">{storeName}</div>
             </div>
           </div>
-          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+          <div className="ml-auto flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1.5 sm:gap-2">
             {nativeApp && showViewToggle && (
               <div className="view-mode-toggle view-mode-toggle-tenant no-print">
                 <button className="view-mode-toggle-action" type="button" onClick={onSwitchSiteView}
@@ -211,7 +220,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
               {online ? <Wifi size={13} /> : <WifiOff size={13} />} {online ? 'Online' : 'Offline'}
             </span>
             <span className="hidden sm:inline-flex rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-slate-300">{ROLE_LABELS[role] || ROLE_LABELS.worker}</span>
-            {role === 'owner' && <button onClick={() => go('plans')} className={cn('text-xs font-semibold px-2.5 py-1 rounded-full border',
+            {role === 'owner' && <button onClick={() => go('plans')} className={cn('max-w-[5.25rem] truncate whitespace-nowrap text-xs font-semibold px-2 py-1 rounded-full border sm:max-w-none sm:px-2.5',
               isUrgent || timeLeft.isExpired ? 'text-red-300 border-red-500/40 bg-red-500/10' : 'text-slate-300 border-white/10 bg-white/[0.04]')}>
               {timeLeft.isExpired ? 'Plan expired' : `${plan.replace('7 Days Free Trial', 'Trial')} · ${timeLeft.days}d`}
             </button>}
