@@ -38,6 +38,10 @@ const COLS = {
   dis: { label: 'Dis%', align: 'center', w: 34, get: (l) => editValue(l, 'disPercent', toNumber(l.disPercent) || '', 'number') },
   gst: { label: 'GST%', align: 'center', w: 36, get: (l) => editValue(l, 'gstPercent', toNumber(l.gstPercent), 'number') },
   taxable: { label: 'Taxable', align: 'right', w: 64, get: (l) => fmt(l.calc.taxable) },
+  serial: { label: 'Serial / IMEI', align: 'left', w: 90, get: (l) => editValue(l, 'serialNumber', l.serialNumber) },
+  warranty: { label: 'Warranty', align: 'center', w: 60, get: (l) => editValue(l, 'warranty', l.warranty) },
+  size: { label: 'Size', align: 'center', w: 44, get: (l) => editValue(l, 'size', l.size) },
+  color: { label: 'Color', align: 'left', w: 54, get: (l) => editValue(l, 'color', l.color) },
   amount: { label: 'Amount', align: 'right', w: 70, get: (l) => <span className="font-semibold text-gray-900">{fmt(l.calc.total)}</span> },
 };
 

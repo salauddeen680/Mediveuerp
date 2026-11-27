@@ -1,8 +1,8 @@
 import {
   ClassicTemplate, PharmaTemplate, ModernTemplate, CorporateTemplate, ElegantTemplate,
-  MinimalTemplate, ServiceTemplate, ChallanTemplate,
+  MinimalTemplate, ServiceTemplate, ChallanTemplate, TallyTemplate, ElectronicsTemplate, GarmentsTemplate,
 } from './A4Templates';
-import { CompactTemplate, Thermal80Template, Thermal58Template } from './CompactTemplates';
+import { CompactTemplate, Thermal80Template, Thermal58Template, KiranaTemplate, HalfA5Template } from './CompactTemplates';
 import { PAPER } from './shared';
 
 export const TEMPLATES = [
@@ -16,11 +16,11 @@ export const TEMPLATES = [
   { id: 'compact', name: 'Pharma Retail Counter', desc: 'Compact patient, doctor, batch and expiry bill', paper: 'A5', width: PAPER.a5, Component: CompactTemplate },
   { id: 'thermal80', name: 'Thermal POS 80mm', desc: 'High-contrast receipt for counter printers', paper: '80mm', width: PAPER.t80, Component: Thermal80Template },
   { id: 'thermal58', name: 'Thermal Mini 58mm', desc: 'Compact Bluetooth printer slip', paper: '58mm', width: PAPER.t58, Component: Thermal58Template },
-  { id: 'tally', name: 'Tally Classic B2B', desc: 'Traditional bordered accounting ledger', paper: 'A4', width: PAPER.a4, Component: ClassicTemplate },
-  { id: 'half-a5', name: 'Compact Half-A5', desc: 'Paper-saving half-page invoice layout', paper: 'A5', width: PAPER.a5, Component: CompactTemplate },
-  { id: 'kirana', name: 'Kirana & Supermarket Pro', desc: 'Retail receipt with MRP savings summary', paper: 'A5', width: PAPER.a5, Component: CompactTemplate },
-  { id: 'electronics', name: 'Electronics & Mobile', desc: 'Business invoice for devices and accessories', paper: 'A4', width: PAPER.a4, Component: CorporateTemplate },
-  { id: 'garments', name: 'Garments & Footwear', desc: 'Flexible retail invoice for sizes and discounts', paper: 'A4', width: PAPER.a4, Component: ModernTemplate },
+  { id: 'tally', name: 'Tally Classic B2B', desc: 'Traditional bordered accounting ledger', paper: 'A4', width: PAPER.a4, Component: TallyTemplate },
+  { id: 'half-a5', name: 'Compact Half-A5', desc: 'Paper-saving half-page invoice layout', paper: 'A5', width: PAPER.a5, Component: HalfA5Template },
+  { id: 'kirana', name: 'Kirana & Supermarket Pro', desc: 'Retail receipt with MRP savings summary', paper: 'A5', width: PAPER.a5, Component: KiranaTemplate },
+  { id: 'electronics', name: 'Electronics & Mobile', desc: 'Business invoice for devices and accessories', paper: 'A4', width: PAPER.a4, Component: ElectronicsTemplate },
+  { id: 'garments', name: 'Garments & Footwear', desc: 'Flexible retail invoice for sizes and discounts', paper: 'A4', width: PAPER.a4, Component: GarmentsTemplate },
 ];
 
 export const ACCENTS = ['#1e5bd6', '#0f9d58', '#0e7490', '#b91c1c', '#7c3aed', '#c2410c', '#111827'];

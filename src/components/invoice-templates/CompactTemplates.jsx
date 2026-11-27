@@ -97,3 +97,45 @@ function ThermalReceipt({ doc, width, fontSize }) {
 
 export const Thermal80Template = ({ doc }) => <ThermalReceipt doc={doc} width={PAPER.t80} fontSize={11} />;
 export const Thermal58Template = ({ doc }) => <ThermalReceipt doc={doc} width={PAPER.t58} fontSize={9.5} />;
+
+export function KiranaTemplate({ doc }) {
+  const { store, buyer, invoice, items, totals, options } = doc;
+  const accent = '#168047';
+  const lines = visibleLines(items);
+  const savings = lines.reduce((sum, line) => sum + Math.max(0, toNumber(line.mrp) - toNumber(line.rate)) * line.calc.qty, 0);
+  return (
+    <Paper width={PAPER.a5} className="p-5">
+      <div className="rounded-xl p-4 text-white" style={{ background: `linear-gradient(135deg, ${accent}, #064e3b)` }}>
+        <div className="text-xl font-black"><InlineField value={store.storeName} onChange={doc.onEdit ? (value) => doc.onEdit('store', 'storeName', value) : undefined} label="Store name" optional placeholder="Market / Supermarket" /></div>
+        <StoreLines store={store} light onEdit={doc.onEdit} />
+        <div className="mt-3 flex items-center justify-between gap-2"><span className="text-xs font-bold tracking-widest">{<InlineSelect value={invoice.docType} options={DOCUMENT_TYPES.map(({ id, label }) => ({ value: id, label }))} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'docType', value) : undefined} label="Document type" />}</span><span className="text-xs">#{invoice.invoiceNumber}</span></div>
+      </div>
+      <div className="my-3 grid grid-cols-2 gap-3"><BuyerBlock buyer={buyer} title="Customer" accent={accent} onEdit={doc.onEdit} /><MetaGrid invoice={invoice} onEdit={doc.onEdit} /></div>
+      <ItemsTable lines={lines} accent={accent} variant="striped" fontSize={9} columns={['sn', 'desc', 'unit', 'qty', 'mrp', 'rate', 'amount']} />
+      <div className="mt-3 rounded-xl bg-emerald-50 p-3">
+        {savings > 0 && <div className="mb-2 text-center text-xs font-bold text-emerald-800">You saved ₹{fmt(savings)} vs MRP</div>}
+        <TotalsBox totals={totals} taxMode={options.taxMode} accent={accent} onEdit={doc.onEdit} />
+      </div>
+      {options.showPaymentDetails !== false && <div className="mt-3 flex justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={invoice.invoiceNumber} /></div>}
+      <div className="mt-3 text-center text-xs font-semibold text-emerald-900">Thank you for shopping with us</div>
+    </Paper>
+  );
+}
+
+export function HalfA5Template({ doc }) {
+  const { store, buyer, invoice, items, totals, options } = doc;
+  const accent = options.accent;
+  return (
+    <Paper width={PAPER.a5} className="p-4">
+      <div className="flex items-start justify-between gap-3 border-b-2 pb-3" style={{ borderColor: accent }}>
+        <div><div className="text-lg font-extrabold" style={{ color: accent }}><InlineField value={store.storeName} onChange={doc.onEdit ? (value) => doc.onEdit('store', 'storeName', value) : undefined} label="Store name" optional placeholder="Your Store" /></div><StoreLines store={store} onEdit={doc.onEdit} /></div>
+        <div className="text-right text-[10px]"><div className="font-bold uppercase">{<InlineSelect value={invoice.docType} options={DOCUMENT_TYPES.map(({ id, label }) => ({ value: id, label }))} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'docType', value) : undefined} label="Document type" />}</div><div>#{invoice.invoiceNumber}</div><InlineField value={invoice.date} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'date', value) : undefined} label="Invoice date" type="date" /></div>
+      </div>
+      <div className="grid grid-cols-2 gap-3 my-3"><BuyerBlock buyer={buyer} title="Billed To" accent={accent} onEdit={doc.onEdit} /><MetaGrid invoice={invoice} onEdit={doc.onEdit} /></div>
+      <ItemsTable lines={visibleLines(items)} accent={accent} variant="grid" fontSize={8.5} columns={['sn', 'desc', 'qty', 'rate', 'dis', 'amount']} />
+      <div className="mt-3 rounded-lg border p-3" style={{ borderColor: accent }}><TotalsBox totals={totals} taxMode={options.taxMode} accent={accent} onEdit={doc.onEdit} /></div>
+      {options.showPaymentDetails !== false && <div className="mt-2 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /></div>}
+      <div className="mt-3 text-center text-[9px] text-gray-500">Printed on half-page stock • MEDIVEU ERP</div>
+    </Paper>
+  );
+}
