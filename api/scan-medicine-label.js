@@ -30,7 +30,7 @@ export default async function handler(req, res) {
     });
     await recordStoreUsage(uid, 'labelScans');
     return respond(res, 200, {
-      name: String(parsed.name || '').slice(0, 160), manufacturer: String(parsed.manufacturer || '').slice(0, 160), barcode: String(parsed.barcode || '').replace(/\D/g, '').slice(0, 32),
+      name: String(parsed.name || parsed.productName || parsed.medicineName || '').trim().slice(0, 160), manufacturer: String(parsed.manufacturer || parsed.company || '').trim().slice(0, 160), barcode: String(parsed.barcode || parsed.gtin || parsed.ean || parsed.upc || '').replace(/\s/g, '').slice(0, 32),
       packSize: String(parsed.packSize || '').slice(0, 80), composition: String(parsed.composition || '').slice(0, 300), mrp: Number(parsed.mrp) || 0,
       batch: String(parsed.batch || '').slice(0, 80), mfgDate: String(parsed.mfgDate || '').slice(0, 10), expiryDate: String(parsed.expiryDate || '').slice(0, 10), hsn: String(parsed.hsn || '').slice(0, 32),
     });

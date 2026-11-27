@@ -172,6 +172,7 @@ function AuthenticatedApp() {
           context = await setupStoreForUser(user, {
             invitationCode: registration.invitationCode || '',
             storeName: registration.storeName || '',
+            storeType: registration.storeType || 'pharmacy',
             phone: registration.phone || '',
           });
           if (context?.storeId) {
@@ -289,6 +290,7 @@ function AuthenticatedApp() {
       ...(userDoc || {}),
       ...(storeData || {}),
       storeId: userDoc?.storeId || storeData?.storeId || null,
+      storeType: storeData?.storeType === 'retail' ? 'retail' : 'pharmacy',
       role: membership?.role || userDoc?.role || 'worker',
       permissions: membership?.permissions || {},
       email: userDoc?.email || user?.email || '',

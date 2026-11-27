@@ -14,6 +14,9 @@ const schema = {
         type: 'OBJECT',
         properties: {
           name: { type: 'STRING' },
+          sku: { type: 'STRING' },
+          category: { type: 'STRING' },
+          unit: { type: 'STRING' },
           manufacturer: { type: 'STRING' },
           composition: { type: 'STRING' },
           batch: { type: 'STRING' },
@@ -27,7 +30,7 @@ const schema = {
           hsn: { type: 'STRING' },
           lineTotal: { type: 'NUMBER' },
         },
-        required: ['name', 'manufacturer', 'composition', 'batch', 'expiry', 'qty', 'freeQty', 'ptr', 'mrp', 'discountPercent', 'gstPercent', 'hsn', 'lineTotal'],
+        required: ['name', 'sku', 'category', 'unit', 'manufacturer', 'composition', 'batch', 'expiry', 'qty', 'freeQty', 'ptr', 'mrp', 'discountPercent', 'gstPercent', 'hsn', 'lineTotal'],
       },
     },
   },
@@ -52,7 +55,7 @@ export default async function handler(req, res) {
     const parsed = await generateGeminiJson({
       apiKey: process.env.GEMINI_API_KEY,
       contents: [{ role: 'user', parts: [
-        { text: `${hasTextPayload ? 'Extract supplier details and all medicine line items from this distributor spreadsheet text.' : 'Extract supplier details and every line item from this pharmacy distributor invoice.'}${fileName ? ` File: ${String(fileName).slice(0, 100)}.` : ''} Return every visible field including manufacturer/company, salt/composition, HSN, batch, expiry, quantities, free quantities, PTR, MRP, discount, GST and line totals. Return numbers as numbers, use empty strings or zero when unreadable, normalize dates to YYYY-MM-DD when possible, and do not infer values that are not printed. Spreadsheet cells are tab-separated rows:\n${hasTextPayload ? textData : ''}` },
+        { text: `${hasTextPayload ? 'Extract supplier details and all medicine line items from this distributor spreadsheet text.' : 'Extract supplier details and every line item from this supplier invoice.'}${fileName ? ` File: ${String(fileName).slice(0, 100)}.` : ''} Return every visible field including product name, SKU/product code, category, unit, manufacturer/company, composition, HSN, batch, expiry, quantities, free quantities, purchase rate, MRP, discount, GST and line totals. Return numbers as numbers, use empty strings or zero when unreadable, normalize dates to YYYY-MM-DD when possible, and do not infer values that are not printed. Spreadsheet cells are tab-separated rows:\n${hasTextPayload ? textData : ''}` },
         ...(hasImagePayload ? [{ inlineData: { mimeType, data: fileData } }] : []),
       ] }],
       schema,
@@ -66,7 +69,8 @@ export default async function handler(req, res) {
       invoiceNumber: String(parsed.invoiceNumber || '').slice(0, 100),
       invoiceDate: String(parsed.invoiceDate || '').slice(0, 20),
       items: parsed.items.slice(0, 450).map((item) => ({
-        name: String(item.name || '').slice(0, 160), manufacturer: String(item.manufacturer || '').slice(0, 160), composition: String(item.composition || '').slice(0, 300),
+        name: String(item.name || '').slice(0, 160), sku: String(item.sku || '').slice(0, 80), category: String(item.category || '').slice(0, 100), unit: String(item.unit || '').slice(0, 40),
+        manufacturer: String(item.manufacturer || '').slice(0, 160), composition: String(item.composition || '').slice(0, 300),
         batch: String(item.batch || '').slice(0, 80), expiry: String(item.expiry || '').slice(0, 20),
         qty: Number(item.qty) || 0, freeQty: Number(item.freeQty) || 0, ptr: Number(item.ptr) || 0, mrp: Number(item.mrp) || 0,
         discountPercent: Number(item.discountPercent) || 0, gstPercent: Number(item.gstPercent) || 0, hsn: String(item.hsn || '').slice(0, 32), lineTotal: Number(item.lineTotal) || 0,
