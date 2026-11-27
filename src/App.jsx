@@ -86,6 +86,7 @@ function AuthenticatedApp() {
       ? `width=1024, ${zoomOptions}`
       : `width=device-width, ${zoomOptions}`;
     document.documentElement.classList.toggle('site-view-desktop', siteView === 'desktop');
+    document.documentElement.classList.toggle('native-platform', Capacitor.isNativePlatform());
     sessionStore.setItem('mediveu-site-view', siteView);
   }, [siteView]);
 

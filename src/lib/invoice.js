@@ -45,9 +45,9 @@ export function calcTotals(items, { taxMode = 'intra', extraDiscount = 0, roundO
     gross += line.gross;
     discount += line.discount;
     taxableValue += line.taxable;
-    gstTotal += line.gst;
+    gstTotal += taxMode === 'none' ? 0 : line.gst;
     totalQty += line.qty;
-    const key = toNumber(item.gstPercent);
+    const key = taxMode === 'none' ? 0 : toNumber(item.gstPercent);
     if (!slabs[key]) slabs[key] = { rate: key, taxable: 0, gst: 0 };
     slabs[key].taxable += line.taxable;
     slabs[key].gst += line.gst;
@@ -57,16 +57,18 @@ export function calcTotals(items, { taxMode = 'intra', extraDiscount = 0, roundO
   const beforeRound = taxableValue + gstTotal - extra;
   const grandTotal = roundOff ? Math.round(beforeRound) : beforeRound;
   const isInter = taxMode === 'inter';
+  const isNoTax = taxMode === 'none';
+  const effectiveGst = isNoTax ? 0 : gstTotal;
 
   return {
     gross,
     discount,
     extraDiscount: extra,
     taxableValue,
-    gstTotal,
-    cgst: isInter ? 0 : gstTotal / 2,
-    sgst: isInter ? 0 : gstTotal / 2,
-    igst: isInter ? gstTotal : 0,
+    gstTotal: effectiveGst,
+    cgst: isInter || isNoTax ? 0 : effectiveGst / 2,
+    sgst: isInter || isNoTax ? 0 : effectiveGst / 2,
+    igst: isInter ? effectiveGst : 0,
     totalQty,
     roundOff: grandTotal - beforeRound,
     grandTotal,
@@ -111,9 +113,11 @@ export const DOCUMENT_TYPES = [
   { id: 'tax-invoice', label: 'Tax Invoice' },
   { id: 'bill-of-supply', label: 'Bill of Supply' },
   { id: 'cash-memo', label: 'Cash Memo' },
+  { id: 'retail-bill', label: 'Retail Bill' },
   { id: 'estimate', label: 'Estimate / Quotation' },
   { id: 'proforma', label: 'Proforma Invoice' },
   { id: 'delivery-challan', label: 'Delivery Challan' },
+  { id: 'credit-note', label: 'Credit Note' },
 ];
 
 export const documentLabel = (id) => DOCUMENT_TYPES.find((d) => d.id === id)?.label || 'Tax Invoice';

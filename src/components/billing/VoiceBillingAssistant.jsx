@@ -15,9 +15,17 @@ export default function VoiceBillingAssistant({ inventory, onApply }) {
   const recognitionRef = useRef(null);
   const nativeListenerRef = useRef(null);
   const nativeStateListenerRef = useRef(null);
+  const appliedTranscriptRef = useRef('');
   const Recognition = typeof window !== 'undefined' ? speechApi() : null;
   const isNative = Capacitor.isNativePlatform();
   const parsed = parseVoiceDraft(transcript, inventory);
+
+  useEffect(() => {
+    if (!listening || !transcript || transcript === appliedTranscriptRef.current || !parsed.matchedItems.length) return;
+    appliedTranscriptRef.current = transcript;
+    onApply(parsed);
+    setMessage('Matched items are appearing in the invoice. Review quantities and prices before saving.');
+  }, [listening, transcript]);
 
   useEffect(() => () => {
     recognitionRef.current?.stop();
@@ -41,6 +49,7 @@ export default function VoiceBillingAssistant({ inventory, onApply }) {
       return;
     }
 
+    appliedTranscriptRef.current = transcript;
     if (isNative) {
       try {
         const permission = await SpeechRecognition.requestPermissions();
@@ -113,7 +122,7 @@ export default function VoiceBillingAssistant({ inventory, onApply }) {
           <div className="w-11 h-11 rounded-2xl bg-brand-sky/10 border border-brand-sky/20 text-brand-sky flex items-center justify-center shrink-0"><Mic size={20} /></div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-bold text-white">Voice bill assistant</h2>
+              <h2 className="font-bold text-white">Speak a Bill</h2>
               <span className="text-[10px] rounded-full border border-brand-sky/25 px-2 py-0.5 text-brand-sky font-semibold">REVIEW BEFORE SAVE</span>
             </div>
             <p className="text-xs text-slate-400 mt-1">Speak in Hindi or English. We&apos;ll prepare an editable draft; nothing is saved until you check and save it.</p>

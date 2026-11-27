@@ -9,7 +9,7 @@ import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
 import InvoicePreview from '../invoice-templates/InvoicePreview';
 import { getTemplate, ACCENTS } from '../invoice-templates';
-import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, DOCUMENT_TYPES, documentLabel } from '../../lib/invoice';
+import { calcLine, calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, DOCUMENT_TYPES, documentLabel } from '../../lib/invoice';
 import { formatMoney, todayISO, toNumber } from '../../lib/format';
 import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
@@ -59,14 +59,17 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     notes: '',
   }));
   const [buyer, setBuyer] = useState(blankBuyer);
+  const [storeOverrides, setStoreOverrides] = useState({});
   const [items, setItems] = useState(() => [emptyItem()]);
   const [extraDiscount, setExtraDiscount] = useState('');
+  const [additionalCharge, setAdditionalCharge] = useState('');
+  const [amountReceived, setAmountReceived] = useState('');
+  const [showPaymentDetails, setShowPaymentDetails] = useState(true);
   const [billEvents, setBillEvents] = useState([]);
-  const [mobileTab, setMobileTab] = useState('edit');
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewZoom, setPreviewZoom] = useState(1);
   const [shareData, setShareData] = useState(null);
-  const [billingMode, setBillingMode] = useState('manual');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState('');
   const paperRef = useRef(null);
@@ -86,10 +89,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setAccent(editBill.options?.accent || ACCENTS[0]);
     setTaxMode(editBill.options?.taxMode || 'intra');
     setExtraDiscount(editBill.options?.extraDiscount || '');
+    setAdditionalCharge(editBill.options?.additionalCharge || '');
+    setAmountReceived(editBill.options?.amountReceived || '');
+    setShowPaymentDetails(editBill.options?.showPaymentDetails !== false);
     const inv = editBill.invoiceDetails || {};
     setInvoice((prev) => ({ ...prev, ...inv, date: inv.date || inv.invoiceDate || prev.date }));
     const b = editBill.buyerDetails || {};
     setBuyer({ ...blankBuyer(), ...b, stateName: b.stateName || b.state || '' });
+    setStoreOverrides(editBill.storeDetails || {});
     setItems(editBill.items?.length ? editBill.items.map((i) => ({ ...emptyItem(), ...i, batch: i.batch || i.code || '' })) : [emptyItem()]);
     numberTouched.current = true;
   }, [editBill]);
@@ -109,17 +116,41 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setInvoice((prev) => ({ ...prev, invoiceNumber: nextInvoiceNumber(bills, prefix) }));
   }, [bills, prefix, savedId]);
 
-  const totals = useMemo(() => calcTotals(items, { taxMode, extraDiscount }), [items, taxMode, extraDiscount]);
+  const totals = useMemo(() => {
+    const computed = calcTotals(items, { taxMode, extraDiscount });
+    const charge = toNumber(additionalCharge);
+    const due = Math.max(0, Math.round(computed.grandTotal + charge));
+    return { ...computed, additionalCharge: charge, amountReceived: toNumber(amountReceived), grandTotal: due, balanceDue: Math.max(0, due - toNumber(amountReceived)) };
+  }, [items, taxMode, extraDiscount, additionalCharge, amountReceived]);
   const template = getTemplate(templateId);
 
+  const editInvoiceDocument = (section, key, value) => {
+    if (section === 'invoice') {
+      if (key === 'invoiceNumber') numberTouched.current = true;
+      if (key === 'taxMode') { changeTaxMode(value); return; }
+      setInvoice((current) => ({ ...current, [key]: value }));
+    } else if (section === 'buyer') {
+      setBuyer((current) => ({ ...current, [key]: value }));
+    } else if (section === 'store') {
+      setStoreOverrides((current) => ({ ...current, [key]: value }));
+    } else if (section === 'options') {
+      if (key === 'extraDiscount') setExtraDiscount(value);
+      if (key === 'additionalCharge') setAdditionalCharge(value);
+      if (key === 'amountReceived') setAmountReceived(value);
+    } else if (section === 'item') {
+      setItems((current) => current.map((item, index) => index === key.index ? { ...item, [key.field]: value } : item));
+    }
+  };
+
   const docData = useMemo(() => ({
-    store: general,
+    store: { ...general, ...storeOverrides },
     buyer,
     invoice,
-    items,
+    items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined })),
     totals,
-    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount) },
-  }), [general, buyer, invoice, items, totals, accent, taxMode, extraDiscount]);
+    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
+    onEdit: canWrite ? editInvoiceDocument : undefined,
+  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, canWrite]);
 
   const sampleDoc = useMemo(() => ({
     store: { storeName: general.storeName || 'Your Medical Store', address: general.address || 'Main Market, City', phone: general.phone || '98XXXXXX10', gstin: general.gstin || '07ABCDE1234F1Z5', dlNumber: general.dlNumber || '20B/21B-1234' },
@@ -134,6 +165,28 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const setInvoiceField = (key) => (e) => {
     if (key === 'invoiceNumber') numberTouched.current = true;
     setInvoice((i) => ({ ...i, [key]: e.target.value }));
+  };
+  const changeTemplate = (id) => {
+    setTemplateId(id);
+    if (id === 'minimal') {
+      setTaxMode('none');
+      setInvoice((current) => ({ ...current, docType: 'cash-memo' }));
+    } else if (id === 'service') {
+      setInvoice((current) => ({ ...current, docType: 'estimate' }));
+    } else if (['thermal80', 'thermal58', 'kirana'].includes(id)) {
+      setTaxMode('none');
+      setInvoice((current) => ({ ...current, docType: 'retail-bill' }));
+    } else {
+      setTaxMode('intra');
+      setInvoice((current) => ({ ...current, docType: 'tax-invoice' }));
+    }
+  };
+  const changeTaxMode = (mode) => {
+    setTaxMode(mode);
+    setInvoice((current) => ({
+      ...current,
+      docType: mode === 'none' && current.docType === 'tax-invoice' ? 'bill-of-supply' : mode !== 'none' && current.docType === 'bill-of-supply' ? 'tax-invoice' : current.docType,
+    }));
   };
 
   const pickCustomer = (name) => {
@@ -165,16 +218,27 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       gstPercent: item.gstPercent ?? 12,
       qty: quantity,
     }));
-    setItems((current) => [...current.filter((item) => item.description || toNumber(item.rate)), ...preparedItems]);
-    setBillingMode('manual');
+    setItems((current) => {
+      const next = [...current.filter((item) => item.description || toNumber(item.rate))];
+      preparedItems.forEach((prepared) => {
+        const existingIndex = next.findIndex((item) => item.inventoryId && item.inventoryId === prepared.inventoryId);
+        if (existingIndex >= 0) next[existingIndex] = { ...next[existingIndex], ...prepared };
+        else next.push(prepared);
+      });
+      return next;
+    });
   };
 
   const resetBill = useCallback(() => {
     setSavedId(null);
     numberTouched.current = false;
     setBuyer(blankBuyer());
+    setStoreOverrides({});
     setItems([emptyItem()]);
     setExtraDiscount('');
+    setAdditionalCharge('');
+    setAmountReceived('');
+    setShowPaymentDetails(true);
     setInvoice((prev) => ({
       ...prev,
       invoiceNumber: navigator.onLine
@@ -185,7 +249,6 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       notes: '',
     }));
     onClearEdit?.();
-    setMobileTab('edit');
   }, [bills, prefix, onClearEdit, user?.storeId]);
 
   const fail = (err) => {
@@ -251,12 +314,13 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const billPayload = {
       invoiceDetails: invoice,
       buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
+      storeDetails: { ...general, ...storeOverrides },
       customerId,
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
-      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount) },
-      paymentStatus: isCredit ? 'Unpaid' : 'Paid',
+      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
+      paymentStatus: isCredit || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'final',
       createdBy: existing?.createdBy || uid,
       createdByUid: existing?.createdByUid || uid,
@@ -358,7 +422,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       showToast(existing ? 'Invoice updated' : 'Invoice saved');
     }
     return billRef.id;
-  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit]);
+  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides, showPaymentDetails]);
 
   const handleSaveDraft = async () => {
     if (!user || locked || !canWrite) return;
@@ -380,12 +444,13 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const draftData = {
       invoiceDetails: invoice,
       buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
+      storeDetails: { ...general, ...storeOverrides },
       customerId,
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
-      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount) },
-      paymentStatus: invoice.paymentMode === 'Credit' ? 'Unpaid' : 'Paid',
+      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
+      paymentStatus: invoice.paymentMode === 'Credit' || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'draft',
       createdBy: savedBill?.createdBy || user.uid,
       createdByUid: savedBill?.createdByUid || user.uid,
@@ -419,7 +484,6 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const fileName = `${invoice.invoiceNumber}-${(buyer.name || 'cash').replace(/\W+/g, '_')}`;
 
   const handlePrint = useCallback(() => {
-    setMobileTab('preview');
     requestAnimationFrame(() => printInvoice(template.paper));
   }, [template.paper]);
 
@@ -438,7 +502,29 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const handleShare = async () => {
     if (!paperRef.current) return;
     setBusy('share');
-    const text = `${documentLabel(invoice.docType)} ${invoice.invoiceNumber} from ${general.storeName || 'our store'}\nAmount: ${formatMoney(totals.grandTotal)}\nDate: ${invoice.date}\nThank you for your business!`;
+    const lines = items.filter((item) => item.description && toNumber(item.qty) > 0);
+    const savings = lines.reduce((sum, item) => sum + Math.max(0, toNumber(item.mrp) - toNumber(item.rate)) * toNumber(item.qty), 0);
+    const textLines = [
+      `*${documentLabel(invoice.docType).toUpperCase()}*`,
+      `*${general.storeName || 'Our store'}*`,
+      `Bill: ${invoice.invoiceNumber}  |  Date: ${invoice.date}`,
+      buyer.name && `Customer: ${buyer.name}`,
+      buyer.phone && `Phone: ${buyer.phone}`,
+      '',
+      ...lines.map((item, index) => `${index + 1}. ${item.description} × ${item.qty}${item.free ? ` (+${item.free} free)` : ''} — ${formatMoney(taxMode === 'none' ? calcLine({ ...item, gstPercent: 0 }).total : calcLine(item).total)}${item.batch || item.expiry ? `\n   ${[item.batch && `Batch ${item.batch}`, item.expiry && `Exp ${item.expiry}`].filter(Boolean).join(' · ')}` : ''}`),
+      '',
+      ...(invoice.docType === 'tax-invoice' || totals.gstTotal > 0 ? [`Taxable: ${formatMoney(totals.taxableValue)}`, ...(taxMode === 'inter' ? [`IGST: ${formatMoney(totals.igst)}`] : [`CGST: ${formatMoney(totals.cgst)}`, `SGST: ${formatMoney(totals.sgst)}`])] : []),
+      toNumber(extraDiscount) > 0 && `Discount: −${formatMoney(extraDiscount)}`,
+      totals.additionalCharge > 0 && `Delivery / Packing Charges: ${formatMoney(totals.additionalCharge)}`,
+      `*GRAND TOTAL: ${formatMoney(totals.grandTotal)}*`,
+      toNumber(amountReceived) > 0 && `Amount Received: ${formatMoney(amountReceived)}`,
+      toNumber(amountReceived) > 0 && `Balance Due (Udhaar): ${formatMoney(totals.balanceDue)}`,
+      ['kirana', 'compact'].includes(templateId) && savings > 0 && `You saved vs MRP: ${formatMoney(savings)}`,
+      invoice.paymentMode && `Payment: ${invoice.paymentMode}`,
+      '',
+      'Thank you for your business!',
+    ].filter((line) => line !== false && line !== null && line !== undefined);
+    const text = textLines.join('\\n');
     try {
       await shareInvoice(paperRef.current, fileName, { text, onFallback: setShareData });
     } catch (error) {
@@ -487,6 +573,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
             <FileText size={16} /> My bills ({myBills.length})
           </Button>}
           <Button variant="secondary" onClick={() => setPickerOpen(true)}><LayoutTemplate size={16} /> {template.name}</Button>
+          <Button variant="secondary" onClick={() => setVoiceOpen((open) => !open)} aria-expanded={voiceOpen}><Mic size={16} /> Speak a Bill</Button>
           <Button variant="secondary" onClick={resetBill}><FilePlus2 size={16} /> New</Button>
           {canWrite && <Button variant="secondary" onClick={handleSaveDraft} disabled={Boolean(savedId && savedBill?.status !== 'draft')}><Save size={16} /> Save draft</Button>}
           {canWrite && <Button onClick={handleSave}><Save size={16} /> {savedId ? 'Complete / Update' : 'Complete sale'}</Button>}
@@ -525,28 +612,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         </ol>
       </details>}
 
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-ink-900 border border-white/10 mb-4 no-print" role="group" aria-label="Billing method">
-        {[['manual', 'Type a bill', PenLine], ['voice', 'Speak a bill', Mic]].map(([id, label, Icon]) => (
-          <button key={id} type="button" aria-pressed={billingMode === id} onClick={() => setBillingMode(id)}
-            className={cn('flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold transition', billingMode === id ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-white')}>
-            <Icon size={16} /> {label}
-          </button>
-        ))}
-      </div>
+      {voiceOpen && <div className="mb-4 no-print"><VoiceBillingAssistant inventory={inventory} onApply={applyVoiceDraft} /></div>}
 
-      {billingMode === 'voice' && <div className="mb-4 no-print"><VoiceBillingAssistant inventory={inventory} onApply={applyVoiceDraft} /></div>}
-
-      <div className="xl:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-ink-900 border border-white/10 mb-4 no-print" role="tablist" aria-label="Bill editor and preview">
-        {[['edit', 'Edit', PencilLine], ['preview', 'Preview', Eye]].map(([id, label, Icon]) => (
-          <button key={id} role="tab" aria-selected={mobileTab === id} onClick={() => setMobileTab(id)}
-            className={cn('flex items-center justify-center gap-2 py-2 rounded-lg text-sm font-semibold', mobileTab === id ? 'bg-white/10 text-white' : 'text-slate-400')}>
-            <Icon size={15} /> {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid min-w-0 grid-cols-1 gap-5 items-start xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-        <fieldset disabled={!canWrite} aria-label="Invoice editor" className={cn('min-w-0 space-y-4 no-print', mobileTab !== 'edit' && 'hidden xl:block')}>
+      <div className="flex min-w-0 flex-col gap-5">
+        <fieldset disabled={!canWrite} aria-label="Invoice editor" className="min-w-0 space-y-4 no-print">
           <Card className="p-4">
             <div className="grid min-w-0 grid-cols-2 gap-3 xl:grid-cols-4">
               <Field as="select" label="Document Type" value={invoice.docType} onChange={setInvoiceField('docType')} className="min-w-0">
@@ -554,9 +623,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
               </Field>
               <Field label="Invoice Number" value={invoice.invoiceNumber} onChange={setInvoiceField('invoiceNumber')} className="min-w-0" />
               <Field label="Date" type="date" value={invoice.date} onChange={setInvoiceField('date')} className="min-w-0" />
-              <Field as="select" label="Tax Type" value={taxMode} onChange={(e) => setTaxMode(e.target.value)} className="min-w-0">
+              <Field as="select" label="Tax Type" value={taxMode} onChange={(e) => changeTaxMode(e.target.value)} className="min-w-0">
                 <option value="intra">CGST + SGST</option>
-                <option value="inter">IGST (Inter-state)</option>
+                <option value="inter">IGST</option>
+                <option value="none">No Tax</option>
               </Field>
             </div>
           </Card>
@@ -600,23 +670,29 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
                 {PAYMENT_MODES.map((m) => <option key={m}>{m}</option>)}
               </Field>
               <Field label="Extra Discount (₹)" type="number" inputMode="decimal" min="0" value={extraDiscount} onChange={(e) => setExtraDiscount(e.target.value)} />
+              <Field label="Delivery / Packing Charges (₹) · optional" type="number" inputMode="decimal" min="0" value={additionalCharge} onChange={(e) => setAdditionalCharge(e.target.value)} />
+              <Field label="Amount Received (₹) · optional" type="number" inputMode="decimal" min="0" value={amountReceived} onChange={(e) => setAmountReceived(e.target.value)} />
               <Field label="Due Date" type="date" value={invoice.dueDate} onChange={setInvoiceField('dueDate')} />
               <Field label="Place of Supply" value={invoice.placeOfSupply} onChange={setInvoiceField('placeOfSupply')} />
               <Field as="textarea" rows={2} label="Notes" value={invoice.notes} onChange={setInvoiceField('notes')} className="col-span-2" />
             </div>
             <dl className="mt-4 pt-4 border-t border-white/10 grid grid-cols-2 gap-y-1.5 text-sm">
               <dt className="text-slate-400">Taxable</dt><dd className="text-right tabular">{formatMoney(totals.taxableValue)}</dd>
-              <dt className="text-slate-400">GST</dt><dd className="text-right tabular">{formatMoney(totals.gstTotal)}</dd>
+              {totals.cgst > 0 && <><dt className="text-slate-400">CGST</dt><dd className="text-right tabular">{formatMoney(totals.cgst)}</dd><dt className="text-slate-400">SGST</dt><dd className="text-right tabular">{formatMoney(totals.sgst)}</dd></>}
+              {totals.igst > 0 && <><dt className="text-slate-400">IGST</dt><dd className="text-right tabular">{formatMoney(totals.igst)}</dd></>}
+              {totals.additionalCharge > 0 && <><dt className="text-slate-400">Delivery / Packing</dt><dd className="text-right tabular">{formatMoney(totals.additionalCharge)}</dd></>}
+              {totals.amountReceived > 0 && <><dt className="text-slate-400">Received</dt><dd className="text-right tabular">{formatMoney(amountReceived)}</dd><dt className="text-slate-400">Balance Due / Udhaar</dt><dd className="text-right tabular">{formatMoney(totals.balanceDue)}</dd></>}
               <dt className="text-white font-bold text-base">Grand Total</dt><dd className="text-right font-extrabold text-base text-brand-green tabular">{formatMoney(totals.grandTotal)}</dd>
             </dl>
           </Card>
         </fieldset>
 
-        <div className={cn('min-w-0 xl:sticky xl:top-20', mobileTab !== 'preview' && 'hidden xl:block')}>
+        <div className="min-w-0">
           <div className="mb-3 flex flex-wrap gap-2 no-print">
             <Button variant="secondary" onClick={() => { setPreviewZoom(1); setPreviewModalOpen(true); }}><Maximize2 size={16} /> Expand preview</Button>
             <Button variant="secondary" onClick={handlePrint}><Printer size={16} /> Print</Button>
             <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> {busy === 'pdf' ? 'Preparing...' : 'PDF'}</Button>
+            <Button variant="secondary" onClick={() => setShowPaymentDetails((visible) => !visible)} aria-pressed={showPaymentDetails} disabled={!canWrite}>UPI / Bank {showPaymentDetails ? 'On' : 'Off'}</Button>
             <Button variant="secondary" onClick={handleShare} disabled={busy === 'share'}><Share2 size={16} /> {busy === 'share' ? 'Preparing...' : 'Share'}</Button>
           </div>
           <div className="min-w-0 rounded-2xl bg-slate-300/90 p-3 sm:p-5 xl:max-h-[calc(100dvh-9rem)] xl:overflow-y-auto">
@@ -625,7 +701,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         </div>
       </div>
 
-      {canWrite && <div className="billing-mobile-actions xl:hidden fixed inset-x-0 z-30 px-4 pb-2 no-print">
+      {canWrite && <div className="billing-mobile-actions fixed left-0 right-0 z-30 px-4 pb-2 no-print xl:hidden">
         <div className="flex items-center justify-between gap-3 rounded-2xl bg-ink-850/95 backdrop-blur border border-white/10 px-4 py-3 shadow-2xl">
           <div>
             <div className="text-[10px] uppercase text-slate-400">Total</div>
@@ -652,7 +728,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         </div>
       )}
 
-      <TemplatePicker isOpen={pickerOpen} onClose={() => setPickerOpen(false)} value={templateId} onChange={setTemplateId}
+      <TemplatePicker isOpen={pickerOpen} onClose={() => setPickerOpen(false)} value={templateId} onChange={changeTemplate}
         accent={accent} onAccentChange={setAccent} sampleDoc={sampleDoc} />
       <ShareSheet file={shareData?.file} fileName={shareData?.fileName} text={shareData?.text} onClose={() => setShareData(null)} showToast={showToast} />
     </div>
