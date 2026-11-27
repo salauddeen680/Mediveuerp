@@ -35,8 +35,8 @@ export default async function handler(req, res) {
       } else {
         const currentExpiry = storeSnap.get('subscriptionEndsAt')?.toMillis?.() || Number(storeSnap.get('subscriptionEndsAt')) || Date.now();
         const nextExpiry = new Date(Math.max(currentExpiry, Date.now()) + 7 * 86400000);
-        batch.set(storeRef, { subscriptionEndsAt: nextExpiry, status: 'Active' }, { merge: true });
-        batch.set(ownerRef, { subscriptionEndsAt: nextExpiry, status: 'Active' }, { merge: true });
+        batch.set(storeRef, { subscriptionEndsAt: nextExpiry, expiryDate: nextExpiry, status: 'Active' }, { merge: true });
+        batch.set(ownerRef, { subscriptionEndsAt: nextExpiry, expiryDate: nextExpiry, status: 'Active' }, { merge: true });
       }
       await batch.commit();
       if (action === 'extend') {

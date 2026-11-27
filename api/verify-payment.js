@@ -66,12 +66,18 @@ export default async function handler(req, res) {
       const priorDays = /year|2799/i.test(buyer.plan || '') ? 365 : /month|249/i.test(buyer.plan || '') ? 30 : 0;
       const previousEnd = prevEnd || (priorDays && prevStart ? prevStart + priorDays * 86400000 : 0);
       const subscriptionEndsAt = Math.max(now, previousEnd) + plan.days * 86400000;
+      const expiryDate = Timestamp.fromMillis(subscriptionEndsAt);
       transaction.set(paymentRef, { razorpayPaymentId: paymentId, planId, amount: plan.amount, status: 'captured', verifiedAt: FieldValue.serverTimestamp() });
       const profile = {
         plan: plan.name,
+        planName: plan.name,
+        planType: planId,
+        durationDays: plan.days,
+        price: plan.amount / 100,
         status: 'Active',
         createdAt: previousEnd > now ? buyer.createdAt : now,
-        subscriptionEndsAt: Timestamp.fromMillis(subscriptionEndsAt),
+        expiryDate,
+        subscriptionEndsAt: expiryDate,
         hasPaidSubscription: true,
         razorpayPaymentId: paymentId,
         updatedAt: FieldValue.serverTimestamp(),
@@ -115,10 +121,20 @@ export default async function handler(req, res) {
           const currentEnd = referrerEnd || (referrerPlanDays && referrerStart ? referrerStart + referrerPlanDays * 86400000 : 0);
           const rewardStart = Math.max(now, currentEnd);
           referralRewardDays = monthsToApply * 30;
+          const keepsExistingPlan = Boolean(referrer.plan && referrer.plan !== '7 Days Free Trial');
+          const rewardPlan = keepsExistingPlan ? referrer.plan : plans.monthly.name;
+          const rewardPlanType = keepsExistingPlan ? (referrer.planType || (/year|2799/i.test(rewardPlan) ? 'yearly' : /custom/i.test(rewardPlan) ? 'custom' : 'monthly')) : 'monthly';
+          const rewardExpiry = Timestamp.fromMillis(rewardStart + referralRewardDays * 86400000);
           const rewardProfile = {
-            plan: referrer.plan && referrer.plan !== '7 Days Free Trial' ? referrer.plan : plans.monthly.name,
-            status: 'Active', createdAt: currentEnd > now ? referrer.createdAt : rewardStart,
-            subscriptionEndsAt: Timestamp.fromMillis(rewardStart + referralRewardDays * 86400000),
+            plan: rewardPlan,
+            planName: rewardPlan,
+            planType: rewardPlanType,
+            durationDays: keepsExistingPlan ? (Number(referrer.durationDays) || referrerPlanDays || 30) : 30,
+            price: keepsExistingPlan ? (referrer.price ?? null) : 0,
+            status: 'Active',
+            createdAt: currentEnd > now ? referrer.createdAt : rewardStart,
+            expiryDate: rewardExpiry,
+            subscriptionEndsAt: rewardExpiry,
             updatedAt: FieldValue.serverTimestamp(),
           };
           transaction.set(referrerRef, rewardProfile, { merge: true });

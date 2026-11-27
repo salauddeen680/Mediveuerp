@@ -26,12 +26,21 @@ const firebaseApp = getApps()[0] || initializeApp({
 });
 export const db = getFirestore(firebaseApp);
 
+function configuredAppOrigin() {
+  const defaultUrl = 'https://www.mediveu.site';
+  try {
+    const appUrl = new URL(process.env.APP_BASE_URL || defaultUrl);
+    return ['http:', 'https:'].includes(appUrl.protocol) ? appUrl.origin : defaultUrl;
+  } catch {
+    return defaultUrl;
+  }
+}
+
 const allowedOrigins = new Set([
   'https://localhost',
   'http://localhost',
   'capacitor://localhost',
-  'https://mediveu.site',
-  'https://www.mediveu.site',
+  configuredAppOrigin(),
   'http://localhost:5173',
   'http://127.0.0.1:5173',
 ]);
