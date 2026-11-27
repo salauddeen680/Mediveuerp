@@ -9,7 +9,7 @@ import LegalDocuments from '../LegalDocuments';
 
 const FEATURES = [
   { icon: Receipt, title: 'Fast GST Billing', text: 'Keyboard-first billing (F2 save, F4 print) with barcode scan, CGST/SGST/IGST and auto amount in words.' },
-  { icon: LayoutTemplate, title: '10+ Bill Templates', text: 'A4 GST, pharma wholesale, A5 retail, thermal 80mm & 58mm, estimate, challan and more.' },
+  { icon: LayoutTemplate, title: '15 Distinct Bill Templates', text: 'Pharma, GST, Tally, Kirana, Electronics, Garments, quotation, challan, A4, A5 and thermal receipt designs.' },
   { icon: Package, title: 'Batch & Expiry Stock', text: 'Track batch, expiry, MRP and quantity. Stock auto-reduces on sale and increases on purchase.' },
   { icon: WifiOff, title: 'Works Offline', text: 'Keep billing without internet. Everything syncs automatically when you are back online.' },
   { icon: Users, title: 'Party Ledger (Khata)', text: 'Customer and supplier ledgers with credit, payments and outstanding balances.' },
