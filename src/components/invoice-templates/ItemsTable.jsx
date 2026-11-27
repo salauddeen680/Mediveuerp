@@ -42,9 +42,15 @@ const COLS = {
 };
 
 const alignClass = { left: 'text-left', right: 'text-right', center: 'text-center' };
+const optionalColumnFields = { hsn: 'hsn', batch: 'batch', exp: 'expiry', mrp: 'mrp', free: 'free', dis: 'disPercent' };
 
 export default function ItemsTable({ lines, columns, accent = '#1f2937', variant = 'grid', minRows = 0, headText = '#ffffff', fontSize = 10.5 }) {
-  const cols = columns.map((c) => ({ key: c, ...COLS[c] }));
+  const cols = columns
+    .filter((column) => {
+      const field = optionalColumnFields[column];
+      return !field || lines.some((line) => String(line[field] ?? '').trim() !== '');
+    })
+    .map((c) => ({ key: c, ...COLS[c] }));
   const filler = Math.max(0, minRows - lines.length);
   const grid = variant === 'grid';
   const cell = grid ? 'border border-gray-300' : 'border-b border-gray-200';

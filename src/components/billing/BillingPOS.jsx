@@ -64,6 +64,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [extraDiscount, setExtraDiscount] = useState('');
   const [additionalCharge, setAdditionalCharge] = useState('');
   const [amountReceived, setAmountReceived] = useState('');
+  const [showPaymentDetails, setShowPaymentDetails] = useState(true);
   const [billEvents, setBillEvents] = useState([]);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
@@ -90,6 +91,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setExtraDiscount(editBill.options?.extraDiscount || '');
     setAdditionalCharge(editBill.options?.additionalCharge || '');
     setAmountReceived(editBill.options?.amountReceived || '');
+    setShowPaymentDetails(editBill.options?.showPaymentDetails !== false);
     const inv = editBill.invoiceDetails || {};
     setInvoice((prev) => ({ ...prev, ...inv, date: inv.date || inv.invoiceDate || prev.date }));
     const b = editBill.buyerDetails || {};
@@ -131,6 +133,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       setBuyer((current) => ({ ...current, [key]: value }));
     } else if (section === 'store') {
       setStoreOverrides((current) => ({ ...current, [key]: value }));
+    } else if (section === 'options') {
+      if (key === 'extraDiscount') setExtraDiscount(value);
+      if (key === 'additionalCharge') setAdditionalCharge(value);
+      if (key === 'amountReceived') setAmountReceived(value);
     } else if (section === 'item') {
       setItems((current) => current.map((item, index) => index === key.index ? { ...item, [key.field]: value } : item));
     }
@@ -142,9 +148,9 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     invoice,
     items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined })),
     totals,
-    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived) },
+    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
     onEdit: canWrite ? editInvoiceDocument : undefined,
-  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, canWrite]);
+  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, canWrite]);
 
   const sampleDoc = useMemo(() => ({
     store: { storeName: general.storeName || 'Your Medical Store', address: general.address || 'Main Market, City', phone: general.phone || '98XXXXXX10', gstin: general.gstin || '07ABCDE1234F1Z5', dlNumber: general.dlNumber || '20B/21B-1234' },
@@ -232,6 +238,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setExtraDiscount('');
     setAdditionalCharge('');
     setAmountReceived('');
+    setShowPaymentDetails(true);
     setInvoice((prev) => ({
       ...prev,
       invoiceNumber: navigator.onLine
@@ -312,7 +319,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
-      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived) },
+      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
       paymentStatus: isCredit || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'final',
       createdBy: existing?.createdBy || uid,
@@ -415,7 +422,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       showToast(existing ? 'Invoice updated' : 'Invoice saved');
     }
     return billRef.id;
-  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides]);
+  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides, showPaymentDetails]);
 
   const handleSaveDraft = async () => {
     if (!user || locked || !canWrite) return;
@@ -442,7 +449,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
-      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived) },
+      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
       paymentStatus: invoice.paymentMode === 'Credit' || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'draft',
       createdBy: savedBill?.createdBy || user.uid,
@@ -685,6 +692,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
             <Button variant="secondary" onClick={() => { setPreviewZoom(1); setPreviewModalOpen(true); }}><Maximize2 size={16} /> Expand preview</Button>
             <Button variant="secondary" onClick={handlePrint}><Printer size={16} /> Print</Button>
             <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> {busy === 'pdf' ? 'Preparing...' : 'PDF'}</Button>
+            <Button variant="secondary" onClick={() => setShowPaymentDetails((visible) => !visible)} aria-pressed={showPaymentDetails} disabled={!canWrite}>UPI / Bank {showPaymentDetails ? 'On' : 'Off'}</Button>
             <Button variant="secondary" onClick={handleShare} disabled={busy === 'share'}><Share2 size={16} /> {busy === 'share' ? 'Preparing...' : 'Share'}</Button>
           </div>
           <div className="min-w-0 rounded-2xl bg-slate-300/90 p-3 sm:p-5 xl:max-h-[calc(100dvh-9rem)] xl:overflow-y-auto">

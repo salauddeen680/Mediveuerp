@@ -117,21 +117,25 @@ export function Row({ label, value, bold = false, className = '' }) {
   );
 }
 
-export function TotalsBox({ totals, taxMode, accent, className = '' }) {
+export function TotalsBox({ totals, taxMode, accent, className = '', onEdit }) {
   return (
     <div className={`text-[11px] ${className}`}>
+      {onEdit && <div className="flex justify-between gap-3 items-center invoice-optional"><span>Tax Mode</span><InlineSelect value={taxMode} options={[{ value: 'intra', label: 'CGST + SGST' }, { value: 'inter', label: 'IGST' }, { value: 'none', label: 'No Tax' }]} onChange={(value) => onEdit('invoice', 'taxMode', value)} label="Tax mode" className="max-w-36" /></div>}
+      {onEdit && <div className="flex justify-between gap-3 items-center invoice-optional"><span>Extra Discount</span><InlineField value={totals.extraDiscount || ''} onChange={(value) => onEdit('options', 'extraDiscount', value)} label="Extra discount" type="number" placeholder="0.00" /></div>}
+      {onEdit && <div className="flex justify-between gap-3 items-center invoice-optional"><span>Delivery / Packing</span><InlineField value={totals.additionalCharge || ''} onChange={(value) => onEdit('options', 'additionalCharge', value)} label="Additional charge" type="number" placeholder="0.00" /></div>}
+      {onEdit && <div className="flex justify-between gap-3 items-center invoice-optional"><span>Amount Received</span><InlineField value={totals.amountReceived || ''} onChange={(value) => onEdit('options', 'amountReceived', value)} label="Amount received" type="number" placeholder="0.00" /></div>}
       <Row label="Sub Total" value={totals.gross} />
       {totals.discount > 0 && <Row label="Discount" value={-totals.discount} />}
       <Row label="Taxable Value" value={totals.taxableValue} />
       <TaxRows totals={totals} taxMode={taxMode} />
-      {totals.extraDiscount > 0 && <Row label="Extra Discount" value={-totals.extraDiscount} />}
-      {totals.additionalCharge > 0 && <Row label="Delivery / Packing Charges" value={totals.additionalCharge} />}
+      {!onEdit && totals.extraDiscount > 0 && <Row label="Extra Discount" value={-totals.extraDiscount} />}
+      {!onEdit && totals.additionalCharge > 0 && <Row label="Delivery / Packing Charges" value={totals.additionalCharge} />}
       {Math.abs(totals.roundOff) > 0.001 && <Row label="Round Off" value={totals.roundOff} />}
       <div className="flex justify-between gap-4 mt-1.5 pt-1.5 border-t-2 text-[14px] font-extrabold" style={{ borderColor: accent, color: accent }}>
         <span>Grand Total</span>
         <span>₹ {fmt(totals.grandTotal)}</span>
       </div>
-      {totals.amountReceived > 0 && <Row label="Amount Received" value={totals.amountReceived} />}
+      {!onEdit && totals.amountReceived > 0 && <Row label="Amount Received" value={totals.amountReceived} />}
       {totals.amountReceived > 0 && <Row label="Balance Due / Udhaar" value={totals.balanceDue} bold />}
     </div>
   );
@@ -178,35 +182,37 @@ export function GstSlabTable({ totals, taxMode, accent }) {
   );
 }
 
-export function BankAndTerms({ store, compact = false }) {
-  const hasBank = store.bankName || store.accountNo || store.ifsc || store.upiId;
+export function BankAndTerms({ store, compact = false, onEdit }) {
+  const edit = (key) => onEdit ? (value) => onEdit('store', key, value) : undefined;
+  const hasBankData = store.bankName || store.accountNo || store.ifsc || store.upiId;
+  const hasBank = hasBankData || onEdit;
   return (
     <div className={`text-[10px] leading-relaxed text-gray-700 ${compact ? 'space-y-1' : 'space-y-2'}`}>
       {hasBank && (
-        <div>
+        <div className="invoice-bank-details" data-has-bank={hasBankData ? 'true' : 'false'}>
           <div className="font-bold text-gray-900 uppercase tracking-wide">Bank Details</div>
-          {store.bankName && <div>Bank: {store.bankName}</div>}
-          {store.accountNo && <div>A/c No: {store.accountNo}</div>}
-          {store.ifsc && <div>IFSC: {store.ifsc}</div>}
-          {store.upiId && <div>UPI: {store.upiId}</div>}
+          {(store.bankName || onEdit) && <div className="invoice-optional">Bank: <InlineField value={store.bankName} onChange={edit('bankName')} label="Bank name" optional placeholder="Bank name" /></div>}
+          {(store.accountNo || onEdit) && <div className="invoice-optional">A/c No: <InlineField value={store.accountNo} onChange={edit('accountNo')} label="Account number" optional placeholder="Account number" /></div>}
+          {(store.ifsc || onEdit) && <div className="invoice-optional">IFSC: <InlineField value={store.ifsc} onChange={edit('ifsc')} label="IFSC code" optional placeholder="IFSC" /></div>}
+          {(store.upiId || onEdit) && <div className="invoice-optional">UPI: <InlineField value={store.upiId} onChange={edit('upiId')} label="UPI ID" optional placeholder="UPI ID" /></div>}
         </div>
       )}
-      {store.terms && (
-        <div>
+      {(store.terms || onEdit) && (
+        <div className="invoice-optional">
           <div className="font-bold text-gray-900 uppercase tracking-wide">Terms & Conditions</div>
-          <div className="whitespace-pre-line">{store.terms}</div>
+          <div className="whitespace-pre-line"><InlineField value={store.terms} onChange={edit('terms')} label="Terms and conditions" optional placeholder="Terms" /></div>
         </div>
       )}
     </div>
   );
 }
 
-export function Signature({ store, accent }) {
+export function Signature({ store, accent, onEdit }) {
   return (
     <div className="text-[11px] text-right">
       <div className="font-bold" style={{ color: accent }}>For {store.storeName || 'Your Store'}</div>
       <div className="h-12" />
-      <div className="border-t border-gray-400 inline-block pt-1 px-6 text-gray-600">Authorised Signatory</div>
+      <div className="border-t border-gray-400 inline-block pt-1 px-6 text-gray-600 invoice-optional"><InlineField value={store.authorizedSignatory} onChange={onEdit ? (value) => onEdit('store', 'authorizedSignatory', value) : undefined} label="Authorized signatory" optional placeholder="Authorised Signatory" /></div>
     </div>
   );
 }

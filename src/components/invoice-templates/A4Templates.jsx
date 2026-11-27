@@ -5,12 +5,13 @@ import {
   PAPER, Paper, StoreLines, BuyerBlock, MetaGrid, TotalsBox, GstSlabTable, BankAndTerms,
   Signature, PoweredBy, visibleLines, words, dt, fmt, InlineField, InlineSelect,
 } from './shared';
-import { DOCUMENT_TYPES, documentLabel } from '../../lib/invoice';
+import { DOCUMENT_TYPES } from '../../lib/invoice';
 
 const title = (doc) => <InlineSelect value={doc.invoice.docType} options={DOCUMENT_TYPES.map(({ id, label }) => ({ value: id, label }))} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'docType', value) : undefined} label="Document type" className="text-inherit" />;
 
 function Footer({ doc, accent, showSlabs = true }) {
   const { totals, options, store } = doc;
+  const onEdit = doc.onEdit;
   return (
     <>
       <div className="grid grid-cols-[1.4fr_1fr] gap-5 mt-4">
@@ -20,18 +21,18 @@ function Footer({ doc, accent, showSlabs = true }) {
             <span className="font-semibold text-gray-900">{words(totals.grandTotal)}</span>
           </div>
           {showSlabs && <GstSlabTable totals={totals} taxMode={options.taxMode} accent={accent} />}
-          {doc.invoice.notes && (
-            <div className="text-[10px] text-gray-700"><span className="font-bold">Note: </span>{doc.invoice.notes}</div>
+          {(doc.invoice.notes || onEdit) && (
+            <div className="text-[10px] text-gray-700 invoice-optional"><span className="font-bold">Note: </span><InlineField value={doc.invoice.notes} onChange={onEdit ? (value) => onEdit('invoice', 'notes', value) : undefined} label="Invoice notes" optional placeholder="Add a note" /></div>
           )}
         </div>
-        <TotalsBox totals={totals} taxMode={options.taxMode} accent={accent} />
+        <TotalsBox totals={totals} taxMode={options.taxMode} accent={accent} onEdit={onEdit} />
       </div>
       <div className="grid grid-cols-2 gap-5 mt-6 items-end">
         <div className="flex min-w-0 items-end gap-3">
-          <BankAndTerms store={store} />
-          <UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={doc.invoice.invoiceNumber} />
+          {options.showPaymentDetails !== false && <BankAndTerms store={store} onEdit={onEdit} />}
+          {options.showPaymentDetails !== false && <UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={doc.invoice.invoiceNumber} />}
         </div>
-        <Signature store={store} accent={accent} />
+        <Signature store={store} accent={accent} onEdit={onEdit} />
       </div>
       <PoweredBy />
     </>
@@ -104,7 +105,7 @@ export function ModernTemplate({ doc }) {
             <StoreLines store={store} light onEdit={doc.onEdit} />
           </div>
           <div className="text-right">
-            <div className="text-[28px] font-black tracking-tight opacity-95">{documentLabel(invoice.docType)}</div>
+            <div className="text-[28px] font-black tracking-tight opacity-95">{title(doc)}</div>
             <div className="text-[12px] opacity-90">#{invoice.invoiceNumber}</div>
             <div className="text-[12px] opacity-90">{dt(invoice.date)}</div>
           </div>
@@ -177,7 +178,7 @@ export function MinimalTemplate({ doc }) {
     <Paper width={PAPER.a4} className="p-12">
       <div className="flex justify-between items-start">
         <div>
-          <div className="text-[11px] uppercase tracking-[0.25em] text-gray-400">{documentLabel(invoice.docType)}</div>
+          <div className="text-[11px] uppercase tracking-[0.25em] text-gray-400">{title(doc)}</div>
           <div className="text-[34px] font-light text-gray-900 leading-tight">{invoice.invoiceNumber}</div>
           <div className="text-[12px] text-gray-500 mt-1">Issued {dt(invoice.date)}</div>
         </div>
@@ -215,7 +216,7 @@ export function ServiceTemplate({ doc }) {
               <div className="text-[22px] font-black">₹ {fmt(doc.totals.grandTotal)}</div>
             </div>
           </div>
-          <div className="text-[20px] font-bold mt-6" style={{ color: accent }}>{documentLabel(invoice.docType)}</div>
+          <div className="text-[20px] font-bold mt-6" style={{ color: accent }}>{title(doc)}</div>
           <div className="grid grid-cols-2 gap-6 my-4">
             <BuyerBlock buyer={buyer} title="Client" accent={accent} onEdit={doc.onEdit} />
             <MetaGrid invoice={invoice} onEdit={doc.onEdit} />
@@ -257,7 +258,7 @@ export function ChallanTemplate({ doc }) {
       {invoice.notes && <div className="text-[11px] mt-3"><b>Note:</b> {invoice.notes}</div>}
       <div className="grid grid-cols-2 gap-6 mt-14 text-[11px]">
         <div><div className="border-t border-gray-400 inline-block pt-1 px-6 text-gray-600">{"Receiver's Signature"}</div></div>
-        <Signature store={store} accent={accent} />
+        <Signature store={store} accent={accent} onEdit={onEdit} />
       </div>
       <PoweredBy />
     </Paper>

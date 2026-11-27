@@ -236,6 +236,7 @@
   .no-print { display: none !important; }
   .invoice-editable { border: 0 !important; padding: 0 !important; background: transparent !important; appearance: none !important; color: inherit !important; }
   .invoice-editable:placeholder-shown { display: none !important; }
+  .invoice-bank-details:not([data-has-bank="true"]) { display: none !important; }
   .invoice-item-details summary { display: none !important; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 }
