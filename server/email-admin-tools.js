@@ -11,10 +11,12 @@ export default async function handler(req, res) {
 
     const action = String(req.body?.action || '');
     if (action === 'send-test') {
-      const { senderConfigured, appPasswordConfigured } = getEmailConfiguration();
-      if (!senderConfigured || !appPasswordConfigured) return respond(res, 503, { error: 'Set GMAIL_USER and GMAIL_APP_PASSWORD in the project environment first.' });
-      await testEmail(process.env.GMAIL_USER);
-      return respond(res, 200, { success: true, message: 'Test email sent to the configured Gmail sender address.' });
+      const configuration = getEmailConfiguration();
+      if (!configuration.senderConfigured) return respond(res, 503, { error: 'Configure Resend or Gmail SMTP in the project environment first.' });
+      const recipient = String(process.env.EMAIL_TEST_RECIPIENT || process.env.GMAIL_USER || configuration.supportEmail || '').trim();
+      const result = await testEmail(recipient);
+      if (result?.skipped) return respond(res, 200, { success: true, sent: false, reason: 'recipient-skipped', message: 'Test email skipped because the configured recipient is invalid or excluded.' });
+      return respond(res, 200, { success: true, sent: true, message: 'Test email sent through the active provider.' });
     }
     if (action === 'run-expiry-check') {
       const counts = await runExpiryReminders();

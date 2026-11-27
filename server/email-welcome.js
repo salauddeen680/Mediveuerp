@@ -1,5 +1,5 @@
 import { authenticate, db, FieldValue, handleCors, handleError, method, requireOwner, respond } from './billing.js';
-import { adminSignupAlertEmail, welcomeEmail } from './mailer.js';
+import { adminSignupAlertEmail, shouldSkipRecipient, welcomeEmail } from './mailer.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
@@ -25,10 +25,19 @@ export default async function handler(req, res) {
       const storeSnapshot = await storeRef.get();
       const store = storeSnapshot.data() || {};
       const recipient = String(user.email || store.email || '').trim();
-      await welcomeEmail(recipient, store.name || user.storeName || '');
+      if (shouldSkipRecipient(recipient)) {
+        await storeRef.set({ welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true });
+        return respond(res, 200, { success: true, sent: false, reason: 'recipient-skipped' });
+      }
+
+      const welcomeResult = await welcomeEmail(recipient, store, user);
+      if (welcomeResult?.skipped) {
+        await storeRef.set({ welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true });
+        return respond(res, 200, { success: true, sent: false, reason: 'recipient-skipped' });
+      }
       await storeRef.set({ welcomeEmailSent: true, welcomeEmailSentAt: FieldValue.serverTimestamp(), welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true });
       try {
-        await adminSignupAlertEmail(process.env.GMAIL_USER, store.name || user.storeName || '', recipient);
+        await adminSignupAlertEmail(process.env.GMAIL_USER, store, recipient);
       } catch (alertError) {
         console.error('Admin signup alert email failed.', { storeId, code: alertError?.code || 'email-error' });
       }

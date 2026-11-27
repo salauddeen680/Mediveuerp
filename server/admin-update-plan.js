@@ -20,7 +20,9 @@ export default async function handler(req, res) {
       return respond(res, 400, { error: 'A valid store owner ID is required.' });
     }
     let finalPlan = plan;
+    let planType = 'custom';
     let durationDays = 0;
+    let price = null;
     if (plan === 'Custom Days') {
       if (!Number.isSafeInteger(customDays) || customDays < 1 || customDays > 36500) {
         return respond(res, 400, { error: 'Custom plan duration must be a whole number between 1 and 36,500 days.' });
@@ -28,19 +30,37 @@ export default async function handler(req, res) {
       finalPlan = `Custom Plan (${customDays} Days)`;
       durationDays = customDays;
     } else if (standardPlans.has(plan)) {
-      if (/7 Days Free Trial/.test(plan)) durationDays = 7;
-      else if (/Monthly/.test(plan)) durationDays = 30;
-      else if (/Yearly/.test(plan)) durationDays = 365;
+      if (/7 Days Free Trial/.test(plan)) {
+        planType = 'trial';
+        durationDays = 7;
+        price = 0;
+      } else if (/Monthly/.test(plan)) {
+        planType = 'monthly';
+        durationDays = 30;
+        price = 249;
+      } else if (/Yearly/.test(plan)) {
+        planType = 'yearly';
+        durationDays = 365;
+        price = 2799;
+      } else {
+        planType = 'lifetime';
+      }
     } else {
       return respond(res, 400, { error: 'Choose one of the available subscription plans.' });
     }
 
     const startedAt = Date.now();
+    const expiryDate = durationDays ? new Date(startedAt + durationDays * 86400000) : null;
     const update = {
       plan: finalPlan,
+      planName: finalPlan,
+      planType,
+      durationDays,
+      price,
       createdAt: startedAt,
       status: 'Active',
-      subscriptionEndsAt: durationDays ? new Date(startedAt + durationDays * 86400000) : null,
+      expiryDate,
+      subscriptionEndsAt: expiryDate,
     };
     const batch = db.batch();
     batch.set(db.doc(`users/${userId}`), update, { merge: true });
