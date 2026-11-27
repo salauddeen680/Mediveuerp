@@ -9,7 +9,6 @@ const brand = {
 };
 const defaultBaseUrl = 'https://www.mediveu.site';
 const defaultFrom = 'Mediveu ERP <noreply@mediveu.site>';
-const defaultSupportEmail = 'support@mediveu.site';
 const fixedSkipRecipients = new Set(['admin@mediveu.com', 'testuser@mediveu.site']);
 const DAY = 86400000;
 
@@ -32,8 +31,10 @@ function getMailSettings() {
   const resendConfigured = Boolean(process.env.RESEND_API_KEY);
   const gmailConfigured = Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD);
   const emailFrom = String(process.env.EMAIL_FROM || defaultFrom).trim();
-  const supportEmail = String(process.env.SUPPORT_EMAIL || defaultSupportEmail).trim();
-  const replyTo = String(process.env.EMAIL_REPLY_TO || supportEmail || process.env.GMAIL_USER || '').trim();
+  const configuredSupport = String(process.env.SUPPORT_EMAIL || '').trim();
+  const supportEmail = configuredSupport && validEmail(configuredSupport.toLowerCase())
+    && !/^[^@]+@gmail\.com$/i.test(configuredSupport) ? configuredSupport : '';
+  const replyTo = String(process.env.EMAIL_REPLY_TO || process.env.SUPPORT_EMAIL || process.env.GMAIL_USER || '').trim();
   const gmailFrom = process.env.GMAIL_USER ? `Mediveu ERP <${String(process.env.GMAIL_USER).trim()}>` : emailFrom;
 
   return {
@@ -81,7 +82,7 @@ const validEmail = (email) => {
 export function shouldSkipRecipient(email) {
   if (typeof email !== 'string') return true;
   const normalized = email.trim().toLowerCase();
-  if (!validEmail(normalized) || fixedSkipRecipients.has(normalized)) return true;
+  if (!validEmail(normalized) || fixedSkipRecipients.has(normalized) || normalized.endsWith('@example.com')) return true;
   const configuredSkips = String(process.env.SKIP_EMAIL_RECIPIENTS || '')
     .split(',')
     .map((recipient) => recipient.trim().toLowerCase())
@@ -157,12 +158,17 @@ export function getEmailPlanDetails(store = {}, owner = {}) {
   const status = expiresAt && expiresAt <= Date.now() && rawStatus.toLowerCase() === 'active' ? 'Expired' : rawStatus;
   const planPrice = firstValue(storeSubscription.price, store.price, ownerSubscription.price, owner.price);
   const parsedPrice = Number(planPrice);
-  const typeLabels = { trial: 'Free Trial', monthly: 'Monthly Plan', yearly: 'Yearly Plan · VIP', custom: planName, lifetime: 'Lifetime Access' };
+  const durationAlreadyInName = storedDuration && planName.toLowerCase().includes(`${storedDuration} day`);
+  const displayPlanName = planType === 'custom' && storedDuration && !durationAlreadyInName
+    ? `${planName} (${storedDuration} Days)`
+    : planName;
+  const typeLabels = { trial: `${durationDays || 7}-Day Free Trial`, monthly: 'Monthly Plan', yearly: 'Yearly Plan', custom: displayPlanName, lifetime: 'Lifetime Access' };
 
   return {
     planName,
+    displayPlanName,
     planType,
-    planTypeLabel: typeLabels[planType] || planName,
+    planTypeLabel: typeLabels[planType] || displayPlanName,
     durationDays,
     price: Number.isFinite(parsedPrice) && planPrice !== '' ? parsedPrice : null,
     expiresAt,
@@ -215,7 +221,7 @@ function planMessage(details, kind, daysLeft) {
 function summaryMarkup(storeName, details) {
   const rows = [
     ['Store Name', storeName || 'Your pharmacy'],
-    ['Active Plan', details.planName],
+    ['Active Plan', details.displayPlanName],
     ['Status', details.status],
     ['Valid Until', details.validUntil],
   ];
@@ -236,7 +242,7 @@ function emailHtml({ preheader, title, storeName, details, paragraphs = [], chec
   const safePreheader = escapeHtml(preheader);
   const greeting = storeName ? `Hello ${storeName},` : 'Hello,';
 
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${safeTitle}</title><style>@media (prefers-color-scheme:dark){.email-shell{background:#111827!important}.email-card{background:#182333!important;border-color:#344256!important}.email-copy{color:#e5edf5!important}.email-summary{background:#202d3e!important;border-color:#344256!important}}</style></head><body class="email-shell" style="margin:0;background:${brand.canvas};font-family:Arial,Helvetica,sans-serif;color:${brand.ink}"><div style="display:none;max-height:0;overflow:hidden;opacity:0">${safePreheader}</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${brand.canvas};padding:28px 12px"><tr><td align="center"><table role="presentation" class="email-card" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background:#fff;border:1px solid #e2eaf2;border-radius:16px;overflow:hidden"><tr><td style="padding:22px 26px;background:${brand.navy}"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td width="62" valign="middle"><img src="${safeLogoUrl}" width="52" height="52" alt="Mediveu ERP" style="display:block;width:52px;height:52px;object-fit:contain;border:0;border-radius:10px"></td><td valign="middle" style="padding-left:12px"><div style="font-size:19px;font-weight:700;letter-spacing:.2px;color:#fff">Mediveu ERP</div><div style="margin-top:4px;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#a9f2dc">Pharmacy operations, made simpler</div></td><td align="right" valign="top"><span style="display:inline-block;padding:7px 10px;border:1px solid #4f7f82;border-radius:999px;background:#1b4251;color:#d4fff0;font-size:11px;font-weight:700;line-height:1.2">${escapeHtml(details.badge)}</span></td></tr></table></td></tr><tr><td style="padding:28px 28px 24px"><p class="email-copy" style="margin:0 0 7px;color:${brand.muted};font-size:14px">${escapeHtml(greeting)}</p><h1 class="email-copy" style="margin:0 0 16px;color:${brand.ink};font-size:24px;line-height:1.3">${safeTitle}</h1>${paragraphMarkup}${summaryMarkup(storeName, details)}${checklistMarkup}<table role="presentation" cellspacing="0" cellpadding="0" style="margin:22px 0 4px"><tr><td align="center" bgcolor="${brand.emerald}" style="border-radius:9px"><a href="${safeBaseUrl}" style="display:inline-block;padding:14px 20px;border:1px solid ${brand.emerald};border-radius:9px;color:#fff;font-size:14px;font-weight:700;text-decoration:none">Open Mediveu ERP Dashboard &rarr;</a></td></tr></table></td></tr><tr><td style="padding:18px 28px 22px;border-top:1px solid #e8eef4;background:#f8fafc"><p style="margin:0 0 7px;color:${brand.muted};font-size:12px;line-height:1.6">Website: <a href="${safeBaseUrl}" style="color:${brand.navy};text-decoration:underline">${safeHost}</a><br>Support: <a href="mailto:${safeSupport}" style="color:${brand.navy};text-decoration:underline">${safeSupport}</a></p><p style="margin:0;color:${brand.muted};font-size:11px;line-height:1.6">This is an automated service notification from Mediveu ERP. Please contact support if you need assistance.</p></td></tr></table></td></tr></table></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${safeTitle}</title><style>@media (prefers-color-scheme:dark){.email-shell{background:#111827!important}.email-card{background:#182333!important;border-color:#344256!important}.email-copy{color:#e5edf5!important}.email-summary{background:#202d3e!important;border-color:#344256!important}}</style></head><body class="email-shell" style="margin:0;background:${brand.canvas};font-family:Arial,Helvetica,sans-serif;color:${brand.ink}"><div style="display:none;max-height:0;overflow:hidden;opacity:0">${safePreheader}</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${brand.canvas};padding:28px 12px"><tr><td align="center"><table role="presentation" class="email-card" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;background:#fff;border:1px solid #e2eaf2;border-radius:16px;overflow:hidden"><tr><td style="padding:22px 26px;background:${brand.navy}"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td width="62" valign="middle"><img src="${safeLogoUrl}" width="52" height="52" alt="Mediveu ERP" style="display:block;width:52px;height:52px;object-fit:contain;border:0;border-radius:10px"></td><td valign="middle" style="padding-left:12px"><div style="font-size:19px;font-weight:700;letter-spacing:.2px;color:#fff">Mediveu ERP</div><div style="margin-top:4px;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#a9f2dc">Pharmacy operations, made simpler</div></td><td align="right" valign="top"><span style="display:inline-block;padding:7px 10px;border:1px solid #4f7f82;border-radius:999px;background:#1b4251;color:#d4fff0;font-size:11px;font-weight:700;line-height:1.2">${escapeHtml(details.badge)}</span></td></tr></table></td></tr><tr><td style="padding:28px 28px 24px"><p class="email-copy" style="margin:0 0 7px;color:${brand.muted};font-size:14px">${escapeHtml(greeting)}</p><h1 class="email-copy" style="margin:0 0 16px;color:${brand.ink};font-size:24px;line-height:1.3">${safeTitle}</h1>${paragraphMarkup}${summaryMarkup(storeName, details)}${checklistMarkup}<table role="presentation" cellspacing="0" cellpadding="0" style="margin:22px 0 4px"><tr><td align="center" bgcolor="${brand.emerald}" style="border-radius:9px"><a href="${safeBaseUrl}" style="display:inline-block;padding:14px 20px;border:1px solid ${brand.emerald};border-radius:9px;color:#fff;font-size:14px;font-weight:700;text-decoration:none">Open Mediveu ERP Dashboard &rarr;</a></td></tr></table></td></tr><tr><td style="padding:18px 28px 22px;border-top:1px solid #e8eef4;background:#f8fafc"><p style="margin:0 0 7px;color:${brand.muted};font-size:12px;line-height:1.6">Website: <a href="${safeBaseUrl}" style="color:${brand.navy};text-decoration:underline">${safeHost}</a>${settings.supportEmail ? `<br>Support: <a href="mailto:${safeSupport}" style="color:${brand.navy};text-decoration:underline">${safeSupport}</a>` : ''}</p><p style="margin:0;color:${brand.muted};font-size:11px;line-height:1.6">This is an automated service notification from Mediveu ERP. Please contact support if you need assistance.</p></td></tr></table></td></tr></table></body></html>`;
 }
 
 function getTextBody({ title, storeName, details, paragraphs = [], checklist = [] }) {
@@ -246,13 +252,13 @@ function getTextBody({ title, storeName, details, paragraphs = [], checklist = [
     storeName ? `Hello ${storeName},` : 'Hello,',
     ...paragraphs,
     `Store: ${storeName || 'Your pharmacy'}`,
-    `Active plan: ${details.planName}`,
+    `Active plan: ${details.displayPlanName}`,
     `Status: ${details.status}`,
     `Valid until: ${details.validUntil}`,
     ...checklist.map((item) => `• ${item}`),
     `Open Mediveu ERP Dashboard: ${settings.baseUrl}`,
     `Website: ${settings.host}`,
-    `Support: ${settings.supportEmail}`,
+    settings.supportEmail ? `Support: ${settings.supportEmail}` : '',
     'This is an automated service notification from Mediveu ERP.',
   ].filter(Boolean).join('\n\n');
 }
@@ -285,7 +291,7 @@ async function deliverEmail({ to, subject, html, text }) {
       body: JSON.stringify({
         from: settings.emailFrom,
         to: [to],
-        reply_to: settings.replyTo,
+        ...(settings.replyTo ? { reply_to: settings.replyTo } : {}),
         subject,
         html,
         text,
@@ -319,7 +325,7 @@ export function welcomeEmail(to, store, owner = {}) {
   const intro = planMessage(details, 'welcome');
   return sendBrandedEmail({
     to,
-    subject: `${details.planName} · Welcome to Mediveu ERP`,
+    subject: `${details.displayPlanName} · Welcome to Mediveu ERP`,
     preheader: intro,
     title: 'Welcome to Mediveu ERP',
     storeName,
@@ -336,7 +342,7 @@ export function expiringSoonEmail(to, store, owner, daysLeft) {
   const copy = planMessage(details, 'expiring', daysLeft);
   return sendBrandedEmail({
     to,
-    subject: `${details.planName} expires in ${timing}`,
+    subject: `${details.displayPlanName} expires in ${timing}`,
     preheader: copy,
     title: `Your plan expires in ${timing}`,
     storeName: firstText(store?.name, store?.storeName, owner?.storeName),
@@ -351,7 +357,7 @@ export function expiredPlanEmail(to, store, owner = {}) {
   const copy = planMessage(details, 'expired');
   return sendBrandedEmail({
     to,
-    subject: `${details.planName} access has expired`,
+    subject: `${details.displayPlanName} access has expired`,
     preheader: copy,
     title: 'Your plan has expired',
     storeName: firstText(store?.name, store?.storeName, owner?.storeName),
@@ -381,7 +387,7 @@ export function planActivatedEmail(to, store, owner = {}, { updated = false } = 
   const action = updated ? 'updated' : 'activated';
   return sendBrandedEmail({
     to,
-    subject: `${details.planName} ${action} · Mediveu ERP`,
+    subject: `${details.displayPlanName} ${action} · Mediveu ERP`,
     preheader: copy,
     title: updated ? 'Plan updated successfully' : 'Plan activated successfully',
     storeName: firstText(store?.name, store?.storeName, owner?.storeName),
