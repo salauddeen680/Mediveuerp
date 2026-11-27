@@ -240,7 +240,7 @@ export function ChallanTemplate({ doc }) {
             <div className="text-[22px] font-extrabold uppercase" style={{ color: accent }}>{store.storeName || 'Your Store Name'}</div>
             <StoreLines store={store} />
           </div>
-          <div className="text-[18px] font-black tracking-widest border-2 px-3 py-1" style={{ borderColor: accent, color: accent }}>DELIVERY CHALLAN</div>
+          <div className="text-[18px] font-black tracking-widest border-2 px-3 py-1" style={{ borderColor: accent, color: accent }}>{title(doc)}</div>
         </div>
         <div className="grid grid-cols-2 border-b-2 border-gray-800">
           <div className="p-3 border-r-2 border-gray-800"><BuyerBlock buyer={buyer} title="Deliver To" accent={accent} /></div>

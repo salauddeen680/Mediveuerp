@@ -76,8 +76,8 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
     suppliers: Array.isArray(data?.suppliers) ? data.suppliers : [],
   };
   const [drawer, setDrawer] = useState(false);
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [wideViewport, setWideViewport] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   const [editBill, setEditBill] = useState(null);
   const [activeSupplier, setActiveSupplier] = useState(null);
   const [inventoryBarcode, setInventoryBarcode] = useState('');
@@ -161,9 +161,9 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   })();
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-ink-950">
+    <div className={cn('flex h-dvh overflow-hidden bg-ink-950', wideViewport && desktopSidebarOpen && 'desktop-sidebar-open')}>
       <aside id="primary-sidebar" className={cn('hidden w-64 shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/70 no-print', desktopSidebarOpen && 'lg:flex')}>
-        <div className="h-16 px-4 flex items-center border-b border-white/[0.07]"><BrandMark size="sm" /></div>
+        <div className="sidebar-header min-h-16 px-4 flex items-center justify-between border-b border-white/[0.07]"><BrandMark size="sm" /><button type="button" onClick={() => setDesktopSidebarOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Close menu"><X size={18} /></button></div>
         <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} />
         <div className="p-4 border-t border-white/[0.07] text-xs text-slate-500">
           <div className="text-slate-300 font-semibold truncate">{storeName}</div>

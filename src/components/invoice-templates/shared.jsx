@@ -73,6 +73,7 @@ export function MetaGrid({ invoice, rows, className = '' }) {
 }
 
 export function TaxRows({ totals, taxMode }) {
+  if (taxMode === 'none') return null;
   return taxMode === 'inter' ? (
     <Row label="IGST" value={totals.igst} />
   ) : (
@@ -100,17 +101,20 @@ export function TotalsBox({ totals, taxMode, accent, className = '' }) {
       <Row label="Taxable Value" value={totals.taxableValue} />
       <TaxRows totals={totals} taxMode={taxMode} />
       {totals.extraDiscount > 0 && <Row label="Extra Discount" value={-totals.extraDiscount} />}
+      {totals.additionalCharge > 0 && <Row label="Delivery / Packing Charges" value={totals.additionalCharge} />}
       {Math.abs(totals.roundOff) > 0.001 && <Row label="Round Off" value={totals.roundOff} />}
       <div className="flex justify-between gap-4 mt-1.5 pt-1.5 border-t-2 text-[14px] font-extrabold" style={{ borderColor: accent, color: accent }}>
         <span>Grand Total</span>
         <span>₹ {fmt(totals.grandTotal)}</span>
       </div>
+      {totals.amountReceived > 0 && <Row label="Amount Received" value={totals.amountReceived} />}
+      {totals.amountReceived > 0 && <Row label="Balance Due / Udhaar" value={totals.balanceDue} bold />}
     </div>
   );
 }
 
 export function GstSlabTable({ totals, taxMode, accent }) {
-  if (!totals.slabs.length) return null;
+  if (taxMode === 'none' || !totals.slabs.length) return null;
   const inter = taxMode === 'inter';
   return (
     <table className="w-full text-[10px] border-collapse">
