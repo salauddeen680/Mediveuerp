@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, MoreHorizontal, Gift, Monitor, Smartphone } from 'lucide-react';
+import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone } from 'lucide-react';
 import { BrandMark, Spinner, cn } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -34,9 +34,6 @@ const NAV = [
   { id: 'referrals', label: 'Referral rewards', icon: Gift },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
-const BOTTOM = ['dashboard', 'billing', 'inventory', 'reports'];
-const WORKER_BOTTOM = ['dashboard', 'billing', 'inventory', 'customers'];
-
 function useOnline() {
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
@@ -77,7 +74,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   };
   const [drawer, setDrawer] = useState(false);
   const [wideViewport, setWideViewport] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
   const [editBill, setEditBill] = useState(null);
   const [activeSupplier, setActiveSupplier] = useState(null);
   const [inventoryBarcode, setInventoryBarcode] = useState('');
@@ -92,7 +89,6 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const online = useOnline();
   const role = user?.role || 'worker';
   const permissions = user?.permissions || {};
-  const visibleBottom = (role === 'worker' ? WORKER_BOTTOM : BOTTOM).filter((id) => canAccessView(role, id, permissions));
   const { plan, timeLeft, isUrgent } = useSubscriptionTimer(userData || {}, role === 'owner');
   const ViewIcon = siteView === 'mobile' ? Monitor : Smartphone;
 
@@ -112,6 +108,17 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   };
 
   const storeName = userData?.settings?.general?.storeName || 'My Store';
+
+  useEffect(() => {
+    const onHardwareBack = (event) => {
+      if (drawer) {
+        event.preventDefault();
+        setDrawer(false);
+      }
+    };
+    window.addEventListener('mediveu:back', onHardwareBack);
+    return () => window.removeEventListener('mediveu:back', onHardwareBack);
+  }, [drawer]);
 
   useEffect(() => {
     if (!drawer) return undefined;
@@ -193,7 +200,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
       )}
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="tenant-header shrink-0 flex flex-nowrap items-center justify-between gap-2 px-3 sm:px-4 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
+        <header className="tenant-header shrink-0 flex w-full items-center justify-between gap-3 px-3 sm:px-4 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <button type="button" onClick={toggleNavigation} className="p-2 -ml-2 rounded-lg text-slate-300 hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky" aria-label="Toggle navigation menu" aria-expanded={wideViewport ? desktopSidebarOpen : drawer}>
               <Menu size={22} aria-hidden="true" />
@@ -204,7 +211,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
               <div className="text-xs text-slate-500 truncate">{storeName}</div>
             </div>
           </div>
-          <div className="ml-auto flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1.5 sm:gap-2">
+          <div className="ml-auto flex shrink-0 items-center justify-end gap-2">
             {nativeApp && showViewToggle && (
               <div className="view-mode-toggle view-mode-toggle-tenant no-print">
                 <button className="view-mode-toggle-action" type="button" onClick={onSwitchSiteView}
@@ -238,29 +245,11 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
             <button type="button" aria-label="Dismiss announcement" onClick={() => setDismissedBroadcast(broadcast.updatedAt?.toMillis?.() || 'dismissed')} className="absolute right-3 top-3 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"><X size={16}/></button>
           </section>
         )}
-        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-[calc(6rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] lg:pb-6">
+        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-6">
           <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>
         </main>
       </div>
 
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-ink-900/95 backdrop-blur border-t border-white/10 safe-bottom no-print" aria-label="Quick">
-        <div className="grid grid-cols-5">
-          {visibleBottom.map((id) => {
-            const item = NAV.find((n) => n.id === id);
-            const Icon = item.icon;
-            const active = path === id;
-            return (
-              <button key={id} onClick={() => go(id)} aria-current={active ? 'page' : undefined}
-                className={cn('flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium', active ? 'text-brand-sky' : 'text-slate-400')}>
-                <Icon size={20} /> {item.short || item.label}
-              </button>
-            );
-          })}
-          <button onClick={() => setDrawer(true)} className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium text-slate-400">
-            <MoreHorizontal size={20} /> More
-          </button>
-        </div>
-      </nav>
     </div>
   );
 }

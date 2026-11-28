@@ -1,21 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, increment, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, Eye, PencilLine, Keyboard, Mic, PenLine, FileText, Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
+import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, PencilLine, Keyboard, Mic, FileText, Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
-import { Button, Card, Field, cn } from '../ui';
-import ItemsEditor from './ItemsEditor';
+import { Button, Card, cn } from '../ui';
+import { ProductSearch } from './ItemsEditor';
 import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
 import InvoicePreview from '../invoice-templates/InvoicePreview';
 import { getTemplate, ACCENTS } from '../invoice-templates';
-import { calcLine, calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, DOCUMENT_TYPES, documentLabel } from '../../lib/invoice';
+import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, documentLabel } from '../../lib/invoice';
 import { formatMoney, todayISO, toNumber } from '../../lib/format';
 import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
 import ShareSheet from './ShareSheet';
-
-const PAYMENT_MODES = ['Cash', 'UPI', 'Card', 'Credit'];
 
 const blankBuyer = () => ({ name: '', phone: '', doctorName: '', patientAge: '', patientGender: '', address: '', gstin: '', dlNumber: '', stateName: '' });
 
@@ -74,6 +72,20 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [busy, setBusy] = useState('');
   const paperRef = useRef(null);
   const numberTouched = useRef(false);
+
+  useEffect(() => {
+    const onHardwareBack = (event) => {
+      if (previewModalOpen || pickerOpen || shareData || voiceOpen) {
+        event.preventDefault();
+        setPreviewModalOpen(false);
+        setPickerOpen(false);
+        setShareData(null);
+        setVoiceOpen(false);
+      }
+    };
+    window.addEventListener('mediveu:back', onHardwareBack);
+    return () => window.removeEventListener('mediveu:back', onHardwareBack);
+  }, [previewModalOpen, pickerOpen, shareData, voiceOpen]);
 
   useEffect(() => {
     if (!previewModalOpen) return undefined;
@@ -144,13 +156,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
   const docData = useMemo(() => ({
     store: { ...general, ...storeOverrides },
-    buyer,
+    buyer: { ...buyer, _medical: userData?.storeType === 'pharmacy' },
     invoice,
-    items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined })),
+    items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _medical: userData?.storeType === 'pharmacy', _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined, _onRemove: canWrite ? () => setItems((current) => current.length > 1 ? current.filter((_, currentIndex) => currentIndex !== index) : [emptyItem()]) : undefined })),
+    onAddItem: canWrite ? () => setItems((current) => [...current, emptyItem()]) : undefined,
     totals,
     options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
     onEdit: canWrite ? editInvoiceDocument : undefined,
-  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, canWrite]);
+  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, canWrite, userData?.storeType]);
 
   const sampleDoc = useMemo(() => ({
     store: { storeName: general.storeName || 'Your Medical Store', address: general.address || 'Main Market, City', phone: general.phone || '98XXXXXX10', gstin: general.gstin || '07ABCDE1234F1Z5', dlNumber: general.dlNumber || '20B/21B-1234' },
@@ -161,11 +174,6 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     options: { accent, taxMode: 'intra' },
   }), [general, prefix, accent]);
 
-  const setBuyerField = (key) => (e) => setBuyer((b) => ({ ...b, [key]: e.target.value }));
-  const setInvoiceField = (key) => (e) => {
-    if (key === 'invoiceNumber') numberTouched.current = true;
-    setInvoice((i) => ({ ...i, [key]: e.target.value }));
-  };
   const changeTemplate = (id) => {
     setTemplateId(id);
     if (id === 'minimal') {
@@ -557,7 +565,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }
 
   return (
-    <div className="pb-24 xl:pb-0">
+    <div className="pb-28">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4 no-print">
         <div>
           <h1 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
@@ -572,11 +580,6 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           {role === 'worker' && permissions.canEditOrDeleteBill === true && <Button variant="secondary" onClick={() => setShowMyBills((isOpen) => !isOpen)} aria-expanded={showMyBills}>
             <FileText size={16} /> My bills ({myBills.length})
           </Button>}
-          <Button variant="secondary" onClick={() => setPickerOpen(true)}><LayoutTemplate size={16} /> {template.name}</Button>
-          <Button variant="secondary" onClick={() => setVoiceOpen((open) => !open)} aria-expanded={voiceOpen}><Mic size={16} /> Speak a Bill</Button>
-          <Button variant="secondary" onClick={resetBill}><FilePlus2 size={16} /> New</Button>
-          {canWrite && <Button variant="secondary" onClick={handleSaveDraft} disabled={Boolean(savedId && savedBill?.status !== 'draft')}><Save size={16} /> Save draft</Button>}
-          {canWrite && <Button onClick={handleSave}><Save size={16} /> {savedId ? 'Complete / Update' : 'Complete sale'}</Button>}
         </div>
       </div>
 
@@ -612,91 +615,39 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         </ol>
       </details>}
 
-      {voiceOpen && <div className="mb-4 no-print"><VoiceBillingAssistant inventory={inventory} onApply={applyVoiceDraft} /></div>}
+      <div className="min-w-0 pb-28">
+        <div className="mb-3 flex flex-wrap items-center gap-2 no-print">
+          <ProductSearch inventory={inventory} retailMode={userData?.storeType !== 'pharmacy'} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true}
+            onPick={(nextItem) => setItems((current) => {
+              if (nextItem.inventoryId) {
+                const existingIndex = current.findIndex((item) => item.inventoryId === nextItem.inventoryId);
+                if (existingIndex >= 0) return current.map((item, index) => index === existingIndex ? { ...item, qty: toNumber(item.qty) + 1 } : item);
+              }
+              const blankIndex = current.findIndex((item) => !item.description && !toNumber(item.rate));
+              if (blankIndex >= 0) return current.map((item, index) => index === blankIndex ? nextItem : item);
+              return [...current, nextItem];
+            })}
+            onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
+          <Button variant="secondary" onClick={() => { setPickerOpen(true); }}><LayoutTemplate size={16} /> {template.name}</Button>
+          <Button variant="secondary" onClick={() => setVoiceOpen((open) => !open)} aria-expanded={voiceOpen}><Mic size={16} /> Speak a Bill</Button>
+          <Button variant="secondary" onClick={resetBill}><FilePlus2 size={16} /> New</Button>
+          {canWrite && <Button variant="secondary" onClick={handleSaveDraft} disabled={Boolean(savedId && savedBill?.status !== 'draft')}><Save size={16} /> Save Draft</Button>}
+          <Button variant="secondary" onClick={handlePrint}><Printer size={16} /> Print</Button>
+          <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> PDF</Button>
+          <Button variant="secondary" onClick={() => setShowPaymentDetails((visible) => !visible)} aria-pressed={showPaymentDetails} disabled={!canWrite}>UPI / Bank {showPaymentDetails ? 'On' : 'Off'}</Button>
+          <Button variant="secondary" onClick={handleShare} disabled={busy === 'share'}><Share2 size={16} /> WhatsApp Share</Button>
+          {canWrite && <Button onClick={handleSave}><Save size={16} /> Complete Sale</Button>}
+        </div>
 
-      <div className="flex min-w-0 flex-col gap-5">
-        <fieldset disabled={!canWrite} aria-label="Invoice editor" className="min-w-0 space-y-4 no-print">
-          <Card className="p-4">
-            <div className="grid min-w-0 grid-cols-2 gap-3 xl:grid-cols-4">
-              <Field as="select" label="Document Type" value={invoice.docType} onChange={setInvoiceField('docType')} className="min-w-0">
-                {DOCUMENT_TYPES.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
-              </Field>
-              <Field label="Invoice Number" value={invoice.invoiceNumber} onChange={setInvoiceField('invoiceNumber')} className="min-w-0" />
-              <Field label="Date" type="date" value={invoice.date} onChange={setInvoiceField('date')} className="min-w-0" />
-              <Field as="select" label="Tax Type" value={taxMode} onChange={(e) => changeTaxMode(e.target.value)} className="min-w-0">
-                <option value="intra">CGST + SGST</option>
-                <option value="inter">IGST</option>
-                <option value="none">No Tax</option>
-              </Field>
-            </div>
-          </Card>
-
-          <Card className="min-w-0 p-4">
-            <h2 className="mb-3 text-sm font-semibold text-white">Customer / Party</h2>
-            <div className="grid min-w-0 grid-cols-2 gap-3">
-              <div className="col-span-2 min-w-0 sm:col-span-1">
-                <label htmlFor="buyer-name" className="field-label">Patient / Customer Name</label>
-                <input id="buyer-name" list="customer-list" className="field min-w-0" value={buyer.name} placeholder="Cash Customer"
-                  onChange={(e) => { setBuyerField('name')(e); pickCustomer(e.target.value); }} autoComplete="off" />
-                <datalist id="customer-list">
-                  {customers.map((c) => <option key={c.id} value={c.name} />)}
-                </datalist>
-              </div>
-              <Field label="Mobile" type="tel" inputMode="tel" value={buyer.phone} onChange={setBuyerField('phone')} className="col-span-2 min-w-0 sm:col-span-1" />
-              <details className="col-span-2 min-w-0 rounded-xl border border-white/[0.07] px-3 py-2.5">
-                <summary className="cursor-pointer text-sm font-semibold text-slate-300">More Details</summary>
-                <div className="mt-3 grid min-w-0 grid-cols-2 gap-3">
-                  <Field label="Doctor Name" value={buyer.doctorName || ''} onChange={setBuyerField('doctorName')} className="col-span-2 min-w-0 sm:col-span-1" />
-                  <Field label="Patient Age" type="number" min="0" inputMode="numeric" value={buyer.patientAge || ''} onChange={setBuyerField('patientAge')} className="min-w-0" />
-                  <Field as="select" label="Patient Gender" value={buyer.patientGender || ''} onChange={setBuyerField('patientGender')} className="min-w-0">
-                    <option value="">Select</option><option>Female</option><option>Male</option><option>Other</option>
-                  </Field>
-                  <Field label="Address" value={buyer.address} onChange={setBuyerField('address')} className="col-span-2 min-w-0" />
-                  <Field label="GSTIN" value={buyer.gstin} onChange={(e) => setBuyer((b) => ({ ...b, gstin: e.target.value.toUpperCase() }))} className="min-w-0" />
-                  <Field label="D.L. No" value={buyer.dlNumber} onChange={setBuyerField('dlNumber')} className="min-w-0" />
-                </div>
-              </details>
-            </div>
-          </Card>
-
-          <Card className="p-4">
-            <h2 className="text-sm font-semibold text-white mb-3">Items</h2>
-            <ItemsEditor items={items} setItems={setItems} inventory={inventory} storeType={userData?.storeType} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
-          </Card>
-
-          <Card className="p-4">
-            <div className="grid grid-cols-2 gap-3">
-              <Field as="select" label="Payment Mode" value={invoice.paymentMode} onChange={setInvoiceField('paymentMode')}>
-                {PAYMENT_MODES.map((m) => <option key={m}>{m}</option>)}
-              </Field>
-              <Field label="Extra Discount (₹)" type="number" inputMode="decimal" min="0" value={extraDiscount} onChange={(e) => setExtraDiscount(e.target.value)} />
-              <Field label="Delivery / Packing Charges (₹) · optional" type="number" inputMode="decimal" min="0" value={additionalCharge} onChange={(e) => setAdditionalCharge(e.target.value)} />
-              <Field label="Amount Received (₹) · optional" type="number" inputMode="decimal" min="0" value={amountReceived} onChange={(e) => setAmountReceived(e.target.value)} />
-              <Field label="Due Date" type="date" value={invoice.dueDate} onChange={setInvoiceField('dueDate')} />
-              <Field label="Place of Supply" value={invoice.placeOfSupply} onChange={setInvoiceField('placeOfSupply')} />
-              <Field as="textarea" rows={2} label="Notes" value={invoice.notes} onChange={setInvoiceField('notes')} className="col-span-2" />
-            </div>
-            <dl className="mt-4 pt-4 border-t border-white/10 grid grid-cols-2 gap-y-1.5 text-sm">
-              <dt className="text-slate-400">Taxable</dt><dd className="text-right tabular">{formatMoney(totals.taxableValue)}</dd>
-              {totals.cgst > 0 && <><dt className="text-slate-400">CGST</dt><dd className="text-right tabular">{formatMoney(totals.cgst)}</dd><dt className="text-slate-400">SGST</dt><dd className="text-right tabular">{formatMoney(totals.sgst)}</dd></>}
-              {totals.igst > 0 && <><dt className="text-slate-400">IGST</dt><dd className="text-right tabular">{formatMoney(totals.igst)}</dd></>}
-              {totals.additionalCharge > 0 && <><dt className="text-slate-400">Delivery / Packing</dt><dd className="text-right tabular">{formatMoney(totals.additionalCharge)}</dd></>}
-              {totals.amountReceived > 0 && <><dt className="text-slate-400">Received</dt><dd className="text-right tabular">{formatMoney(amountReceived)}</dd><dt className="text-slate-400">Balance Due / Udhaar</dt><dd className="text-right tabular">{formatMoney(totals.balanceDue)}</dd></>}
-              <dt className="text-white font-bold text-base">Grand Total</dt><dd className="text-right font-extrabold text-base text-brand-green tabular">{formatMoney(totals.grandTotal)}</dd>
-            </dl>
-          </Card>
-        </fieldset>
+        {voiceOpen && <div className="mb-3 no-print"><VoiceBillingAssistant inventory={inventory} onApply={applyVoiceDraft} /></div>}
 
         <div className="min-w-0">
-          <div className="mb-3 flex flex-wrap gap-2 no-print">
+          <div className="mb-3 flex justify-end no-print">
             <Button variant="secondary" onClick={() => { setPreviewZoom(1); setPreviewModalOpen(true); }}><Maximize2 size={16} /> Expand preview</Button>
-            <Button variant="secondary" onClick={handlePrint}><Printer size={16} /> Print</Button>
-            <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> {busy === 'pdf' ? 'Preparing...' : 'PDF'}</Button>
-            <Button variant="secondary" onClick={() => setShowPaymentDetails((visible) => !visible)} aria-pressed={showPaymentDetails} disabled={!canWrite}>UPI / Bank {showPaymentDetails ? 'On' : 'Off'}</Button>
-            <Button variant="secondary" onClick={handleShare} disabled={busy === 'share'}><Share2 size={16} /> {busy === 'share' ? 'Preparing...' : 'Share'}</Button>
           </div>
-          <div className="min-w-0 rounded-2xl bg-slate-300/90 p-3 sm:p-5 xl:max-h-[calc(100dvh-9rem)] xl:overflow-y-auto">
+          <div className="min-w-0 rounded-2xl bg-slate-300/90 p-3 sm:p-5">
             <InvoicePreview ref={paperRef} doc={docData} templateId={templateId} />
+            {canWrite && <button type="button" onClick={docData.onAddItem} className="no-print mx-auto mt-3 flex rounded-lg border border-dashed border-slate-500 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-white">+ Add Item</button>}
           </div>
         </div>
       </div>

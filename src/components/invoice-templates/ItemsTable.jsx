@@ -12,7 +12,7 @@ const fullDescription = (line) => (
     {(line.salt || line.manufacturer || line._onEdit) && <details className="invoice-item-details">
       <summary className="no-print text-[9px] cursor-pointer text-gray-500">Item details</summary>
       <div className="grid grid-cols-2 gap-x-1 text-[9px] text-gray-500">
-        <span>Salt {editValue(line, 'salt', line.salt)}</span><span>Manufacturer {editValue(line, 'manufacturer', line.manufacturer)}</span>
+        {line._medical && <span>Composition {editValue(line, 'salt', line.salt)}</span>}<span>Manufacturer {editValue(line, 'manufacturer', line.manufacturer)}</span>
         <span>HSN {editValue(line, 'hsn', line.hsn)}</span><span>Batch {editValue(line, 'batch', line.batch)}</span>
         <span>Expiry {editValue(line, 'expiry', line.expiry)}</span><span>MRP {editValue(line, 'mrp', line.mrp, 'number')}</span>
       </div>
@@ -69,6 +69,7 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
     <table className="w-full border-collapse" style={{ fontSize }}>
       <thead>
         <tr style={headStyle}>
+          {lines.some((line) => line._onRemove) && <th className="no-print px-1 py-1" aria-label="Actions" />}
           {cols.map((c) => (
             <th
               key={c.key}
@@ -83,6 +84,7 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
       <tbody>
         {lines.map((l, i) => (
           <tr key={l.id || i} style={variant === 'striped' && i % 2 ? { backgroundColor: `${accent}08` } : undefined}>
+            {lines.some((line) => line._onRemove) && <td className="no-print px-1 py-1 align-top"><button type="button" onClick={l._onRemove} aria-label={`Remove ${l.description || 'invoice item'}`} className="rounded p-1 text-gray-500 hover:bg-red-50 hover:text-red-600">×</button></td>}
             {cols.map((c) => (
               <td key={c.key} className={`${cell} px-1.5 py-1 align-top text-gray-700 ${alignClass[c.align]}`}>
                 {c.get(l)}

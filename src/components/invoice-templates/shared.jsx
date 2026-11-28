@@ -47,9 +47,10 @@ export function StoreLines({ store, center = false, light = false, onEdit }) {
   const edit = (key) => onEdit ? (value) => onEdit('store', key, value) : undefined;
   return (
     <div className={`text-[11px] leading-relaxed ${muted} ${center ? 'text-center' : ''}`}>
+      {(store.tagline || onEdit) && <div className="invoice-optional italic"><InlineField value={store.tagline} onChange={edit('tagline')} label="Store tagline" optional placeholder="Tagline" /></div>}
       {(store.address || onEdit) && <div className="whitespace-pre-line"><InlineField value={store.address} onChange={edit('address')} label="Store address" optional placeholder="Address" /></div>}
       {(store.phone || store.email || onEdit) && <div><span className="invoice-optional">{store.phone ? 'Ph: ' : ''}<InlineField value={store.phone} onChange={edit('phone')} label="Store phone" optional placeholder="Phone" /></span>{store.email && `  |  ${store.email}`}</div>}
-      {(store.gstin || store.dlNumber || onEdit) && <div className="font-semibold"><span className="invoice-optional">{store.gstin ? 'GSTIN: ' : ''}<InlineField value={store.gstin} onChange={edit('gstin')} label="Store GSTIN" optional placeholder="GSTIN" /></span><span className="invoice-optional">{store.dlNumber ? '  |  D.L. No: ' : ''}<InlineField value={store.dlNumber} onChange={edit('dlNumber')} label="Drug license / FSSAI" optional placeholder="DL / FSSAI" /></span></div>}
+      {(store.gstin || store.dlNumber || store.fssai || onEdit) && <div className="font-semibold"><span className="invoice-optional">{store.gstin ? 'GSTIN: ' : ''}<InlineField value={store.gstin} onChange={edit('gstin')} label="Store GSTIN" optional placeholder="GSTIN" /></span><span className="invoice-optional">{store.dlNumber ? '  |  D.L. No: ' : ''}<InlineField value={store.dlNumber} onChange={edit('dlNumber')} label="Drug license" optional placeholder="DL No." /></span><span className="invoice-optional">{store.fssai ? '  |  FSSAI: ' : ''}<InlineField value={store.fssai} onChange={edit('fssai')} label="FSSAI license" optional placeholder="FSSAI No." /></span></div>}
     </div>
   );
 }
@@ -62,8 +63,8 @@ export function BuyerBlock({ buyer, title = 'Bill To', accent, onEdit }) {
       <div className="text-[13px] font-bold text-gray-900"><InlineField value={buyer.name || 'Cash Customer'} onChange={edit('name')} label="Customer name" /></div>
       {(buyer.address || onEdit) && <div className="text-gray-600 whitespace-pre-line"><InlineField value={buyer.address} onChange={edit('address')} label="Customer address" optional placeholder="Address" /></div>}
       {(buyer.phone || onEdit) && <div className="text-gray-600 invoice-optional">{buyer.phone ? 'Ph: ' : ''}<InlineField value={buyer.phone} onChange={edit('phone')} label="Customer phone" optional placeholder="Phone" /></div>}
-      {(buyer.doctorName || onEdit) && <div className="text-gray-600 invoice-optional">{buyer.doctorName ? 'Doctor: ' : ''}<InlineField value={buyer.doctorName} onChange={edit('doctorName')} label="Doctor name" optional placeholder="Doctor" /></div>}
-      {(buyer.patientAge || buyer.patientGender || onEdit) && <div className="text-gray-600 invoice-optional">{buyer.patientAge || buyer.patientGender ? 'Patient: ' : ''}<InlineField value={buyer.patientAge} onChange={edit('patientAge')} label="Patient age" optional placeholder="Age" />{buyer.patientAge && buyer.patientGender ? ' / ' : ''}<InlineField value={buyer.patientGender} onChange={edit('patientGender')} label="Patient gender" optional placeholder="Gender" /></div>}
+      {(buyer.doctorName || (onEdit && buyer._medical)) && <div className="text-gray-600 invoice-optional">{buyer.doctorName ? 'Doctor: ' : ''}<InlineField value={buyer.doctorName} onChange={edit('doctorName')} label="Doctor name" optional placeholder="Doctor" /></div>}
+      {buyer._medical && (buyer.patientAge || buyer.patientGender || onEdit) && <div className="text-gray-600 invoice-optional">{buyer.patientAge || buyer.patientGender ? 'Patient: ' : ''}<InlineField value={buyer.patientAge} onChange={edit('patientAge')} label="Patient age" optional placeholder="Age" />{buyer.patientAge && buyer.patientGender ? ' / ' : ''}<InlineField value={buyer.patientGender} onChange={edit('patientGender')} label="Patient gender" optional placeholder="Gender" /></div>}
       {(buyer.gstin || onEdit) && <div className="text-gray-800 font-semibold invoice-optional">{buyer.gstin ? 'GSTIN: ' : ''}<InlineField value={buyer.gstin} onChange={edit('gstin')} label="Customer GSTIN" optional placeholder="GSTIN" /></div>}
       {(buyer.dlNumber || onEdit) && <div className="text-gray-800 invoice-optional">{buyer.dlNumber ? 'D.L. No: ' : ''}<InlineField value={buyer.dlNumber} onChange={edit('dlNumber')} label="Customer drug license" optional placeholder="D.L. No" /></div>}
       {(buyer.stateName || onEdit) && <div className="text-gray-600 invoice-optional">{buyer.stateName ? 'State: ' : ''}<InlineField value={buyer.stateName} onChange={edit('stateName')} label="Customer state" optional placeholder="State" /></div>}
@@ -75,9 +76,9 @@ export function MetaGrid({ invoice, rows, className = '', onEdit }) {
   const all = rows || [
     ['Invoice No', invoice.invoiceNumber, 'invoiceNumber', 'text'],
     ['Date', dt(invoice.date), 'date', 'date'],
-    invoice.dueDate && ['Due Date', dt(invoice.dueDate), 'dueDate', 'date'],
-    invoice.paymentMode && ['Payment', invoice.paymentMode, 'paymentMode', 'text'],
-    invoice.placeOfSupply && ['Place of Supply', invoice.placeOfSupply, 'placeOfSupply', 'text'],
+    (invoice.dueDate || onEdit) && ['Due Date', dt(invoice.dueDate), 'dueDate', 'date'],
+    (invoice.paymentMode || onEdit) && ['Payment', invoice.paymentMode, 'paymentMode', 'select'],
+    (invoice.placeOfSupply || onEdit) && ['Place of Supply', invoice.placeOfSupply, 'placeOfSupply', 'text'],
   ].filter(Boolean);
   const keys = { 'Invoice No': 'invoiceNumber', 'Challan No': 'invoiceNumber', Date: 'date' };
   return (
@@ -88,7 +89,9 @@ export function MetaGrid({ invoice, rows, className = '', onEdit }) {
         return <React.Fragment key={k}>
           <span className="text-gray-500">{k}</span>
           <span className="font-semibold text-gray-900 text-right">{key && onEdit
-            ? <InlineField value={type === 'date' || key === 'date' ? current : current} onChange={(value) => onEdit('invoice', key, value)} label={k} type={type || (key === 'date' || key === 'dueDate' ? 'date' : 'text')} />
+            ? type === 'select'
+              ? <InlineSelect value={current} options={['Cash', 'UPI', 'Card', 'Credit'].map((value) => ({ value, label: value }))} onChange={(value) => onEdit('invoice', key, value)} label={k} />
+              : <InlineField value={current} onChange={(value) => onEdit('invoice', key, value)} label={k} type={type || (key === 'date' || key === 'dueDate' ? 'date' : 'text')} />
             : v || '-'}</span>
         </React.Fragment>;
       })}

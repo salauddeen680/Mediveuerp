@@ -79,10 +79,11 @@
 
 .tabular { font-variant-numeric: tabular-nums; }
  .safe-bottom { padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)); }
-.billing-mobile-actions { bottom: calc(4rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
+
 @media (min-width: 1024px) {
   .desktop-sidebar-open .billing-mobile-actions { left: 16rem; }
 }
+.billing-mobile-actions { bottom: calc(.5rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
 .desktop-sidebar-open .billing-mobile-actions { z-index: 20; }
 
 .auth-scene {
@@ -159,11 +160,12 @@
 .auth-panel .btn-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 35px rgba(52,177,201,.28); }
 .tenant-header, .site-header { height: auto; min-height: 4rem; padding-top: .625rem; }
 .drawer-header, .sidebar-header { flex: 0 0 auto; min-height: 4rem; height: auto; padding-top: .625rem; }
-@supports (padding-top: max(env(safe-area-inset-top), 28px)) {
-  .native-platform .tenant-header, .native-platform .site-header, .native-platform .drawer-header, .native-platform .sidebar-header { padding-top: max(env(safe-area-inset-top), 28px); min-height: calc(4rem + max(env(safe-area-inset-top), 28px)); }
+@supports (padding-top: env(safe-area-inset-top)) {
+  .native-platform .tenant-header, .native-platform .site-header, .native-platform .drawer-header, .native-platform .sidebar-header { padding-top: env(safe-area-inset-top, 0px); min-height: calc(4rem + env(safe-area-inset-top, 0px)); }
 }
 @media (min-width: 1024px) {
   .tenant-header, .site-header, .sidebar-header { padding-top: .625rem; min-height: 4rem; }
+  .native-platform .tenant-header, .native-platform .site-header, .native-platform .sidebar-header { padding-top: env(safe-area-inset-top, 0px); min-height: calc(4rem + env(safe-area-inset-top, 0px)); }
 }
 .sidebar-drawer { padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)); animation: sidebar-drawer-in 180ms ease-out both; }
 @keyframes sidebar-drawer-in { from { opacity: .85; transform: translateX(-100%); } to { opacity: 1; transform: translateX(0); } }

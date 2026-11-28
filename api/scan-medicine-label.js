@@ -4,8 +4,8 @@ import { generateGeminiJson } from '../server/gemini.js';
 const schema = {
   type: 'OBJECT',
   properties: {
-    name: { type: 'STRING' }, manufacturer: { type: 'STRING' }, barcode: { type: 'STRING' }, packSize: { type: 'STRING' },
-    composition: { type: 'STRING' }, mrp: { type: 'NUMBER' }, batch: { type: 'STRING' }, mfgDate: { type: 'STRING', description: 'MM/YYYY when visible.' },
+    name: { type: 'STRING' }, manufacturer: { type: 'STRING' }, brand: { type: 'STRING' }, category: { type: 'STRING' }, unit: { type: 'STRING' }, barcode: { type: 'STRING' }, packSize: { type: 'STRING' },
+    composition: { type: 'STRING' }, mrp: { type: 'NUMBER' }, sellingPrice: { type: 'NUMBER' }, gstPercent: { type: 'NUMBER' }, batch: { type: 'STRING' }, mfgDate: { type: 'STRING', description: 'MM/YYYY when visible.' },
     expiryDate: { type: 'STRING', description: 'MM/YYYY when visible.' }, hsn: { type: 'STRING' },
   },
   required: ['name', 'manufacturer', 'barcode', 'packSize', 'composition', 'mrp', 'batch', 'mfgDate', 'expiryDate', 'hsn'],
@@ -13,6 +13,36 @@ const schema = {
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
+  if (req.method === 'GET') {
+    try {
+      await authenticate(req);
+      const barcode = String(req.query?.barcode || '').replace(/\D/g, '');
+      if (!/^\d{8,14}$/.test(barcode)) return respond(res, 400, { error: 'Enter a valid product barcode.' });
+      for (const host of ['https://in.openfoodfacts.org', 'https://world.openfoodfacts.org']) {
+        let response;
+        try {
+          response = await fetch(`${host}/api/v2/product/${encodeURIComponent(barcode)}.json?fields=product_name,product_name_en,brands,quantity,categories,product_quantity_unit,brands_tags`, { signal: AbortSignal.timeout(5000) });
+        } catch {
+          continue;
+        }
+        if (!response.ok) continue;
+        const payload = await response.json().catch(() => null);
+        const product = payload?.status === 1 ? payload.product : null;
+        if (!product) continue;
+        return respond(res, 200, { found: true, product: {
+          name: String(product.product_name || product.product_name_en || '').trim(),
+          manufacturer: String(product.brands || '').split(',')[0].trim(),
+          category: String(product.categories || '').split(',')[0].trim(),
+          packSize: String(product.quantity || '').trim(),
+          unit: String(product.product_quantity_unit || 'piece').trim(),
+        } });
+      }
+      return respond(res, 200, { found: false });
+    } catch (error) {
+      if (error?.statusCode || String(error?.code || '').startsWith('auth/')) return handleError(res, error);
+      return respond(res, 502, { error: 'Barcode lookup is temporarily unavailable.' });
+    }
+  }
   if (!method(req, res, 'POST')) return;
   try {
     const uid = await authenticate(req);
@@ -31,8 +61,10 @@ export default async function handler(req, res) {
     await recordStoreUsage(uid, 'labelScans');
     return respond(res, 200, {
       name: String(parsed.name || parsed.productName || parsed.medicineName || '').trim().slice(0, 160), manufacturer: String(parsed.manufacturer || parsed.company || '').trim().slice(0, 160), barcode: String(parsed.barcode || parsed.gtin || parsed.ean || parsed.upc || '').replace(/\s/g, '').slice(0, 32),
+      brand: String(parsed.brand || '').slice(0, 160), category: String(parsed.category || '').slice(0, 100), unit: String(parsed.unit || '').slice(0, 40),
       packSize: String(parsed.packSize || '').slice(0, 80), composition: String(parsed.composition || '').slice(0, 300), mrp: Number(parsed.mrp) || 0,
-      batch: String(parsed.batch || '').slice(0, 80), mfgDate: String(parsed.mfgDate || '').slice(0, 10), expiryDate: String(parsed.expiryDate || '').slice(0, 10), hsn: String(parsed.hsn || '').slice(0, 32),
+      sellingPrice: Number(parsed.sellingPrice) || 0, gstPercent: Number(parsed.gstPercent) || 0,
+      batch: String(parsed.batch || parsed.batchNumber || '').slice(0, 80), mfgDate: String(parsed.mfgDate || '').slice(0, 10), expiryDate: String(parsed.expiryDate || '').slice(0, 10), hsn: String(parsed.hsn || '').slice(0, 32),
     });
   } catch (error) {
     if (error?.statusCode || String(error?.code || '').startsWith('auth/')) return handleError(res, error);

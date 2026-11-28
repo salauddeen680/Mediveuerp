@@ -18,7 +18,7 @@ export const fromInventory = (inv, retailMode = false) => ({
   packSize: inv.packSize || '',
   packRate: inv.packRate || inv.rate || '',
   mrp: inv.mrp || '',
-  rate: inv.rate || '',
+  rate: inv.sellingPrice || inv.rate || '',
   gstPercent: inv.gstPercent ?? 12,
 });
 
@@ -41,7 +41,7 @@ function qrLookupValues(rawValue) {
   return [...new Set(values.filter(Boolean))];
 }
 
-function ProductSearch({ inventory, onPick, onBarcodeNotFound, canViewPurchaseRateAndProfit, retailMode }) {
+export function ProductSearch({ inventory, onPick, onBarcodeNotFound, canViewPurchaseRateAndProfit, retailMode }) {
   const itemLabel = retailMode ? 'product' : 'medicine';
   const [term, setTerm] = useState('');
   const [active, setActive] = useState(0);
@@ -108,7 +108,7 @@ function ProductSearch({ inventory, onPick, onBarcodeNotFound, canViewPurchaseRa
   }, [term, inventory]);
 
   const pick = (inv) => {
-    onPick(inv ? fromInventory(inv) : { ...emptyItem(), description: term.trim().toUpperCase() });
+    onPick(inv ? fromInventory(inv, retailMode) : { ...emptyItem(), description: term.trim().toUpperCase() });
     setTerm('');
     setActive(0);
     inputRef.current?.focus();
@@ -302,7 +302,7 @@ function ItemRow({ item, index, onChange, onRemove, retailMode }) {
 }
 
 export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFound, canViewPurchaseRateAndProfit = false, storeType = 'pharmacy' }) {
-  const retailMode = storeType === 'retail';
+  const retailMode = storeType !== 'pharmacy';
   const onChange = (index, key, value) => {
     setItems((prev) => prev.map((item, i) => {
       if (i !== index) return item;

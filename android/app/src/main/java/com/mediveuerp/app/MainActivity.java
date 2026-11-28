@@ -16,6 +16,8 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+        getWindow().setStatusBarColor(android.graphics.Color.rgb(11, 18, 32));
+        getWindow().setNavigationBarColor(android.graphics.Color.rgb(11, 18, 32));
 
         WebView webView = getBridge().getWebView();
         WebSettings settings = webView.getSettings();
