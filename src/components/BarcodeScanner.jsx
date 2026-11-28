@@ -44,6 +44,17 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
   useEffect(() => { onScanRef.current = onScan; }, [onScan]);
 
   useEffect(() => {
+    const onHardwareBack = (event) => {
+      if (active) {
+        event.preventDefault();
+        setActive(false);
+      }
+    };
+    window.addEventListener('mediveu:back', onHardwareBack);
+    return () => window.removeEventListener('mediveu:back', onHardwareBack);
+  }, [active]);
+
+  useEffect(() => {
     if (!active) return undefined;
     const closeOnEscape = (event) => { if (event.key === 'Escape') setActive(false); };
     window.addEventListener('keydown', closeOnEscape);

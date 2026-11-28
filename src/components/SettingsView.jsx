@@ -16,6 +16,7 @@ const GENERAL_FIELDS = [
   ['email', 'Email'],
   ['gstin', 'GSTIN'],
   ['dlNumber', 'Drug License No.'],
+  ['fssai', 'FSSAI License No.'],
   ['stateName', 'State'],
   ['upiId', 'UPI ID (for QR on bill)'],
 ];
@@ -24,7 +25,7 @@ const BANK_FIELDS = [['bankName', 'Bank Name'], ['accountNo', 'Account No.'], ['
 
 export default function SettingsView({ user, userData, data, showToast, navigate }) {
   const s = userData?.settings || {};
-  const [general, setGeneral] = useState(() => ({ ...Object.fromEntries(GENERAL_FIELDS.map(([k]) => [k, ''])), ...Object.fromEntries(BANK_FIELDS.map(([k]) => [k, ''])), terms: '', storeType: userData?.storeType === 'retail' ? 'retail' : 'pharmacy', ...(s.general || {}) }));
+  const [general, setGeneral] = useState(() => ({ ...Object.fromEntries(GENERAL_FIELDS.map(([k]) => [k, ''])), ...Object.fromEntries(BANK_FIELDS.map(([k]) => [k, ''])), terms: '', storeType: userData?.storeType || 'pharmacy', ...(s.general || {}) }));
   const [invoice, setInvoice] = useState(() => ({ prefix: 'INV', defaultTemplate: userData?.storeType === 'retail' ? 'classic' : 'pharma', allowedTemplates: TEMPLATES.map((template) => template.id), ...(s.invoice || {}) }));
   const allowedTemplates = Array.isArray(invoice.allowedTemplates) ? invoice.allowedTemplates : TEMPLATES.map((template) => template.id);
   const toggleTemplate = (templateId) => setInvoice((current) => {
@@ -44,9 +45,9 @@ export default function SettingsView({ user, userData, data, showToast, navigate
     e.preventDefault();
     try {
       const batch = writeBatch(db);
-      const storeType = general.storeType === 'retail' ? 'retail' : 'pharmacy';
-      batch.set(doc(db, 'stores', user.storeId), { storeType, updatedAt: new Date() }, { merge: true });
-      batch.set(storeDocument(user.storeId, 'settings', 'general'), { ...general, storeType }, { merge: true });
+      const storeType = general.storeType || 'pharmacy';
+      batch.set(doc(db, 'stores', user.storeId), { storeType, businessType: storeType, updatedAt: new Date() }, { merge: true });
+      batch.set(storeDocument(user.storeId, 'settings', 'general'), { ...general, storeType, businessType: storeType }, { merge: true });
       batch.set(storeDocument(user.storeId, 'settings', 'invoice'), invoice, { merge: true });
       await batch.commit();
       showToast('Settings saved');
@@ -117,7 +118,7 @@ export default function SettingsView({ user, userData, data, showToast, navigate
       <Card className="p-5">
         <h2 className="font-bold text-white mb-4">Store profile</h2>
         <div className="grid sm:grid-cols-2 gap-4">
-          <Field as="select" label="Business type" value={general.storeType || 'pharmacy'} onChange={g('storeType')}><option value="pharmacy">Pharmacy / Medical store</option><option value="retail">General retail store</option></Field>
+          <Field as="select" label="Business type" value={general.storeType || 'pharmacy'} onChange={g('storeType')}><option value="pharmacy">Medical / Pharmacy</option><option value="retail">General retail store</option><option value="kirana">Kirana / Grocery</option><option value="electronics">Electronics</option><option value="garments">Garments</option><option value="hardware">Hardware</option></Field>
           {GENERAL_FIELDS.map(([k, label, cls]) => <Field key={k} label={label} value={general[k]} onChange={g(k)} className={cls} required={k === 'storeName'} />)}
         </div>
       </Card>

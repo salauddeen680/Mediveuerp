@@ -27,8 +27,18 @@ service cloud.firestore {
         && get(memberPath(storeId, request.auth.uid)).data.role in roles;
     }
 
+    function isStoreOwner(storeId) {
+      let storePath = /databases/$(database)/documents/stores/$(storeId);
+      return signedIn()
+        && (storeId == request.auth.uid
+          || (exists(storePath) && get(storePath).data.get('ownerUid', '') == request.auth.uid)
+          || (exists(storePath) && request.auth.token.email is string
+            && get(storePath).data.get('ownerEmail', '').lower() == request.auth.token.email.lower())
+          || (isStoreMember(storeId) && get(memberPath(storeId, request.auth.uid)).data.role == 'owner'));
+    }
+
     function isOwnerOrManager(storeId) {
-      return hasRole(storeId, ['owner', 'manager']);
+      return isStoreOwner(storeId) || hasRole(storeId, ['manager']);
     }
 
     function hasPermission(storeId, permission, defaultValue) {
@@ -152,6 +162,7 @@ service cloud.firestore {
           'ownerUid', 'name', 'status', 'plan', 'subscriptionEndsAt', 'createdAt', 'migrationStatus'
         ]));
       allow update: if isSuperAdmin()
+        || isStoreOwner(storeId)
         || (signedIn() && request.auth.token.admin == true
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['plan', 'status', 'createdAt']))
         || (migrationOwner(storeId)

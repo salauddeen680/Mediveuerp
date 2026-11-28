@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { Eye, Monitor, Smartphone, X } from 'lucide-react';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { StatusBar } from '@capacitor/status-bar';
 import { auth, db, firebaseConfigError } from './firebase';
 import { storeCollection, storeDocument } from './lib/storeAccess';
@@ -67,8 +68,12 @@ function AuthenticatedApp() {
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
-    StatusBar.setOverlaysWebView({ overlay: false }).catch((error) => {
-      console.warn('Native status bar inset configuration could not be applied:', error);
+    Promise.all([
+      StatusBar.setOverlaysWebView({ overlay: false }),
+      StatusBar.setBackgroundColor({ color: '#0b1220' }),
+      StatusBar.setStyle({ style: 'LIGHT' }),
+    ]).catch((error) => {
+      console.warn('Native status bar configuration could not be applied:', error);
     });
   }, []);
 
@@ -254,6 +259,36 @@ function AuthenticatedApp() {
     window.scrollTo(0, 0);
   }, []);
 
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return undefined;
+    let active = true;
+    let listener;
+    let lastBackAt = 0;
+    CapacitorApp.addListener('backButton', () => {
+      const backEvent = new Event('mediveu:back', { cancelable: true });
+      window.dispatchEvent(backEvent);
+      if (backEvent.defaultPrevented) return;
+      if (view === 'tenant' && path !== 'dashboard') {
+        navigate('tenant', 'dashboard');
+        return;
+      }
+      const now = Date.now();
+      if (now - lastBackAt < 2000) {
+        CapacitorApp.exitApp();
+        return;
+      }
+      lastBackAt = now;
+      showToast('Press back again to exit', 'info');
+    }).then((handle) => {
+      listener = handle;
+      if (!active) handle.remove();
+    });
+    return () => {
+      active = false;
+      listener?.remove();
+    };
+  }, [navigate, path, showToast, view]);
+
   const handleLogout = useCallback(async () => {
     try {
       await signOut(auth);
@@ -291,7 +326,7 @@ function AuthenticatedApp() {
       ...(userDoc || {}),
       ...(storeData || {}),
       storeId: userDoc?.storeId || storeData?.storeId || null,
-      storeType: storeData?.storeType === 'retail' ? 'retail' : 'pharmacy',
+      storeType: storeData?.businessType || storeData?.storeType || 'pharmacy',
       role: membership?.role || userDoc?.role || 'worker',
       permissions: membership?.permissions || {},
       email: userDoc?.email || user?.email || '',
