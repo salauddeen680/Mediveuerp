@@ -15,6 +15,7 @@ export default function CustomerLedger({ user, customer, onBack, canEdit = true,
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
+  const [paymentMode, setPaymentMode] = useState('Cash');
 
   // Firebase se customer ke saare transactions (Bills aur Payments) auto-fetch karna
   useEffect(() => {
@@ -51,13 +52,14 @@ export default function CustomerLedger({ user, customer, onBack, canEdit = true,
         customerName: customer.name,
         type: 'CREDIT', // CREDIT matlab customer ne paise jama karwaye
         amount: Number(paymentAmount),
-        description: paymentNote || 'Payment Received (Cash/Online)',
+        description: `Payment received (${paymentMode})${paymentNote.trim() ? ` · ${paymentNote.trim()}` : ''}`,
         date: new Date().toISOString(),
         timestamp: serverTimestamp()
       });
       setShowPaymentModal(false);
       setPaymentAmount('');
       setPaymentNote('');
+      setPaymentMode('Cash');
       showToast?.('Payment recorded');
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'The customer payment could not be saved.'), 'error');
@@ -177,11 +179,15 @@ export default function CustomerLedger({ user, customer, onBack, canEdit = true,
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Payment Mode / Notes</label>
-                <input 
-                  type="text" 
+                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Payment Method</label>
+                <select className="w-full bg-slate-900 border border-slate-600 rounded-lg p-3 text-white outline-none focus:border-emerald-500" value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}><option>Cash</option><option>UPI</option><option>Bank</option></select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Reference / Notes (optional)</label>
+                <input
+                  type="text"
                   className="w-full bg-slate-900 border border-slate-600 rounded-lg p-3 text-white outline-none focus:border-emerald-500 transition-colors"
-                  placeholder="e.g. Cash, UPI, Cheque No..."
+                  placeholder="Transaction reference"
                   value={paymentNote}
                   onChange={(e) => setPaymentNote(e.target.value)}
                 />

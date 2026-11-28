@@ -41,14 +41,16 @@ export const exportGSTR1 = (bills) => {
   const formattedData = bills.map((bill, index) => ({
     'Sr No': index + 1,
     'Invoice No': bill.invoiceDetails?.invoiceNumber || 'N/A',
-    'Invoice Date': bill.invoiceDetails?.invoiceDate || 'N/A',
+    'Document Type': bill.invoiceDetails?.docType || 'tax-invoice',
+    'Invoice Date': bill.invoiceDetails?.date || bill.invoiceDetails?.invoiceDate || 'N/A',
     'Customer Name': bill.buyerDetails?.name || 'N/A',
     'Customer GSTIN': bill.buyerDetails?.gstin || 'Unregistered',
-    'State Code': bill.invoiceDetails?.stateCode || '07-DELHI',
+    'State Code': bill.invoiceDetails?.stateCode || '',
     'Taxable Value (Rs)': (bill.totals?.taxableValue || 0).toFixed(2),
     'CGST (Rs)': (bill.totals?.cgst || 0).toFixed(2),
     'SGST (Rs)': (bill.totals?.sgst || 0).toFixed(2),
-    'Total Tax (Rs)': ((bill.totals?.cgst || 0) + (bill.totals?.sgst || 0)).toFixed(2),
+    'IGST (Rs)': (bill.totals?.igst || 0).toFixed(2),
+    'Total Tax (Rs)': ((bill.totals?.cgst || 0) + (bill.totals?.sgst || 0) + (bill.totals?.igst || 0)).toFixed(2),
     'Grand Total (Rs)': (bill.totals?.grandTotal || 0).toFixed(2)
   }));
 

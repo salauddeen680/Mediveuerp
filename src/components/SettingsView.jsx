@@ -18,10 +18,12 @@ const GENERAL_FIELDS = [
   ['dlNumber', 'Drug License No.'],
   ['fssai', 'FSSAI License No.'],
   ['stateName', 'State'],
-  ['upiId', 'UPI ID (for QR on bill)'],
 ];
 
-const BANK_FIELDS = [['bankName', 'Bank Name'], ['accountNo', 'Account No.'], ['ifsc', 'IFSC'], ['branch', 'Branch']];
+const BANK_FIELDS = [
+  ['bankName', 'Bank Name'], ['accountNo', 'Account No.'], ['ifsc', 'IFSC'], ['branch', 'Branch'],
+  ['upiId', 'UPI ID (VPA, e.g. shop@upi)'], ['upiPayeeName', 'UPI Payee Name (optional)'],
+];
 
 export default function SettingsView({ user, userData, data, showToast, navigate }) {
   const s = userData?.settings || {};

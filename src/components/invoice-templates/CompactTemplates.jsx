@@ -32,7 +32,7 @@ export function CompactTemplate({ doc }) {
           <div className="mt-1 text-right text-[9px] font-bold text-emerald-700">Savings vs. MRP: ₹{fmt(savings)}</div>
         </div>
       </div>
-      {options.showPaymentDetails !== false && <div className="mt-3 flex items-start justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={invoice.invoiceNumber} /></div>}
+      {options.showPaymentDetails !== false && <div className="mt-3 flex items-start justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.balanceDue} invoiceNumber={invoice.invoiceNumber} /></div>}
       <div className="mt-5"><Signature store={store} accent={accent} onEdit={doc.onEdit} /></div>
     </Paper>
   );
@@ -42,8 +42,9 @@ function ThermalReceipt({ doc, width, fontSize }) {
   const { store, buyer, invoice, items, totals, options } = doc;
   const lines = visibleLines(items);
   const dash = <div className="border-t border-dashed border-gray-500 my-1.5" />;
+  const savings = lines.reduce((sum, line) => sum + Math.max(0, toNumber(line.mrp) - toNumber(line.rate)) * line.calc.qty, 0);
   return (
-    <Paper width={width} className="px-2 py-3 font-mono" style={{ fontSize, lineHeight: 1.35 }}>
+    <Paper width={width} className={`invoice-thermal ${width === PAPER.t58 ? 'invoice-thermal-58' : 'invoice-thermal-80'} px-2 py-3 font-mono`} style={{ fontSize, lineHeight: 1.35 }}>
       <div className="text-center">
         <div className="font-bold uppercase" style={{ fontSize: fontSize + 4 }}><InlineField value={store.storeName} onChange={doc.onEdit ? (value) => doc.onEdit('store', 'storeName', value) : undefined} label="Store name" optional placeholder="Your Store" /></div>
         {(store.address || doc.onEdit) && <div className="whitespace-pre-line invoice-optional"><InlineField value={store.address} onChange={doc.onEdit ? (value) => doc.onEdit('store', 'address', value) : undefined} label="Store address" optional placeholder="Address" /></div>}
@@ -81,13 +82,15 @@ function ThermalReceipt({ doc, width, fontSize }) {
       {dash}
       <div className="flex justify-between font-bold" style={{ fontSize: fontSize + 3 }}><span>TOTAL</span><span>₹{fmt(totals.grandTotal)}</span></div>
       {doc.onEdit && <div className="flex justify-between items-center"><span>Amount received</span><InlineField value={totals.amountReceived || ''} onChange={(value) => doc.onEdit('options', 'amountReceived', value)} label="Amount received" optional type="number" placeholder="0.00" /></div>}
-      {totals.amountReceived > 0 && <div className="flex justify-between"><span>Balance Due / Udhaar</span><span>{fmt(totals.balanceDue)}</span></div>}
+      {totals.balanceDue > 0 && <div className="flex justify-between font-bold"><span>Balance Due / Udhaar</span><span>{fmt(totals.balanceDue)}</span></div>}
+      {savings > 0 && <div className="flex justify-between font-bold"><span>Savings</span><span>₹{fmt(savings)}</span></div>}
       <div className="flex justify-between"><span>Items: {lines.length}</span><span>Qty: {totals.totalQty}</span></div>
       {doc.onEdit ? <div>Paid by: <InlineSelect value={invoice.paymentMode} options={['Cash', 'UPI', 'Card', 'Credit'].map((value) => ({ value, label: value }))} onChange={(value) => doc.onEdit('invoice', 'paymentMode', value)} label="Payment mode" /></div> : invoice.paymentMode && <div>Paid by: {invoice.paymentMode}</div>}
       {(invoice.notes || doc.onEdit) && <div className="invoice-optional">Note: <InlineField value={invoice.notes} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'notes', value) : undefined} label="Invoice notes" optional placeholder="Note" /></div>}
       {dash}
       <div className="text-center">
-        {options.showPaymentDetails !== false && store.upiId && <div>UPI: {store.upiId}</div>}
+        {options.showPaymentDetails !== false && <UpiQrCode store={store} amount={totals.balanceDue} invoiceNumber={invoice.invoiceNumber} />}
+        {options.showPaymentDetails !== false && store.upiId && <div className="font-bold">UPI: {store.upiId}</div>}
         <div className="font-semibold">Thank you! Visit again.</div>
         <div className="text-gray-500" style={{ fontSize: fontSize - 2 }}>Powered by MEDIVEU ERP</div>
       </div>
@@ -116,7 +119,7 @@ export function KiranaTemplate({ doc }) {
         {savings > 0 && <div className="mb-2 text-center text-xs font-bold text-emerald-800">You saved ₹{fmt(savings)} vs MRP</div>}
         <TotalsBox totals={totals} taxMode={options.taxMode} accent={accent} onEdit={doc.onEdit} />
       </div>
-      {options.showPaymentDetails !== false && <div className="mt-3 flex justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={invoice.invoiceNumber} /></div>}
+      {options.showPaymentDetails !== false && <div className="mt-3 flex justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.balanceDue} invoiceNumber={invoice.invoiceNumber} /></div>}
       <div className="mt-3 text-center text-xs font-semibold text-emerald-900">Thank you for shopping with us</div>
     </Paper>
   );

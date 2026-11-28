@@ -75,8 +75,12 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
     const days = Array.from({ length: 7 }, (_, i) => ({ t: t0 - (6 - i) * DAY, v: 0 }));
     bills.forEach((b) => {
       if (b.status === 'draft' || ['estimate', 'proforma'].includes(b.invoiceDetails?.docType)) return;
-      const amt = toNumber(b.totals?.grandTotal);
-      const ts = toMillis(b.createdAt) || toMillis(b.invoiceDetails?.date);
+      const amt = toNumber(b.totals?.grandTotal ?? b.total);
+      const invoiceDate = b.invoiceDetails?.date || b.invoiceDetails?.invoiceDate;
+      const dateParts = typeof invoiceDate === 'string' && invoiceDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const ts = toMillis(b.createdAt) || (dateParts
+        ? new Date(Number(dateParts[1]), Number(dateParts[2]) - 1, Number(dateParts[3])).getTime()
+        : toMillis(invoiceDate));
       total += amt;
       if (ts >= t0) today += amt;
       if (ts >= monthStart) month += amt;
@@ -93,19 +97,26 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
     return { today, month, total, days, lowStock, expiring, recent };
   }, [bills, inventory]);
 
-  const workerSummary = members
-    .filter((member) => member.status === 'active' && member.role === 'worker')
-    .map((member) => {
-      const created = bills.filter((bill) => bill.createdBy === member.id);
-      const finalized = created.filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
+  const workerSummary = (() => {
+    const staff = new Map(members
+      .filter((member) => member.status === 'active' && ['owner', 'manager', 'worker'].includes(member.role))
+      .map((member) => [member.id, member]));
+    bills.forEach((bill) => {
+      const uid = bill.createdByUid || bill.createdBy || '';
+      if (!uid) return;
+      if (!staff.has(uid)) staff.set(uid, { id: uid, role: uid === userData.ownerUid || uid === userData.storeId ? 'owner' : 'worker', email: bill.createdByName || uid, status: 'active' });
+    });
+    return [...staff.values()].map((member) => {
+      const finalized = bills.filter((bill) => (bill.createdByUid || bill.createdBy) === member.id
+        && bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
       return {
         ...member,
-        billCount: created.length,
+        billCount: finalized.length,
         finalizedCount: finalized.length,
-        billedAmount: finalized.reduce((sum, bill) => sum + toNumber(bill.totals?.grandTotal), 0),
+        billedAmount: finalized.reduce((sum, bill) => sum + toNumber(bill.totals?.grandTotal ?? bill.total), 0),
       };
-    })
-    .sort((a, b) => b.billedAmount - a.billedAmount || String(a.email || a.id).localeCompare(String(b.email || b.id)));
+    }).sort((a, b) => b.billedAmount - a.billedAmount || String(a.email || a.id).localeCompare(String(b.email || b.id)));
+  })();
   const max = Math.max(1, ...stats.days.map((d) => d.v));
   const storeName = userData?.settings?.general?.storeName;
 

@@ -132,8 +132,11 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const computed = calcTotals(items, { taxMode, extraDiscount });
     const charge = toNumber(additionalCharge);
     const due = Math.max(0, Math.round(computed.grandTotal + charge));
-    return { ...computed, additionalCharge: charge, amountReceived: toNumber(amountReceived), grandTotal: due, balanceDue: Math.max(0, due - toNumber(amountReceived)) };
-  }, [items, taxMode, extraDiscount, additionalCharge, amountReceived]);
+    const received = String(amountReceived).trim() === '' && invoice.paymentMode !== 'Credit'
+      ? due
+      : Math.min(due, Math.max(0, toNumber(amountReceived)));
+    return { ...computed, additionalCharge: charge, amountReceived: received, grandTotal: due, balanceDue: Math.max(0, due - received) };
+  }, [items, taxMode, extraDiscount, additionalCharge, amountReceived, invoice.paymentMode]);
   const template = getTemplate(templateId);
 
   const editInvoiceDocument = (section, key, value) => {
@@ -161,7 +164,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _medical: userData?.storeType === 'pharmacy', _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined, _onRemove: canWrite ? () => setItems((current) => current.length > 1 ? current.filter((_, currentIndex) => currentIndex !== index) : [emptyItem()]) : undefined })),
     onAddItem: canWrite ? () => setItems((current) => [...current, emptyItem()]) : undefined,
     totals,
-    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
+    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails },
     onEdit: canWrite ? editInvoiceDocument : undefined,
   }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, canWrite, userData?.storeType]);
 
@@ -303,8 +306,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       : doc(storeCollection(user.storeId, 'bills'));
     const buyerName = buyer.name.trim();
     const canManageKhata = role === 'owner' || permissions.canManageKhata === true;
+    const normalizedPhone = String(buyer.phone || '').replace(/\D/g, '');
     const customer = canManageKhata && buyerName && buyerName.toLowerCase() !== 'cash'
-      ? customers.find((entry) => entry.name?.toLowerCase() === buyerName.toLowerCase())
+      ? customers.find((entry) => entry.name?.trim().toLowerCase() === buyerName.toLowerCase()
+        || (normalizedPhone && String(entry.phone || '').replace(/\D/g, '') === normalizedPhone))
       : null;
     let customerId = customer?.id || '';
     const batch = writeBatch(db);
@@ -316,7 +321,8 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     }
 
     const isCredit = invoice.paymentMode === 'Credit';
-    const shouldPostLedger = Boolean(canManageKhata && customerId && !['estimate', 'proforma'].includes(invoice.docType));
+    const paidAmount = totals.amountReceived;
+    const shouldPostLedger = Boolean(canManageKhata && customerId && !['estimate', 'proforma', 'delivery-challan'].includes(invoice.docType));
     let ledgerTxnId = existing?.ledgerTxnId || '';
     let paymentTxnId = existing?.paymentTxnId || '';
     const billPayload = {
@@ -327,7 +333,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
-      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
+      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails },
       paymentStatus: isCredit || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'final',
       createdBy: existing?.createdBy || uid,
@@ -339,50 +345,40 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       updatedAt: serverTimestamp(),
     };
 
-    if (shouldPostLedger && (!existing || existing.status === 'draft')) {
-      if (!ledgerTxnId) {
-        const debitRef = doc(storeCollection(user.storeId, 'transactions'));
-        ledgerTxnId = debitRef.id;
-        batch.set(debitRef, {
-          customerId,
-          customerName: buyerName,
-          type: 'DEBIT',
-          amount: totals.grandTotal,
-          description: `${documentLabel(invoice.docType)} ${invoice.invoiceNumber}`,
-          billId: billRef.id,
-          date: new Date().toISOString(),
-          timestamp: serverTimestamp(),
-        });
-      }
-      if (!isCredit && !paymentTxnId) {
-        const paymentRef = doc(storeCollection(user.storeId, 'transactions'));
+    if (shouldPostLedger) {
+      const debitRef = ledgerTxnId
+        ? storeDocument(user.storeId, 'transactions', ledgerTxnId)
+        : doc(storeCollection(user.storeId, 'transactions'));
+      ledgerTxnId = debitRef.id;
+      batch.set(debitRef, {
+        customerId,
+        customerName: buyerName,
+        type: 'DEBIT',
+        amount: totals.grandTotal,
+        description: `${documentLabel(invoice.docType)} ${invoice.invoiceNumber}`,
+        billId: billRef.id,
+        date: new Date().toISOString(),
+        timestamp: serverTimestamp(),
+      }, { merge: true });
+
+      if (paidAmount > 0) {
+        const paymentRef = paymentTxnId
+          ? storeDocument(user.storeId, 'transactions', paymentTxnId)
+          : doc(storeCollection(user.storeId, 'transactions'));
         paymentTxnId = paymentRef.id;
         batch.set(paymentRef, {
           customerId,
           customerName: buyerName,
           type: 'CREDIT',
-          amount: totals.grandTotal,
+          amount: paidAmount,
           description: `Payment received (${invoice.paymentMode}) - ${invoice.invoiceNumber}`,
           billId: billRef.id,
           date: new Date().toISOString(),
           timestamp: serverTimestamp(),
-        });
+        }, { merge: true });
+      } else if (paymentTxnId) {
+        batch.update(storeDocument(user.storeId, 'transactions', paymentTxnId), { amount: 0, customerId, customerName: buyerName });
       }
-    }
-
-    if (existing?.ledgerTxnId && shouldPostLedger) {
-      batch.update(storeDocument(user.storeId, 'transactions', existing.ledgerTxnId), {
-        amount: totals.grandTotal,
-        customerId,
-        customerName: buyerName,
-      });
-    }
-    if (existing?.paymentTxnId && !isCredit && shouldPostLedger) {
-      batch.update(storeDocument(user.storeId, 'transactions', existing.paymentTxnId), {
-        amount: totals.grandTotal,
-        customerId,
-        customerName: buyerName,
-      });
     }
 
     if (!existing) billPayload.createdAt = serverTimestamp();
@@ -457,7 +453,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
-      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: toNumber(amountReceived), showPaymentDetails },
+      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails },
       paymentStatus: invoice.paymentMode === 'Credit' || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'draft',
       createdBy: savedBill?.createdBy || user.uid,

@@ -139,7 +139,7 @@ export function TotalsBox({ totals, taxMode, accent, className = '', onEdit }) {
         <span>₹ {fmt(totals.grandTotal)}</span>
       </div>
       {!onEdit && totals.amountReceived > 0 && <Row label="Amount Received" value={totals.amountReceived} />}
-      {totals.amountReceived > 0 && <Row label="Balance Due / Udhaar" value={totals.balanceDue} bold />}
+      {totals.balanceDue > 0 && <Row label="Balance Due / Udhaar" value={totals.balanceDue} bold />}
     </div>
   );
 }
@@ -198,6 +198,7 @@ export function BankAndTerms({ store, compact = false, onEdit }) {
           {(store.accountNo || onEdit) && <div className="invoice-optional">A/c No: <InlineField value={store.accountNo} onChange={edit('accountNo')} label="Account number" optional placeholder="Account number" /></div>}
           {(store.ifsc || onEdit) && <div className="invoice-optional">IFSC: <InlineField value={store.ifsc} onChange={edit('ifsc')} label="IFSC code" optional placeholder="IFSC" /></div>}
           {(store.upiId || onEdit) && <div className="invoice-optional">UPI: <InlineField value={store.upiId} onChange={edit('upiId')} label="UPI ID" optional placeholder="UPI ID" /></div>}
+          {(store.upiPayeeName || onEdit) && <div className="invoice-optional">Payee: <InlineField value={store.upiPayeeName} onChange={edit('upiPayeeName')} label="UPI payee name" optional placeholder="Payee name" /></div>}
         </div>
       )}
       {(store.terms || onEdit) && (
