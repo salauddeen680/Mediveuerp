@@ -16,10 +16,15 @@ export const fromInventory = (inv, retailMode = false) => ({
   expiry: inv.expiryDate ? String(inv.expiryDate).slice(0, 7) : '',
   packType: inv.packType || (retailMode ? 'Unit' : 'Strip'),
   packSize: inv.packSize || '',
-  packRate: inv.packRate || inv.rate || '',
+  packRate: inv.packRate || inv.sellingPrice || inv.rate || '',
   mrp: inv.mrp || '',
   rate: inv.sellingPrice || inv.rate || '',
   gstPercent: inv.gstPercent ?? 12,
+  unit: inv.unit || (retailMode ? 'Unit' : 'PCS'),
+  serialNumber: inv.serialNumber || inv.imei || '',
+  warranty: inv.warranty || '',
+  size: inv.size || '',
+  color: inv.color || '',
 });
 
 function qrLookupValues(rawValue) {

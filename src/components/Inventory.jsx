@@ -49,17 +49,25 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   const [showModal, setShowModal] = useState(false);
   const [editItemId, setEditItemId] = useState(null);
   const [formData, setFormData] = useState(() => emptyInventoryForm());
+  const [saving, setSaving] = useState(false);
   const retailMode = storeType !== 'pharmacy';
   const itemLabel = retailMode ? 'Product' : 'Medicine';
   const itemLabelPlural = retailMode ? 'products' : 'medicines';
 
+  const handledInitialBarcode = React.useRef('');
+
   useEffect(() => {
-    if (!initialBarcode) return;
+    if (!initialBarcode) {
+      handledInitialBarcode.current = '';
+      return;
+    }
+    if (loading || handledInitialBarcode.current === initialBarcode) return;
+    handledInitialBarcode.current = initialBarcode;
     setEditItemId(null);
     setFormData(emptyInventoryForm({ barcode: initialBarcode }));
     setShowModal(true);
     void handleScanBarcode(initialBarcode);
-  }, [initialBarcode]);
+  }, [initialBarcode, loading]);
 
   useEffect(() => {
     const onHardwareBack = (event) => {
@@ -89,8 +97,10 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   // Form Submit (Add ya Edit)
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.name.trim()) return showToast?.(`${itemLabel} name is required.`, 'error');
+    if (saving) return;
+    if (!String(formData.name || '').trim()) return showToast?.(`${itemLabel} name is required.`, 'error');
 
+    setSaving(true);
     try {
       const payload = {
         name: formData.name.trim(),
@@ -98,13 +108,13 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
         sku: String(formData.sku || '').trim(), category: String(formData.category || '').trim(), unit: String(formData.unit || 'piece').trim(),
         manufacturer: formData.manufacturer || '', packSize: formData.packSize || '', composition: formData.composition || '', mfgDate: formData.mfgDate || '',
         hsn: formData.hsn || '',
-        batchNo: formData.batchNo.toUpperCase() || 'N/A',
-        expiryDate: formData.expiryDate || '',
+        batchNo: String(formData.batchNo || '').trim().toUpperCase(),
+        expiryDate: String(formData.expiryDate || '').trim(),
         qty: Number(formData.qty) || 0,
         rate: Number(formData.rate) || 0,
         sellingPrice: Number(formData.sellingPrice) || 0,
         mrp: Number(formData.mrp) || 0,
-        gstPercent: Number(formData.gstPercent) || 12,
+        gstPercent: formData.gstPercent === '' || formData.gstPercent == null ? 12 : Number(formData.gstPercent),
         updatedAt: serverTimestamp()
       };
 
@@ -120,8 +130,11 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       setShowModal(false);
       setEditItemId(null);
       setFormData(emptyInventoryForm());
+      showToast?.(`${itemLabel} saved successfully.`, 'success');
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'Inventory item could not be saved.'), 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -140,7 +153,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       rate: item.rate || 0,
       sellingPrice: item.sellingPrice || 0,
       mrp: item.mrp || 0,
-      gstPercent: item.gstPercent || 12
+      gstPercent: item.gstPercent ?? 12
     });
     setShowModal(true);
   };
@@ -152,26 +165,30 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       .some((value) => value && codes.includes(String(value).trim().toLowerCase())));
     if (match) {
       handleEdit(match);
-      showToast?.(`${match.name} opened from barcode scan`);
+      showToast?.('Existing product loaded from stock', 'success');
       return;
     }
-    const code = values[1] || values[0] || '';
+    const code = values.find((value) => /^\d{8,14}$/.test(value)) || values[0] || '';
     setFormData((current) => ({ ...current, barcode: code }));
     if (!/^\d{8,14}$/.test(code)) return;
     try {
       const token = await auth.currentUser?.getIdToken();
       if (!token) throw new Error('Sign in again to look up this barcode.');
-      const response = await fetch(getApiUrl(`/api/scan-medicine-label?barcode=${encodeURIComponent(code)}`), { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch(getApiUrl('/api/scan-medicine-label'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: 'barcode-lookup', barcode: code }),
+      });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Barcode lookup failed.');
       if (!result.found) {
-        showToast?.('No public record found. Use Scan Pack / Label (AI Auto-Fill) to continue.', 'error');
+        showToast?.('No public product details found. Barcode saved; enter the remaining fields manually or scan the pack photo.', 'error');
         return;
       }
       const product = result.product || {};
-      const populated = Object.fromEntries(Object.entries({ name: product.name, manufacturer: product.manufacturer, category: product.category, packSize: product.packSize, unit: product.unit, barcode: code }).filter(([, value]) => String(value || '').trim()));
+      const populated = Object.fromEntries(Object.entries({ name: product.name || product.productName, manufacturer: product.manufacturer || product.brand, category: product.category, packSize: product.packSize, unit: product.unit, barcode: code }).filter(([, value]) => String(value || '').trim()));
       setFormData((current) => ({ ...current, ...populated }));
-      showToast?.(`Barcode details filled: ${Object.keys(populated).join(', ')}`);
+      showToast?.("Barcode scanned! For MRP, Batch & Expiry, tap 'Scan Pack Photo (AI Auto-Fill)' or enter manually.", 'success');
     } catch (error) {
       showToast?.(error.message || 'Barcode lookup failed. You can enter product details manually.', 'error');
     }
@@ -203,10 +220,10 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       batchNo: label.batchNumber || label.batch || label.batchNo || item?.batchNo || '',
       expiryDate: monthDate(label.expiryDate || label.expiry) || item?.expiryDate || '',
       qty: item?.qty ?? '',
-      rate: item?.rate ?? '',
-      sellingPrice: label.sellingPrice ?? item?.sellingPrice ?? '',
+      rate: label.rate ?? label.purchaseRate ?? item?.rate ?? '',
+      sellingPrice: label.sellingPrice ?? label.price ?? item?.sellingPrice ?? '',
       mrp: label.mrp ?? item?.mrp ?? '',
-      gstPercent: label.gstPercent ?? item?.gstPercent ?? 12,
+      gstPercent: label.gstPercent ?? label.gst ?? item?.gstPercent ?? 12,
     };
     setFormData(emptyInventoryForm(populated));
     setDuplicateLabel(null);
@@ -463,7 +480,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
                     className="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-white uppercase outline-none focus:border-blue-500" 
                     value={formData.batchNo} 
                     onChange={e => setFormData({...formData, batchNo: e.target.value})} 
-                    placeholder="BATCH-001"
+                    placeholder="Optional — leave blank if not printed"
                   />
                 </div>
                 <div>
@@ -538,7 +555,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
               </div>
               <div className="shrink-0 border-t border-slate-700 bg-slate-800 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex gap-3">
                 <button type="button" onClick={() => setShowModal(false)} className="flex-1 rounded-lg bg-slate-700 py-2.5 font-bold text-white transition-colors hover:bg-slate-600">Cancel</button>
-                <button type="submit" className="flex-1 rounded-lg bg-blue-600 py-2.5 font-bold text-white transition-colors hover:bg-blue-700">Save Product</button>
+                <button type="submit" disabled={saving} aria-busy={saving} className="flex-1 rounded-lg bg-blue-600 py-2.5 font-bold text-white transition-colors hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60">{saving ? 'Saving…' : 'Save Product'}</button>
               </div>
             </form>
           </div>

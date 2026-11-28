@@ -33,15 +33,15 @@ test('saved edits apply only net changes by inventory id', () => {
     ],
   );
 });
-test('estimates do not consume stock', () =>
+test('estimates and manual non-stock lines do not consume stock', () => {
   assert.deepEqual(
-    stockChanges(
-      null,
-      { ...sale, invoiceDetails: { docType: 'estimate' } },
-      [],
-    ),
+    stockChanges(null, { ...sale, invoiceDetails: { docType: 'estimate' } }, []),
     [],
-  ));
+  );
+  const manual = { ...line, inventoryId: '', description: 'Manual product' };
+  assert.deepEqual(stockChanges(null, { ...sale, items: [manual] }, []), []);
+  assert.deepEqual(validateLines([manual], 0), [manual]);
+});
 test('invalid amounts and unnamed priced lines are not silently posted', () => {
   for (const patch of [
     { qty: 0 },

@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
+import BarcodeScanner from '../BarcodeScanner';
 import { fmt } from './shared';
 import { toNumber } from '../../lib/format';
 
@@ -6,18 +8,84 @@ const editValue = (line, field, value, type = 'text') => line._onEdit
   ? <input className="invoice-editable invoice-table-input" type={type} value={value ?? ''} onChange={(event) => line._onEdit(field, event.target.value)} aria-label={`${line.description || 'Item'} ${field}`} />
   : value;
 
+export function InvoiceItemName({ line }) {
+  const [focused, setFocused] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const options = useMemo(() => {
+    const query = String(line.description || '').trim().toLowerCase();
+    if (!query || !line._inventory) return [];
+    return line._inventory.filter((entry) => [entry.name, entry.barcode, entry.sku, entry.category]
+      .some((value) => String(value || '').toLowerCase().includes(query))).slice(0, 6);
+  }, [line.description, line._inventory]);
+
+  return (
+    <div className="relative min-w-0">
+      {line._onEdit ? <input
+        className="invoice-editable invoice-table-input font-semibold"
+        value={line.description || ''}
+        onChange={(event) => { line._onEdit('description', event.target.value); setActiveIndex(0); }}
+        onFocus={() => setFocused(true)}
+        onBlur={() => window.setTimeout(() => setFocused(false), 150)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' && options.length) { event.preventDefault(); setActiveIndex((index) => Math.min(index + 1, options.length - 1)); }
+          if (event.key === 'ArrowUp' && options.length) { event.preventDefault(); setActiveIndex((index) => Math.max(index - 1, 0)); }
+          if (event.key === 'Enter' && focused && options[activeIndex]) { event.preventDefault(); line._onPick?.(options[activeIndex]); setFocused(false); }
+          if (event.key === 'Escape') setFocused(false);
+        }}
+        autoComplete="off"
+        aria-label="Product or medicine name"
+        aria-expanded={focused && options.length > 0}
+        aria-activedescendant={focused && options[activeIndex] ? `invoice-stock-${line.id}-${options[activeIndex].id}` : undefined}
+        placeholder="Type item or search stock"
+      /> : line.description}
+      {focused && options.length > 0 && <ul className="invoice-stock-suggestions no-print" role="listbox" aria-label="Matching stock items">
+        {options.map((entry, index) => <li key={entry.id} id={`invoice-stock-${line.id}-${entry.id}`} role="option" aria-selected={index === activeIndex}>
+          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { line._onPick?.(entry); setFocused(false); }}>
+            <span className="font-semibold">{entry.name}</span>
+            <span>Stock {entry.qty ?? 0} · ₹{fmt(entry.sellingPrice ?? entry.rate)} · MRP ₹{fmt(entry.mrp)}</span>
+            <span>{[entry.batchNo && `Batch ${entry.batchNo}`, entry.expiryDate && `Exp ${entry.expiryDate}`].filter(Boolean).join(' · ')}</span>
+          </button>
+        </li>)}
+      </ul>}
+      {line._onEdit && <details className="invoice-item-details">
+        <summary className="no-print invoice-more">More ⋯</summary>
+        <div className="invoice-more-fields no-print">
+          <label>Qty {editValue(line, 'qty', line.qty, 'number')}</label>
+          <label>Rate {editValue(line, 'rate', line.rate, 'number')}</label>
+          <label>Discount % {editValue(line, 'disPercent', line.disPercent, 'number')}</label>
+          <label>GST % {editValue(line, 'gstPercent', line.gstPercent, 'number')}</label>
+          <label>Free Qty {editValue(line, 'free', line.free, 'number')}</label>
+          <label>Unit {editValue(line, 'unit', line.unit)}</label>
+          <label>Pack Type {editValue(line, 'packType', line.packType)}</label>
+          <label>Pack Size {editValue(line, 'packSize', line.packSize, 'number')}</label>
+          <label>Pack Rate {editValue(line, 'packRate', line.packRate, 'number')}</label>
+          <label>Batch No {editValue(line, 'batch', line.batch)}</label>
+          <label>Expiry {editValue(line, 'expiry', line.expiry)}</label>
+          <label>HSN {editValue(line, 'hsn', line.hsn)}</label>
+          <label>MRP {editValue(line, 'mrp', line.mrp, 'number')}</label>
+          {line._medical && <label>Salt / Composition {editValue(line, 'salt', line.salt)}</label>}
+          <label>IMEI / Serial {editValue(line, 'serialNumber', line.serialNumber)}</label>
+          <label>Size {editValue(line, 'size', line.size)}</label>
+          <label>Color {editValue(line, 'color', line.color)}</label>
+        </div>
+      </details>}
+      {(line.batch || line.expiry || line.hsn) && <div className="text-[9px] text-gray-500">{[line.hsn && `HSN ${line.hsn}`, line.batch && `B: ${line.batch}`, line.expiry && `Exp: ${line.expiry}`].filter(Boolean).join(' · ')}</div>}
+    </div>
+  );
+}
+
+export function InvoiceItemControls({ line }) {
+  if (!line?._onAddItem) return null;
+  return <div className="no-print invoice-item-controls">
+    <button type="button" onClick={line._onAddItem}><Plus size={14} /> Add Product / Medicine</button>
+    <BarcodeScanner buttonLabel="Scan Barcode" onScan={line._onBarcodeScan} />
+  </div>;
+}
+
 const fullDescription = (line) => (
   <div>
-    <div className="font-semibold text-gray-900">{editValue(line, 'description', line.description)}</div>
-    {(line.salt || line.manufacturer || line._onEdit) && <details className="invoice-item-details">
-      <summary className="no-print text-[9px] cursor-pointer text-gray-500">Item details</summary>
-      <div className="grid grid-cols-2 gap-x-1 text-[9px] text-gray-500">
-        {line._medical && <span>Composition {editValue(line, 'salt', line.salt)}</span>}<span>Manufacturer {editValue(line, 'manufacturer', line.manufacturer)}</span>
-        <span>HSN {editValue(line, 'hsn', line.hsn)}</span><span>Batch {editValue(line, 'batch', line.batch)}</span>
-        <span>Expiry {editValue(line, 'expiry', line.expiry)}</span><span>MRP {editValue(line, 'mrp', line.mrp, 'number')}</span>
-      </div>
-    </details>}
-    {(line.batch || line.expiry || line.hsn) && <div className="text-[9px] text-gray-500">{[line.hsn && `HSN ${line.hsn}`, line.batch && `B: ${line.batch}`, line.expiry && `Exp: ${line.expiry}`].filter(Boolean).join(' · ')}</div>}
+    <InvoiceItemName line={line} />
+    {(line.salt || line.manufacturer) && <div className="text-[9px] text-gray-500">{line._medical && line.salt ? `Composition ${line.salt}` : ''}{line.manufacturer ? ` · ${line.manufacturer}` : ''}</div>}
   </div>
 );
 
@@ -31,7 +99,7 @@ const COLS = {
   exp: { label: 'Exp', align: 'center', w: 42, get: (l) => editValue(l, 'expiry', l.expiry) },
   pack: { label: 'Pack', align: 'center', w: 42, get: (l) => editValue(l, 'packType', l.packType === 'Loose Tablets' ? 'Loose' : (l.packType || 'Strip')) },
   mrp: { label: 'MRP', align: 'right', w: 50, get: (l) => editValue(l, 'mrp', toNumber(l.mrp) ? l.mrp : '', 'number') },
-  qty: { label: 'Qty', align: 'center', w: 36, get: (l) => editValue(l, 'qty', l.calc.qty, 'number') },
+  qty: { label: 'Qty', align: 'center', w: 36, get: (l) => editValue(l, 'qty', l.qty, 'number') },
   free: { label: 'Free', align: 'center', w: 32, get: (l) => editValue(l, 'free', toNumber(l.free) || '', 'number') },
   unit: { label: 'Unit', align: 'center', w: 36, get: (l) => editValue(l, 'unit', l.unit) },
   rate: { label: 'Rate', align: 'right', w: 56, get: (l) => editValue(l, 'rate', l.rate, 'number') },
@@ -66,7 +134,8 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
         : { color: accent, borderBottom: `2px solid ${accent}` };
 
   return (
-    <table className="w-full border-collapse" style={{ fontSize }}>
+    <>
+      <table className="w-full border-collapse" style={{ fontSize }}>
       <thead>
         <tr style={headStyle}>
           {lines.some((line) => line._onRemove) && <th className="no-print px-1 py-1" aria-label="Actions" />}
@@ -83,7 +152,7 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
       </thead>
       <tbody>
         {lines.map((l, i) => (
-          <tr key={l.id || i} style={variant === 'striped' && i % 2 ? { backgroundColor: `${accent}08` } : undefined}>
+          <tr key={l.id || i} className={!String(l.description || '').trim() && !toNumber(l.rate) ? 'invoice-empty-edit-row' : undefined} style={variant === 'striped' && i % 2 ? { backgroundColor: `${accent}08` } : undefined}>
             {lines.some((line) => line._onRemove) && <td className="no-print px-1 py-1 align-top"><button type="button" onClick={l._onRemove} aria-label={`Remove ${l.description || 'invoice item'}`} className="rounded p-1 text-gray-500 hover:bg-red-50 hover:text-red-600">×</button></td>}
             {cols.map((c) => (
               <td key={c.key} className={`${cell} px-1.5 py-1 align-top text-gray-700 ${alignClass[c.align]}`}>
@@ -93,13 +162,16 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
           </tr>
         ))}
         {Array.from({ length: filler }).map((_, i) => (
-          <tr key={`f-${i}`}>
+          <tr key={`f-${i}`} className="invoice-filler-row">
+            {lines.some((line) => line._onRemove) && <td className="no-print" />}
             {cols.map((c) => (
               <td key={c.key} className={`${cell} px-1.5 py-1`}>&nbsp;</td>
             ))}
           </tr>
         ))}
       </tbody>
-    </table>
+      </table>
+      <InvoiceItemControls line={lines.find((line) => line._onAddItem)} />
+    </>
   );
 }

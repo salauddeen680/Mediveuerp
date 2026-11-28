@@ -4,12 +4,13 @@ import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, Penci
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
 import { Button, Card, cn } from '../ui';
-import { ProductSearch } from './ItemsEditor';
+import { fromInventory, ProductSearch } from './ItemsEditor';
 import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
 import InvoicePreview from '../invoice-templates/InvoicePreview';
 import { getTemplate, ACCENTS } from '../invoice-templates';
 import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, documentLabel } from '../../lib/invoice';
+import { stockChanges, validateLines } from '../../lib/billRevision';
 import { formatMoney, todayISO, toNumber } from '../../lib/format';
 import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
@@ -70,6 +71,8 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [shareData, setShareData] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState('');
+  const [savingSale, setSavingSale] = useState(false);
+  const saveInFlightRef = useRef(false);
   const paperRef = useRef(null);
   const numberTouched = useRef(false);
 
@@ -109,7 +112,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const b = editBill.buyerDetails || {};
     setBuyer({ ...blankBuyer(), ...b, stateName: b.stateName || b.state || '' });
     setStoreOverrides(editBill.storeDetails || {});
-    setItems(editBill.items?.length ? editBill.items.map((i) => ({ ...emptyItem(), ...i, batch: i.batch || i.code || '' })) : [emptyItem()]);
+    setItems(editBill.items?.length ? editBill.items.map((i) => ({ ...emptyItem(), ...i, batch: i.batch || '' })) : [emptyItem()]);
     numberTouched.current = true;
   }, [editBill]);
 
@@ -153,20 +156,66 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       if (key === 'additionalCharge') setAdditionalCharge(value);
       if (key === 'amountReceived') setAmountReceived(value);
     } else if (section === 'item') {
-      setItems((current) => current.map((item, index) => index === key.index ? { ...item, [key.field]: value } : item));
+      setItems((current) => current.map((item, index) => {
+        if (index !== key.index) return item;
+        if (key.field === 'disPercent') return { ...item, disPercent: Math.min(100, Math.max(0, toNumber(value))) || '' };
+        if (key.field === 'rate' && item.packType !== 'Loose Tablets') return { ...item, rate: value, packRate: value };
+        if (key.field === 'packType') {
+          const packRate = toNumber(item.packRate) || toNumber(item.rate);
+          if (value === 'Loose Tablets') {
+            const size = toNumber(item.packSize);
+            return { ...item, packType: value, packRate, rate: size > 0 ? Math.round((packRate / size) * 100) / 100 : '' };
+          }
+          return { ...item, packType: value, packRate: '', rate: packRate || item.rate };
+        }
+        if (item.packType === 'Loose Tablets' && ['packSize', 'packRate'].includes(key.field)) {
+          const packSize = key.field === 'packSize' ? value : item.packSize;
+          const packRate = key.field === 'packRate' ? value : item.packRate;
+          const size = toNumber(packSize);
+          return { ...item, [key.field]: value, rate: size > 0 ? Math.round((toNumber(packRate) / size) * 100) / 100 : '' };
+        }
+        return { ...item, [key.field]: value };
+      }));
     }
   };
+
+  const pickStockForRow = useCallback((index, stockItem) => {
+    const selected = fromInventory(stockItem, userData?.storeType !== 'pharmacy');
+    setItems((current) => current.map((item, rowIndex) => rowIndex === index
+      ? { ...selected, qty: toNumber(item.qty) || 1, free: item.free || '', disPercent: item.disPercent || '' }
+      : item));
+  }, [userData?.storeType]);
+
+  const addBarcodeToInvoice = useCallback((rawValue) => {
+    const code = String(rawValue || '').trim();
+    const stockItem = inventory.find((entry) => String(entry.barcode || '').trim().toLowerCase() === code.toLowerCase());
+    if (!stockItem) {
+      const manual = { ...emptyItem(), description: code };
+      setItems((current) => [...current.filter((item) => item.description || toNumber(item.rate)), manual]);
+      showToast(`No stock match for barcode ${code}. Added it as a manual line; enter a rate.`, 'error');
+      return;
+    }
+    const selected = fromInventory(stockItem, userData?.storeType !== 'pharmacy');
+    setItems((current) => {
+      const existing = current.findIndex((item) => item.inventoryId === stockItem.id);
+      if (existing >= 0) return current.map((item, index) => index === existing ? { ...item, qty: toNumber(item.qty) + 1 } : item);
+      const blank = current.findIndex((item) => !String(item.description || '').trim() && !toNumber(item.rate));
+      if (blank >= 0) return current.map((item, index) => index === blank ? selected : item);
+      return [...current, selected];
+    });
+    showToast(`${stockItem.name} added from stock`);
+  }, [inventory, showToast, userData?.storeType]);
 
   const docData = useMemo(() => ({
     store: { ...general, ...storeOverrides },
     buyer: { ...buyer, _medical: userData?.storeType === 'pharmacy' },
     invoice,
-    items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _medical: userData?.storeType === 'pharmacy', _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined, _onRemove: canWrite ? () => setItems((current) => current.length > 1 ? current.filter((_, currentIndex) => currentIndex !== index) : [emptyItem()]) : undefined })),
+    items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _medical: userData?.storeType === 'pharmacy', _inventory: inventory, _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined, _onPick: canWrite ? (stockItem) => pickStockForRow(index, stockItem) : undefined, _onBarcodeScan: canWrite ? addBarcodeToInvoice : undefined, _onAddItem: canWrite ? () => setItems((current) => [...current, emptyItem()]) : undefined, _onRemove: canWrite ? () => setItems((current) => current.length > 1 ? current.filter((_, currentIndex) => currentIndex !== index) : [emptyItem()]) : undefined })),
     onAddItem: canWrite ? () => setItems((current) => [...current, emptyItem()]) : undefined,
     totals,
     options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails },
     onEdit: canWrite ? editInvoiceDocument : undefined,
-  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, canWrite, userData?.storeType]);
+  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, canWrite, inventory, userData?.storeType, pickStockForRow, addBarcodeToInvoice]);
 
   const sampleDoc = useMemo(() => ({
     store: { storeName: general.storeName || 'Your Medical Store', address: general.address || 'Main Market, City', phone: general.phone || '98XXXXXX10', gstin: general.gstin || '07ABCDE1234F1Z5', dlNumber: general.dlNumber || '20B/21B-1234' },
@@ -179,18 +228,6 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
   const changeTemplate = (id) => {
     setTemplateId(id);
-    if (id === 'minimal') {
-      setTaxMode('none');
-      setInvoice((current) => ({ ...current, docType: 'cash-memo' }));
-    } else if (id === 'service') {
-      setInvoice((current) => ({ ...current, docType: 'estimate' }));
-    } else if (['thermal80', 'thermal58', 'kirana'].includes(id)) {
-      setTaxMode('none');
-      setInvoice((current) => ({ ...current, docType: 'retail-bill' }));
-    } else {
-      setTaxMode('intra');
-      setInvoice((current) => ({ ...current, docType: 'tax-invoice' }));
-    }
   };
   const changeTaxMode = (mode) => {
     setTaxMode(mode);
@@ -263,8 +300,8 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }, [bills, prefix, onClearEdit, user?.storeId]);
 
   const fail = (err) => {
-    console.error(err);
-    showToast('Sync failed: please check your connection or permissions', 'error');
+    console.error('Invoice write failed:', err);
+    showToast(err?.message || 'Invoice could not be saved. Check your connection and store permissions, then retry.', 'error');
   };
 
   const validateDiscountLimit = () => {
@@ -282,16 +319,22 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     return true;
   };
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!user || locked) return null;
+    if (!user.storeId) {
+      showToast('Select a store before saving this invoice.', 'error');
+      return null;
+    }
     if (!validateDiscountLimit()) return null;
     if (!canWrite) {
       showToast('This role can view invoices but cannot edit this saved bill.', 'error');
       return null;
     }
-    const validItems = items.filter((item) => String(item.description).trim() && toNumber(item.qty) > 0);
-    if (!validItems.length) {
-      showToast('Add at least one item with quantity', 'error');
+    let validItems;
+    try {
+      validItems = validateLines(items, extraDiscount);
+    } catch (error) {
+      showToast(error.message || 'Check invoice item details before saving.', 'error');
       return null;
     }
     if (bills.some((bill) => bill.id !== savedId && bill.invoiceDetails?.invoiceNumber === invoice.invoiceNumber)) {
@@ -304,7 +347,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const billRef = savedId
       ? storeDocument(user.storeId, 'bills', savedId)
       : doc(storeCollection(user.storeId, 'bills'));
-    const buyerName = buyer.name.trim();
+    const buyerName = String(buyer.name || '').trim();
     const canManageKhata = role === 'owner' || permissions.canManageKhata === true;
     const normalizedPhone = String(buyer.phone || '').replace(/\D/g, '');
     const customer = canManageKhata && buyerName && buyerName.toLowerCase() !== 'cash'
@@ -386,25 +429,17 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     billPayload.paymentTxnId = paymentTxnId;
     batch.set(billRef, billPayload, { merge: Boolean(existing) });
 
-    const deductsStock = !['estimate', 'proforma'].includes(invoice.docType)
-      && (!existing || existing.status === 'draft');
-    if (deductsStock) {
-      const stockDeltas = new Map();
-      validItems.forEach((item) => {
-        const stockItem = inventory.find((entry) => entry.id === item.inventoryId)
-          || inventory.find((entry) => entry.name === item.description);
-        if (!stockItem) return;
-        const quantity = toNumber(item.qty) + toNumber(item.free);
-        stockDeltas.set(stockItem.id, (stockDeltas.get(stockItem.id) || 0) - quantity);
-      });
-      for (const [id, delta] of stockDeltas) {
-        const stockItem = inventory.find((entry) => entry.id === id);
-        if (navigator.onLine && Number(stockItem?.qty || 0) + delta < 0) {
-          showToast(`Insufficient stock: ${stockItem?.name || id}`, 'error');
-          return null;
-        }
-        batch.update(storeDocument(user.storeId, 'inventory', id), { qty: increment(delta) });
+    for (const [id, delta] of stockChanges(existing, billPayload, inventory)) {
+      const stockItem = inventory.find((entry) => entry.id === id);
+      if (!stockItem) {
+        showToast('A linked stock item is no longer available. Refresh inventory and retry.', 'error');
+        return null;
       }
+      if (navigator.onLine && Number(stockItem.qty || 0) + delta < 0) {
+        showToast(`Insufficient stock: ${stockItem.name || id}`, 'error');
+        return null;
+      }
+      batch.update(storeDocument(user.storeId, 'inventory', id), { qty: increment(delta) });
     }
 
     const action = !existing ? 'created' : existing.status === 'draft' ? 'draft_finalized' : 'updated';
@@ -417,7 +452,18 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       changedAt: serverTimestamp(),
     });
 
-    batch.commit().catch(fail);
+    if (saveInFlightRef.current) return null;
+    saveInFlightRef.current = true;
+    setSavingSale(true);
+    try {
+      await batch.commit();
+    } catch (error) {
+      fail(error);
+      return null;
+    } finally {
+      saveInFlightRef.current = false;
+      setSavingSale(false);
+    }
     setSavedId(billRef.id);
     if (!navigator.onLine) {
       resetBill();
@@ -430,10 +476,16 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
   const handleSaveDraft = async () => {
     if (!user || locked || !canWrite) return;
+    if (!user.storeId) {
+      showToast('Select a store before saving this draft.', 'error');
+      return;
+    }
     if (!validateDiscountLimit()) return;
-    const validItems = items.filter((item) => String(item.description).trim() && toNumber(item.qty) > 0);
-    if (!validItems.length) {
-      showToast('Add at least one item before saving a draft', 'error');
+    let validItems;
+    try {
+      validItems = validateLines(items, extraDiscount);
+    } catch (error) {
+      showToast(error.message || 'Check invoice item details before saving the draft.', 'error');
       return;
     }
     if (bills.some((bill) => bill.id !== savedId && bill.invoiceDetails?.invoiceNumber === invoice.invoiceNumber)) {
@@ -443,7 +495,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
     const billRef = savedId ? storeDocument(user.storeId, 'bills', savedId) : doc(storeCollection(user.storeId, 'bills'));
     const eventRef = doc(collection(billRef, 'events'));
-    const buyerName = buyer.name.trim();
+    const buyerName = String(buyer.name || '').trim();
     const customerId = customers.find((customer) => customer.name?.toLowerCase() === buyerName.toLowerCase())?.id || '';
     const draftData = {
       invoiceDetails: invoice,
@@ -477,7 +529,15 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         invoiceNumber: invoice.invoiceNumber,
         changedAt: serverTimestamp(),
       });
-      await batch.commit();
+      if (saveInFlightRef.current) return;
+      saveInFlightRef.current = true;
+      setSavingSale(true);
+      try {
+        await batch.commit();
+      } finally {
+        saveInFlightRef.current = false;
+        setSavingSale(false);
+      }
       setSavedId(billRef.id);
       showToast('Draft saved. Stock and ledgers were not changed.');
     } catch (error) {
@@ -625,14 +685,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
             })}
             onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
           <Button variant="secondary" onClick={() => { setPickerOpen(true); }}><LayoutTemplate size={16} /> {template.name}</Button>
-          <Button variant="secondary" onClick={() => setVoiceOpen((open) => !open)} aria-expanded={voiceOpen}><Mic size={16} /> Speak a Bill</Button>
-          <Button variant="secondary" onClick={resetBill}><FilePlus2 size={16} /> New</Button>
-          {canWrite && <Button variant="secondary" onClick={handleSaveDraft} disabled={Boolean(savedId && savedBill?.status !== 'draft')}><Save size={16} /> Save Draft</Button>}
+          <Button variant="secondary" onClick={() => setVoiceOpen((open) => !open)} aria-expanded={voiceOpen} disabled={savingSale}><Mic size={16} /> Speak a Bill</Button>
+          <Button variant="secondary" onClick={resetBill} disabled={savingSale}><FilePlus2 size={16} /> New</Button>
+          {canWrite && <Button variant="secondary" onClick={handleSaveDraft} disabled={savingSale || Boolean(savedId && savedBill?.status !== 'draft')}><Save size={16} /> {savingSale ? 'Saving…' : 'Save Draft'}</Button>}
           <Button variant="secondary" onClick={handlePrint}><Printer size={16} /> Print</Button>
           <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> PDF</Button>
           <Button variant="secondary" onClick={() => setShowPaymentDetails((visible) => !visible)} aria-pressed={showPaymentDetails} disabled={!canWrite}>UPI / Bank {showPaymentDetails ? 'On' : 'Off'}</Button>
           <Button variant="secondary" onClick={handleShare} disabled={busy === 'share'}><Share2 size={16} /> WhatsApp Share</Button>
-          {canWrite && <Button onClick={handleSave}><Save size={16} /> Complete Sale</Button>}
+          {canWrite && <Button onClick={handleSave} disabled={savingSale}><Save size={16} /> {savingSale ? 'Saving…' : 'Complete Sale'}</Button>}
         </div>
 
         {voiceOpen && <div className="mb-3 no-print"><VoiceBillingAssistant inventory={inventory} onApply={applyVoiceDraft} /></div>}
@@ -643,7 +703,6 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           </div>
           <div className="min-w-0 rounded-2xl bg-slate-300/90 p-3 sm:p-5">
             <InvoicePreview ref={paperRef} doc={docData} templateId={templateId} />
-            {canWrite && <button type="button" onClick={docData.onAddItem} className="no-print mx-auto mt-3 flex rounded-lg border border-dashed border-slate-500 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-white">+ Add Item</button>}
           </div>
         </div>
       </div>
@@ -654,7 +713,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
             <div className="text-[10px] uppercase text-slate-400">Total</div>
             <div className="text-lg font-extrabold text-white tabular">{formatMoney(totals.grandTotal)}</div>
           </div>
-          <Button onClick={handleSave}><Save size={16} /> {savedId ? 'Complete / Update' : 'Complete sale'}</Button>
+          <Button onClick={handleSave} disabled={savingSale}><Save size={16} /> {savingSale ? 'Saving…' : savedId ? 'Complete / Update' : 'Complete sale'}</Button>
         </div>
       </div>}
 

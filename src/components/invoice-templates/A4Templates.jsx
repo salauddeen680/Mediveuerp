@@ -6,6 +6,7 @@ import {
   Signature, PoweredBy, visibleLines, words, dt, fmt, InlineField, InlineSelect,
 } from './shared';
 import { DOCUMENT_TYPES } from '../../lib/invoice';
+import { toNumber } from '../../lib/format';
 
 const title = (doc) => <InlineSelect value={doc.invoice.docType} options={DOCUMENT_TYPES.map(({ id, label }) => ({ value: id, label }))} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'docType', value) : undefined} label="Document type" className="text-inherit" />;
 
@@ -82,7 +83,7 @@ export function PharmaTemplate({ doc }) {
         <ItemsTable lines={visibleLines(items)} accent={accent} variant="grid" minRows={12} fontSize={8.5}
           columns={['sn', 'item', 'pack', 'hsn', 'batch', 'exp', 'qty', 'free', 'mrp', 'rate', 'dis', 'gst', 'amount']} />
         <div className="flex justify-between text-[10px] px-3 py-1.5 border-t border-gray-700 bg-gray-50">
-          <span>Total Items: <b>{visibleLines(items).length}</b></span>
+          <span>Total Items: <b>{visibleLines(items).filter((line) => String(line.description || '').trim() || toNumber(line.rate)).length}</b></span>
           <span>Total Qty: <b>{totals.totalQty}</b></span>
           <span>Taxable: <b>{fmt(totals.taxableValue)}</b></span>
           <span>GST: <b>{fmt(totals.gstTotal)}</b></span>
@@ -162,7 +163,7 @@ export function TallyTemplate({ doc }) {
           <div className="p-3"><MetaGrid invoice={invoice} onEdit={doc.onEdit} /></div>
         </div>
         <ItemsTable lines={visibleLines(items)} accent="#334155" variant="grid" minRows={14} fontSize={9.5} columns={['sn', 'desc', 'hsn', 'qty', 'unit', 'rate', 'taxable', 'amount']} />
-        <div className="flex justify-between border-t-2 border-slate-800 bg-slate-100 px-3 py-2 text-xs font-bold"><span>Items: {visibleLines(items).length}</span><span>Qty: {doc.totals.totalQty}</span></div>
+        <div className="flex justify-between border-t-2 border-slate-800 bg-slate-100 px-3 py-2 text-xs font-bold"><span>Items: {visibleLines(items).filter((line) => String(line.description || '').trim() || toNumber(line.rate)).length}</span><span>Qty: {doc.totals.totalQty}</span></div>
       </div>
       <Footer doc={doc} accent={accent} />
     </Paper>

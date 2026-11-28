@@ -23,6 +23,9 @@ async function renderCanvas(element) {
     onclone: (clonedDoc) => {
       const scaler = clonedDoc.getElementById('invoice-print')?.parentElement;
       if (scaler) scaler.style.transform = 'none';
+      const cleanPrint = clonedDoc.createElement('style');
+      cleanPrint.textContent = '.no-print, .invoice-filler-row, .invoice-empty-edit-row, .invoice-stock-suggestions, .invoice-more-fields { display: none !important; } .invoice-editable { border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important; } .invoice-item-details summary { display: none !important; }';
+      clonedDoc.head.appendChild(cleanPrint);
     },
   });
 }

@@ -27,7 +27,7 @@ const InvoicePreview = forwardRef(function InvoicePreview({ doc, templateId, zoo
   }, [width, templateId, zoom, id]);
 
   return (
-    <div ref={wrapRef} className={`w-full flex justify-center ${zoom > 1 ? 'overflow-visible' : 'overflow-hidden'}`} style={{ height: height || undefined, width: zoom > 1 ? width * scale : undefined }}>
+    <div ref={wrapRef} className={`w-full flex justify-center ${zoom > 1 || doc.onEdit ? 'overflow-visible' : 'overflow-hidden'}`} style={{ height: height || undefined, width: zoom > 1 ? width * scale : undefined }}>
       <div style={{ width, flexShrink: 0, transform: `scale(${scale})`, transformOrigin: 'top center' }}>
         <div id={id} ref={paperRef} className="shadow-2xl">
           <Component doc={doc} />
