@@ -1,5 +1,5 @@
 import React from 'react';
-import ItemsTable from './ItemsTable';
+import ItemsTable, { InvoiceItemControls, InvoiceItemName } from './ItemsTable';
 import { PAPER, Paper, StoreLines, BuyerBlock, MetaGrid, TotalsBox, Signature, BankAndTerms, visibleLines, words, fmt, InlineField, InlineSelect } from './shared';
 import UpiQrCode from './UpiQrCode';
 import { DOCUMENT_TYPES } from '../../lib/invoice';
@@ -60,16 +60,25 @@ function ThermalReceipt({ doc, width, fontSize }) {
       <div className="flex font-bold"><span className="flex-1">Item</span><span className="w-8 text-right">Qty</span><span className="w-16 text-right">Amt</span></div>
       {dash}
       {lines.map((l) => (
-        <div key={l.id} className="mb-1">
-          <div className="font-semibold break-words"><InlineField value={l.description} onChange={l._onEdit ? (value) => l._onEdit('description', value) : undefined} label="Item name" /></div>
-          {(l.batch || l.expiry || l.mrp || l.packType || doc.onEdit) && <div className="text-[9px] text-gray-600 invoice-optional">{l.packType} {l.batch && `B:${l.batch}`} {l.expiry && `Exp:${l.expiry}`} {toNumber(l.mrp) > 0 && `MRP:${fmt(l.mrp)}`}</div>}
+        <div key={l.id} className={`mb-1 ${!String(l.description || '').trim() && !toNumber(l.rate) ? 'invoice-empty-edit-row' : ''}`}>
+          <div className="flex items-start gap-1">
+            <div className="min-w-0 flex-1 font-semibold break-words"><InvoiceItemName line={l} /></div>
+            {l._onRemove && <button type="button" className="no-print" onClick={l._onRemove} aria-label={`Remove ${l.description || 'invoice item'}`}>×</button>}
+          </div>
+          {(l.batch || l.expiry || l.mrp || l.packType) && <div className="text-[9px] text-gray-600 invoice-optional">{l.packType} {l.batch && `B:${l.batch}`} {l.expiry && `Exp:${l.expiry}`} {toNumber(l.mrp) > 0 && `MRP:${fmt(l.mrp)}`}</div>}
+          <div className="grid grid-cols-3 gap-1 text-[8px] text-gray-600">
+            <span>Unit <InlineField value={l.unit} onChange={l._onEdit ? (value) => l._onEdit('unit', value) : undefined} label="Item unit" /></span>
+            <span>Disc % <InlineField value={l.disPercent} onChange={l._onEdit ? (value) => l._onEdit('disPercent', value) : undefined} label="Item discount percent" type="number" /></span>
+            <span>GST % <InlineField value={l.gstPercent} onChange={l._onEdit ? (value) => l._onEdit('gstPercent', value) : undefined} label="Item GST percent" type="number" /></span>
+          </div>
           <div className="flex text-gray-700">
-            <span className="flex-1"><InlineField value={l.rate} onChange={l._onEdit ? (value) => l._onEdit('rate', value) : undefined} label="Item rate" type="number" />{toNumber(l.disPercent) ? ` -${l.disPercent}%` : ''} +{toNumber(l.gstPercent)}%</span>
+            <span className="flex-1">Rate <InlineField value={l.rate} onChange={l._onEdit ? (value) => l._onEdit('rate', value) : undefined} label="Item rate" type="number" /></span>
             <span className="w-8 text-right"><InlineField value={l.qty} onChange={l._onEdit ? (value) => l._onEdit('qty', value) : undefined} label="Item quantity" type="number" /></span>
             <span className="w-16 text-right">{fmt(l.calc.total)}</span>
           </div>
         </div>
       ))}
+      <InvoiceItemControls line={lines.find((line) => line._onAddItem)} />
       {dash}
       {doc.onEdit && <div className="flex justify-between items-center"><span>Tax Mode</span><InlineSelect value={options.taxMode} options={[{ value: 'intra', label: 'CGST + SGST' }, { value: 'inter', label: 'IGST' }, { value: 'none', label: 'No Tax' }]} onChange={(value) => doc.onEdit('invoice', 'taxMode', value)} label="Tax mode" /></div>}
       <div className="flex justify-between"><span>Taxable</span><span>{fmt(totals.taxableValue)}</span></div>
@@ -84,7 +93,7 @@ function ThermalReceipt({ doc, width, fontSize }) {
       {doc.onEdit && <div className="flex justify-between items-center"><span>Amount received</span><InlineField value={totals.amountReceived || ''} onChange={(value) => doc.onEdit('options', 'amountReceived', value)} label="Amount received" optional type="number" placeholder="0.00" /></div>}
       {totals.balanceDue > 0 && <div className="flex justify-between font-bold"><span>Balance Due / Udhaar</span><span>{fmt(totals.balanceDue)}</span></div>}
       {savings > 0 && <div className="flex justify-between font-bold"><span>Savings</span><span>₹{fmt(savings)}</span></div>}
-      <div className="flex justify-between"><span>Items: {lines.length}</span><span>Qty: {totals.totalQty}</span></div>
+      <div className="flex justify-between"><span>Items: {lines.filter((line) => String(line.description || '').trim() || toNumber(line.rate)).length}</span><span>Qty: {totals.totalQty}</span></div>
       {doc.onEdit ? <div>Paid by: <InlineSelect value={invoice.paymentMode} options={['Cash', 'UPI', 'Card', 'Credit'].map((value) => ({ value, label: value }))} onChange={(value) => doc.onEdit('invoice', 'paymentMode', value)} label="Payment mode" /></div> : invoice.paymentMode && <div>Paid by: {invoice.paymentMode}</div>}
       {(invoice.notes || doc.onEdit) && <div className="invoice-optional">Note: <InlineField value={invoice.notes} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'notes', value) : undefined} label="Invoice notes" optional placeholder="Note" /></div>}
       {dash}

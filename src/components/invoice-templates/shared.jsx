@@ -4,10 +4,11 @@ import { amountInWords, formatDate, formatINR, toNumber } from '../../lib/format
 
 export const PAPER = { a4: 794, a5: 560, t80: 302, t58: 219 };
 
-export const visibleLines = (items = []) =>
-  items
-    .filter((i) => String(i.description || '').trim() || toNumber(i.rate))
-    .map((i, idx) => ({ ...i, sn: idx + 1, calc: calcLine(i) }));
+export const visibleLines = (items = []) => {
+  const editable = items.some((item) => typeof item._onEdit === 'function');
+  const lines = items.filter((item) => String(item.description || '').trim() || toNumber(item.rate) || editable);
+  return lines.map((item, index) => ({ ...item, sn: index + 1, calc: calcLine(item) }));
+};
 
 export const fmt = formatINR;
 export const words = amountInWords;
