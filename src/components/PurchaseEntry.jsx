@@ -21,6 +21,7 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
     supplierName: preSelectedSupplier?.name || '',
     invoiceNumber: '',
     invoiceDate: new Date().toISOString().split('T')[0],
+    paymentMode: 'Cash',
   });
 
   // Items State
@@ -31,6 +32,7 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
   const [totals, setTotals] = useState({
     taxableValue: 0, cgst: 0, sgst: 0, grandTotal: 0
   });
+  const [paidAmount, setPaidAmount] = useState('');
 
   // 1. Fetch Suppliers Dropdown
   useEffect(() => {
@@ -96,6 +98,8 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
     if (normalizedItems.some((item) => !Number.isFinite(item.qty) || item.qty <= 0 || !Number.isFinite(item.rate) || item.rate < 0 || !Number.isFinite(item.mrp) || item.mrp < 0 || !Number.isFinite(item.gstPercent))) {
       return showToast?.('Enter valid positive quantities and non-negative prices for every medicine.', 'error');
     }
+    const paid = Math.min(totals.grandTotal, Math.max(0, String(paidAmount).trim() === '' && !canManageKhata ? totals.grandTotal : Number(paidAmount) || 0));
+    if (paid < totals.grandTotal && !canManageKhata) return showToast?.('Supplier Khata access is required to save a purchase with an unpaid balance.', 'error');
 
     const groups = new Map();
     normalizedItems.forEach((item) => {
@@ -113,12 +117,13 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
 
     isProcessingRef.current = true;
     setIsProcessing(true);
-    const operationKey = JSON.stringify({ billDetails, normalizedItems, totals });
+    const operationKey = JSON.stringify({ billDetails, normalizedItems, totals, paidAmount });
     if (pendingOperationRef.current?.key !== operationKey) {
       pendingOperationRef.current = {
         key: operationKey,
         purchaseRef: doc(collection(storeCollection(user.storeId, 'purchases'))),
         supplierTransactionRef: doc(collection(storeCollection(user.storeId, 'supplier_transactions'))),
+        supplierPaymentRef: doc(collection(storeCollection(user.storeId, 'supplier_transactions'))),
         inventoryRefs: new Map(stockGroups.map((group) => [`${group.name}::${group.batchNo}`, doc(collection(storeCollection(user.storeId, 'inventory')))])),
       };
     }
@@ -149,6 +154,8 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
           billDetails: { ...billDetails, invoiceNumber: billDetails.invoiceNumber.trim() },
           items: normalizedItems,
           totals,
+          paidAmount: paid,
+          balanceDue: Math.max(0, totals.grandTotal - paid),
           createdBy: user.uid,
           createdByUid: user.uid,
           createdByName: user.displayName || user.email || 'Store staff',
@@ -176,15 +183,26 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
             });
           }
         });
-        if (canManageKhata) transaction.set(operation.supplierTransactionRef, {
-          supplierId: billDetails.supplierId,
-          supplierName: billDetails.supplierName,
-          type: 'DEBIT',
-          amount: totals.grandTotal,
-          description: `Purchase Bill: ${billDetails.invoiceNumber.trim()}`,
-          date: billDetails.invoiceDate,
-          timestamp: serverTimestamp(),
-        });
+        if (canManageKhata) {
+          transaction.set(operation.supplierTransactionRef, {
+            supplierId: billDetails.supplierId,
+            supplierName: billDetails.supplierName,
+            type: 'DEBIT',
+            amount: totals.grandTotal,
+            description: `Purchase Bill: ${billDetails.invoiceNumber.trim()}`,
+            date: billDetails.invoiceDate,
+            timestamp: serverTimestamp(),
+          });
+          if (paid > 0) transaction.set(operation.supplierPaymentRef, {
+            supplierId: billDetails.supplierId,
+            supplierName: billDetails.supplierName,
+            type: 'CREDIT',
+            amount: paid,
+            description: `Payment made (${billDetails.paymentMode || 'Cash'}) - ${billDetails.invoiceNumber.trim()}`,
+            date: billDetails.invoiceDate,
+            timestamp: serverTimestamp(),
+          });
+        }
         return 'saved';
       });
 
@@ -252,6 +270,14 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
           <div>
             <label className={flClass}>Bill Date</label>
             <input type="date" className={fiClass} value={billDetails.invoiceDate} onChange={e => setBillDetails({...billDetails, invoiceDate: e.target.value})} />
+          </div>
+          <div>
+            <label className={flClass}>Paid Amount (optional)</label>
+            <input type="number" min="0" step="0.01" max={totals.grandTotal} className={fiClass} value={paidAmount} onChange={(e) => setPaidAmount(e.target.value)} placeholder="0.00" />
+          </div>
+          <div>
+            <label className={flClass}>Payment Method</label>
+            <select className={fiClass} value={billDetails.paymentMode} onChange={(e) => setBillDetails((current) => ({ ...current, paymentMode: e.target.value }))}><option>Cash</option><option>UPI</option><option>Bank</option></select>
           </div>
         </div>
       </div>

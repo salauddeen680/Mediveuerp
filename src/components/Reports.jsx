@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet } from 'lucide-react';
 // 🔥 YAHAN EXPORT ENGINE KO LINK KIYA HAI 🔥
 import { exportGSTR1, exportToCSV } from '../utils/excelExport';
+import { documentLabel } from '../lib/invoice';
 
 // Card ka design wahi same rakha hai
 const Card = ({ children, className = '' }) => (
@@ -38,9 +39,22 @@ export default function Reports({ data, onOpenBill, role = 'owner', canViewRepor
 
   // Total Revenue Calculation (Safe way)
   const totalSales = billsArray.reduce((sum, b) => {
-    const amount = b?.totals?.grandTotal || b?.total || 0;
-    return sum + Number(amount);
+    const amount = b?.totals?.grandTotal ?? b?.total ?? 0;
+    return sum + Number(amount || 0);
   }, 0);
+  const gstSummary = billsArray.reduce((summary, bill) => {
+    summary.taxable += Number(bill.totals?.taxableValue || 0);
+    summary.cgst += Number(bill.totals?.cgst || 0);
+    summary.sgst += Number(bill.totals?.sgst || 0);
+    summary.igst += Number(bill.totals?.igst || 0);
+    return summary;
+  }, { taxable: 0, cgst: 0, sgst: 0, igst: 0 });
+  gstSummary.totalTax = gstSummary.cgst + gstSummary.sgst + gstSummary.igst;
+  const documentSummary = billsArray.reduce((summary, bill) => {
+    const type = bill.invoiceDetails?.docType || 'tax-invoice';
+    summary[type] = (summary[type] || 0) + 1;
+    return summary;
+  }, {});
 
   // Naye bills sabse upar dikhane ke liye Sorting (Safe date reading)
   const sortedBills = [...billsArray].sort((a, b) => {
@@ -113,6 +127,19 @@ export default function Reports({ data, onOpenBill, role = 'owner', canViewRepor
           <div className="text-4xl font-black text-blue-400 mt-2">{billsArray.length}</div>
         </Card>
       </div>
+
+      <Card>
+        <h2 className="text-lg font-bold text-white">GST summary · completed documents only</h2>
+        <p className="mt-1 text-xs text-slate-400">Estimates, proforma invoices, and drafts are excluded from revenue and tax totals.</p>
+        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          {[['Taxable Value', gstSummary.taxable], ['CGST', gstSummary.cgst], ['SGST', gstSummary.sgst], ['IGST', gstSummary.igst], ['Total Tax', gstSummary.totalTax], ['Grand Total', totalSales]].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-700 bg-slate-900/70 p-3"><p className="text-xs font-semibold text-slate-400">{label}</p><p className="mt-1 text-base font-black tabular text-white">₹{Number(value).toFixed(2)}</p></div>)}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2" aria-label="Invoice document type summary">
+          <span className="text-xs font-bold uppercase tracking-wide text-slate-400">Document types</span>
+          {Object.entries(documentSummary).map(([type, count]) => <span key={type} className="rounded-full border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-200">{documentLabel(type)} · {count}</span>)}
+          {!Object.keys(documentSummary).length && <span className="text-xs text-slate-500">No completed documents</span>}
+        </div>
+      </Card>
 
       {/* BOTTOM SECTION: Invoice List */}
       <Card className="p-0 overflow-hidden mt-6">

@@ -120,6 +120,7 @@ export default function ImportPurchaseBill({ user, storeType = 'pharmacy', showT
   const [bill, setBill] = useState({ supplierName: '', supplierGstin: '', invoiceNumber: '', invoiceDate: new Date().toISOString().slice(0, 10) });
   const [supplierId, setSupplierId] = useState('');
   const [paymentMode, setPaymentMode] = useState('Paid');
+  const [paidAmount, setPaidAmount] = useState('');
   const [items, setItems] = useState([]);
   const [fileName, setFileName] = useState('');
   const [sheetRows, setSheetRows] = useState([]);
@@ -252,7 +253,8 @@ export default function ImportPurchaseBill({ user, storeType = 'pharmacy', showT
       qty: Number(item.qty) || 0, freeQty: Number(item.freeQty) || 0, ptr: Number(item.ptr) || 0, mrp: Number(item.mrp) || 0,
       discountPercent: Number(item.discountPercent) || 0, gstPercent: Number(item.gstPercent) || 0,
     }));
-    if (paymentMode === 'Credit' && !canManageKhata) return setError('Supplier credit ledger access is disabled. Ask the store owner to grant Khata permissions or choose Paid.');
+    const paid = Math.min(totals, Math.max(0, String(paidAmount).trim() === '' ? paymentMode === 'Credit' ? 0 : totals : Number(paidAmount) || 0));
+    if (paid < totals && !canManageKhata) return setError('Supplier credit ledger access is disabled. Ask the store owner to grant Khata permissions or mark the bill fully paid.');
     if (!cleanItems.length || cleanItems.some((item) => !item.name || item.qty < 0 || item.freeQty < 0 || item.qty + item.freeQty <= 0 || item.ptr < 0 || item.discountPercent < 0 || item.discountPercent > 100 || item.gstPercent < 0)) {
       return setError('Check each medicine name, positive quantity, price, discount, and tax before saving.');
     }
@@ -304,12 +306,16 @@ export default function ImportPurchaseBill({ user, storeType = 'pharmacy', showT
       batch.set(purchaseRef, {
         billDetails: normalizedBill, items: cleanItems.map(({ ptr, batch, expiry, ...item }) => ({ ...item, rate: ptr, batchNo: batch, expiryDate: expiry })),
         totals: { grandTotal: totals, taxableValue: cleanItems.reduce((sum, item) => sum + item.qty * item.ptr * (1 - item.discountPercent / 100), 0) },
-        paymentMode, createdBy: user.uid, createdByUid: user.uid, createdByName: user.displayName || user.email || 'Store staff', createdAt: serverTimestamp(), source: 'bill-import', fileName,
+        paymentMode, paidAmount: paid, balanceDue: Math.max(0, totals - paid), createdBy: user.uid, createdByUid: user.uid, createdByName: user.displayName || user.email || 'Store staff', createdAt: serverTimestamp(), source: 'bill-import', fileName,
       });
-      if (paymentMode === 'Credit') {
+      if (canManageKhata) {
         batch.set(doc(collection(storeCollection(user.storeId, 'supplier_transactions'))), {
           supplierId: supplier.id, supplierName: supplier.name, type: 'DEBIT', amount: totals,
-          description: `Purchase Bill: ${bill.invoiceNumber.trim() || 'Cash Purchase'} (Credit)`, date: bill.invoiceDate, timestamp: serverTimestamp(),
+          description: `Purchase Bill: ${bill.invoiceNumber.trim() || 'Cash Purchase'}`, date: bill.invoiceDate, timestamp: serverTimestamp(),
+        });
+        if (paid > 0) batch.set(doc(collection(storeCollection(user.storeId, 'supplier_transactions'))), {
+          supplierId: supplier.id, supplierName: supplier.name, type: 'CREDIT', amount: paid,
+          description: `Payment made - ${bill.invoiceNumber.trim() || 'Cash Purchase'}`, date: bill.invoiceDate, timestamp: serverTimestamp(),
         });
       }
       await batch.commit();
@@ -363,6 +369,7 @@ export default function ImportPurchaseBill({ user, storeType = 'pharmacy', showT
                 <label className="text-xs font-bold text-slate-400">Invoice date<input type="date" value={bill.invoiceDate} onChange={(event) => setBill((current) => ({ ...current, invoiceDate: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
                 <label className="text-xs font-bold text-slate-400">Supplier GSTIN<input value={bill.supplierGstin} onChange={(event) => setBill((current) => ({ ...current, supplierGstin: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
                 <fieldset><legend className="mb-1.5 text-xs font-bold text-slate-400">Payment mode</legend><div className="flex gap-2">{['Paid', 'Credit'].map((mode) => <button key={mode} type="button" disabled={mode === 'Credit' && !canManageKhata} aria-pressed={paymentMode === mode} onClick={() => setPaymentMode(mode)} className={`rounded-lg border px-4 py-2 text-sm font-bold ${paymentMode === mode ? 'border-brand-sky bg-brand-sky/10 text-brand-sky' : 'border-slate-700 text-slate-400'}`}>{mode === 'Credit' ? 'Credit / Udhaar' : 'Paid'}</button>)}</div></fieldset>
+                <label className="text-xs font-bold text-slate-400">Paid amount (optional)<input type="number" min="0" step="0.01" max={totals} value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} placeholder={paymentMode === 'Credit' ? '0.00' : totals.toFixed(2)} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
               </div>
               {optionalItemFields.length > 0 && <div className="mt-5 space-y-3">{items.map((item, index) => <fieldset key={index} className="rounded-xl border border-white/10 p-3"><legend className="px-2 text-xs font-bold text-slate-300">Additional details · Medicine {index + 1}</legend><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{optionalItemFields.map(([key, label]) => <label key={key} className="text-xs font-bold text-slate-400">{label}<input aria-label={`${label}, row ${index + 1}`} type={['freeQty', 'discountPercent', 'gstPercent'].includes(key) ? 'number' : 'text'} min="0" step="any" value={item[key] ?? ''} onChange={(event) => updateItem(index, key, event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white focus:border-brand-sky focus:outline-none" /></label>)}</div></fieldset>)}</div>}
             </details>

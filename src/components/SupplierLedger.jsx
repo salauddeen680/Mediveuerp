@@ -11,6 +11,7 @@ export default function SupplierLedger({ user, supplier, onBack, showToast, canE
   const [txns, setTxns] = useState([]);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [paymentMode, setPaymentMode] = useState('Cash');
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
@@ -46,12 +47,13 @@ export default function SupplierLedger({ user, supplier, onBack, showToast, canE
         supplierName: supplier.name,
         type: 'CREDIT',
         amount: amt,
-        description: note || 'Payment made',
+        description: `Payment made (${paymentMode})${note.trim() ? ` · ${note.trim()}` : ''}`,
         date: todayISO(),
         timestamp: serverTimestamp(),
       });
       setAmount('');
       setNote('');
+      setPaymentMode('Cash');
       showToast('Payment recorded');
     } catch (error) {
       showToast(readableFirebaseError(error, 'The supplier payment could not be saved.'), 'error');
@@ -75,9 +77,10 @@ export default function SupplierLedger({ user, supplier, onBack, showToast, canE
           <div className="text-xs text-slate-500 mt-1">{balance > 0 ? 'You owe this supplier' : 'Settled / advance'}</div>
         </Card>
         <Card className="p-5 sm:col-span-2">
-          {canEdit ? <form onSubmit={addPayment} className="grid sm:grid-cols-[1fr_2fr_auto] gap-3 items-end">
+          {canEdit ? <form onSubmit={addPayment} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_2fr_auto] items-end">
             <Field label="Amount paid" type="number" inputMode="decimal" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            <Field label="Note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="UPI / Cash / Cheque no." />
+            <Field as="select" label="Payment method" value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}><option>Cash</option><option>UPI</option><option>Bank</option></Field>
+            <Field label="Reference / note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Transaction reference (optional)" />
             <Button type="submit" disabled={saving}><IndianRupee size={16} /> {saving ? 'Saving…' : 'Record'}</Button>
           </form> : <p className="text-sm text-slate-400">Read-only supplier ledger</p>}
         </Card>

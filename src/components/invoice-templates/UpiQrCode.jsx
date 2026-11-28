@@ -13,15 +13,15 @@ export default function UpiQrCode({ store, amount, invoiceNumber }) {
 
     const paymentUrl = new URLSearchParams({
       pa: upiId,
-      pn: store?.storeName || 'Medical Store',
+      pn: store?.upiPayeeName || store?.storeName || 'Store',
       am: Number(amount || 0).toFixed(2),
       cu: 'INR',
-      tn: invoiceNumber || 'Pharmacy invoice',
+      tn: invoiceNumber || 'Invoice',
     });
 
     import('qrcode').then(({ default: QRCode }) => QRCode.toDataURL(`upi://pay?${paymentUrl.toString()}`, {
-      width: 128,
-      margin: 1,
+      width: 256,
+      margin: 2,
       errorCorrectionLevel: 'M',
     })).then((dataUrl) => {
       if (current) setSource(dataUrl);
@@ -35,9 +35,10 @@ export default function UpiQrCode({ store, amount, invoiceNumber }) {
   if (!upiId || !source) return null;
 
   return (
-    <div className="shrink-0 text-center text-[8px] text-gray-600">
-      <img src={source} width="64" height="64" alt={`UPI payment QR code for ${store?.storeName || 'the pharmacy'}`} className="mx-auto block" />
+    <div className="invoice-qr shrink-0 text-center text-[8px] text-gray-600">
+      <img src={source} width="96" height="96" alt={`UPI payment QR code for ${store?.storeName || 'the store'}`} className="mx-auto block h-16 w-16" />
       <div className="mt-0.5 font-semibold">Scan to pay</div>
+      <div className="font-semibold text-gray-800">{upiId}</div>
     </div>
   );
 }

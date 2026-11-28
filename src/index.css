@@ -240,5 +240,29 @@
   .invoice-editable:placeholder-shown { display: none !important; }
   .invoice-bank-details:not([data-has-bank="true"]) { display: none !important; }
   .invoice-item-details summary { display: none !important; }
+  .invoice-thermal {
+    box-sizing: border-box !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 2mm !important;
+    color: #000 !important;
+    background: #fff !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+    font-weight: 600 !important;
+    line-height: 1.25 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .invoice-thermal-80 { width: 80mm !important; }
+  .invoice-thermal-58 { width: 58mm !important; padding: 1.5mm !important; }
+  .invoice-thermal .invoice-editable { color: #000 !important; }
+  .invoice-thermal .text-gray-500,
+  .invoice-thermal .text-gray-600,
+  .invoice-thermal .text-gray-700 { color: #222 !important; }
+  .invoice-thermal img { image-rendering: pixelated; }
+  .invoice-thermal .invoice-qr img { width: 20mm !important; height: 20mm !important; }
+  .invoice-thermal-58 .invoice-qr img { width: 17mm !important; height: 17mm !important; }
+  .invoice-thermal .invoice-qr { margin: 1.5mm auto !important; color: #000 !important; }
+  .invoice-thermal .invoice-optional:has(.invoice-editable:placeholder-shown) { display: none !important; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 }

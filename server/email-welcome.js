@@ -13,12 +13,13 @@ export default async function handler(req, res) {
       const storeSnapshot = await transaction.get(storeRef);
       if (!storeSnapshot.exists) throw Object.assign(new Error('Your store profile is not ready.'), { statusCode: 409 });
       const store = storeSnapshot.data();
-      if (store.welcomeEmailSent === true) return false;
-      if (Number(store.welcomeEmailClaimUntil) > now) return false;
-      transaction.set(storeRef, { welcomeEmailClaimUntil: now + 5 * 60 * 1000 }, { merge: true });
-      return true;
+      const sendWelcome = store.welcomeEmailSent !== true && !(Number(store.welcomeEmailClaimUntil) > now);
+      const sendAlert = store.adminSignupAlertSent !== true && !(Number(store.adminSignupAlertClaimUntil) > now);
+      if (sendWelcome) transaction.set(storeRef, { welcomeEmailClaimUntil: now + 5 * 60 * 1000 }, { merge: true });
+      if (sendAlert) transaction.set(storeRef, { adminSignupAlertClaimUntil: now + 5 * 60 * 1000 }, { merge: true });
+      return { sendWelcome, sendAlert };
     });
-    if (!claimed) return respond(res, 200, { success: true, sent: false, reason: 'already-sent-or-in-progress' });
+    if (!claimed.sendWelcome && !claimed.sendAlert) return respond(res, 200, { success: true, sent: false, reason: 'already-sent-or-in-progress' });
 
     try {
       const user = userSnap.data() || {};
@@ -26,24 +27,41 @@ export default async function handler(req, res) {
       const store = storeSnapshot.data() || {};
       const recipient = String(user.email || store.email || '').trim();
       if (shouldSkipRecipient(recipient)) {
-        await storeRef.set({ welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true });
+        await storeRef.set({ welcomeEmailClaimUntil: FieldValue.delete(), adminSignupAlertClaimUntil: FieldValue.delete() }, { merge: true });
         return respond(res, 200, { success: true, sent: false, reason: 'recipient-skipped' });
       }
 
-      const welcomeResult = await welcomeEmail(recipient, store, user);
-      if (welcomeResult?.skipped) {
-        await storeRef.set({ welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true });
-        return respond(res, 200, { success: true, sent: false, reason: 'recipient-skipped' });
+      let sent = false;
+      if (claimed.sendWelcome) {
+        const welcomeResult = await welcomeEmail(recipient, store, user);
+        if (welcomeResult?.skipped) {
+          await storeRef.set({ welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true });
+        } else {
+          await storeRef.set({ welcomeEmailSent: true, welcomeEmailSentAt: FieldValue.serverTimestamp(), welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true });
+          const verified = await storeRef.get();
+          if (verified.get('welcomeEmailSent') !== true) throw new Error('Welcome email sent flag could not be verified.');
+          sent = true;
+        }
       }
-      await storeRef.set({ welcomeEmailSent: true, welcomeEmailSentAt: FieldValue.serverTimestamp(), welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true });
-      try {
-        await adminSignupAlertEmail(process.env.GMAIL_USER, store, recipient);
-      } catch (alertError) {
-        console.error('Admin signup alert email failed.', { storeId, code: alertError?.code || 'email-error' });
+      if (claimed.sendAlert) {
+        try {
+          const alertResult = await adminSignupAlertEmail(process.env.GMAIL_USER, store, recipient);
+          if (!alertResult?.skipped) {
+            await storeRef.set({ adminSignupAlertSent: true, adminSignupAlertSentAt: FieldValue.serverTimestamp(), adminSignupAlertClaimUntil: FieldValue.delete() }, { merge: true });
+            const verified = await storeRef.get();
+            if (verified.get('adminSignupAlertSent') !== true) throw new Error('Admin signup alert sent flag could not be verified.');
+            sent = true;
+          } else {
+            await storeRef.set({ adminSignupAlertClaimUntil: FieldValue.delete() }, { merge: true });
+          }
+        } catch (alertError) {
+          await storeRef.set({ adminSignupAlertClaimUntil: FieldValue.delete() }, { merge: true }).catch(() => {});
+          console.error('Admin signup alert email failed.', { storeId, code: alertError?.code || 'email-error' });
+        }
       }
-      return respond(res, 200, { success: true, sent: true });
+      return respond(res, 200, { success: true, sent });
     } catch (error) {
-      await storeRef.set({ welcomeEmailClaimUntil: FieldValue.delete() }, { merge: true }).catch(() => {});
+      await storeRef.set({ welcomeEmailClaimUntil: FieldValue.delete(), adminSignupAlertClaimUntil: FieldValue.delete() }, { merge: true }).catch(() => {});
       throw error;
     }
   } catch (error) {
