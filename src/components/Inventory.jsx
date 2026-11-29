@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
 import { storeCollection, storeDocument } from '../lib/storeAccess';
-import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, increment, serverTimestamp } from 'firebase/firestore';
 import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert, ScanLine, Loader2, X } from 'lucide-react';
 import { readableFirebaseError } from '../lib/firebaseError';
 import BarcodeScanner from './BarcodeScanner';
 import ImportPurchaseBill from './ImportPurchaseBill';
+import B2BBillImport from './B2BBillImport';
+import FastProductSearch from './FastProductSearch';
 import RecordExportButtons from './RecordExportButtons';
 import { getApiUrl } from '../lib/api';
 import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
@@ -332,6 +334,15 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
               onChange={e => setSearchTerm(e.target.value)}
             />
           </div>
+          <FastProductSearch inventory={items} retailMode={retailMode} canEdit={canDeleteOrAdjust} canQuickStock={canEdit} onEdit={handleEdit} onQuickStock={async (item, amount) => {
+            try {
+              await updateDoc(storeDocument(user.storeId, 'inventory', item.id), { qty: increment(amount), updatedAt: serverTimestamp() });
+              showToast?.(`${amount} added to ${item.name}.`);
+            } catch (error) {
+              showToast?.(readableFirebaseError(error, 'Stock could not be updated.'), 'error');
+            }
+          }} />
+          {canEdit && <B2BBillImport user={user} storeType={storeType} showToast={showToast} canEdit={canEdit} canManageKhata={user?.permissions?.canManageKhata === true || user?.role === 'owner'} />}
           <RecordExportButtons user={user} type="inventory" canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} showToast={showToast} />
           {canEdit && <ImportPurchaseBill user={user} storeType={storeType} showToast={showToast} canEdit={canEdit} canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} canManageKhata={user?.permissions?.canManageKhata === true || user?.role === 'owner'} />}
           {canEdit && <button

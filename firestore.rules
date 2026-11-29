@@ -310,7 +310,7 @@ service cloud.firestore {
                 && hasRole(storeId, ['manager', 'worker']))
               || (hasPermission(storeId, 'canAddOrImportStock', false)
                 && hasRole(storeId, ['manager', 'worker'])
-                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'rate', 'mrp', 'gstPercent', 'expiryDate', 'updatedAt'])
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'rate', 'sellingPrice', 'mrp', 'gstPercent', 'expiryDate', 'updatedAt'])
                 && request.resource.data.qty >= resource.data.qty)
               || (hasRole(storeId, ['worker'])
                 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty'])
@@ -425,6 +425,26 @@ service cloud.firestore {
           && resource.data.status == 'pending'
           && request.resource.data.status == 'revoked'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+    }
+
+    match /sharedBills/{shareCode} {
+      allow get: if signedIn() && shareCode.matches('^B2B-[A-HJ-NP-Z2-9]{6}$');
+      allow list: if false;
+      allow create: if signedIn()
+        && shareCode.matches('^B2B-[A-HJ-NP-Z2-9]{6}$')
+        && request.resource.data.keys().hasOnly([
+          'shareCode', 'sellerStoreId', 'createdBy', 'invoiceNumber', 'invoiceDate',
+          'placeOfSupply', 'taxMode', 'buyer', 'seller', 'totals', 'items', 'createdAt'
+        ])
+        && request.resource.data.shareCode == shareCode
+        && request.resource.data.sellerStoreId is string
+        && isStoreMember(request.resource.data.sellerStoreId)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 200
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
     }
 
     match /referrals/{document=**} {

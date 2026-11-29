@@ -3,6 +3,7 @@ import { Download, FileSpreadsheet } from 'lucide-react';
 // 🔥 YAHAN EXPORT ENGINE KO LINK KIYA HAI 🔥
 import { exportGSTR1, exportToCSV } from '../utils/excelExport';
 import { documentLabel } from '../lib/invoice';
+import B2BBillShare from './billing/B2BBillShare';
 
 // Card ka design wahi same rakha hai
 const Card = ({ children, className = '' }) => (
@@ -11,7 +12,7 @@ const Card = ({ children, className = '' }) => (
   </div>
 );
 
-export default function Reports({ data, onOpenBill, role = 'owner', canViewReportsAndGst = true }) {
+export default function Reports({ data, onOpenBill, storeId, userId, role = 'owner', canViewReportsAndGst = true }) {
   const [staffFilter, setStaffFilter] = useState('all');
   const [activityDate, setActivityDate] = useState('');
   const allBills = (data?.bills || []).filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
@@ -188,18 +189,15 @@ export default function Reports({ data, onOpenBill, role = 'owner', canViewRepor
                       {role === 'owner' && <><td className="p-4 text-slate-300">{bill.createdByName || bill.createdByUid || bill.createdBy || '—'}</td><td className="p-4 text-slate-300">{bill.lastEditedByName || bill.createdByName || '—'}</td></>}
                       <td className="p-4 font-black text-emerald-400">₹{Number(amount).toFixed(2)}</td>
                       <td className="p-4 text-center">
-                        <button 
-                          onClick={() => {
-                            if(onOpenBill) {
-                              onOpenBill(bill);
-                            } else {
-                              console.warn("onOpenBill function is not passed to Reports component");
-                            }
-                          }}
-                          className="text-blue-400 hover:text-white font-bold text-xs bg-blue-500/10 hover:bg-blue-600 px-4 py-2 rounded-md border border-blue-500/20 transition-all cursor-pointer shadow-sm"
-                        >
-                          Open invoice
-                        </button>
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <button
+                            onClick={() => onOpenBill?.(bill)}
+                            className="text-blue-400 hover:text-white font-bold text-xs bg-blue-500/10 hover:bg-blue-600 px-4 py-2 rounded-md border border-blue-500/20 transition-all cursor-pointer shadow-sm"
+                          >
+                            Open invoice
+                          </button>
+                          <B2BBillShare bill={bill} storeId={storeId} userId={userId} compact />
+                        </div>
                       </td>
                     </tr>
                   )
