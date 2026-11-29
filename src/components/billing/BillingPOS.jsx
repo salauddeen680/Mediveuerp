@@ -15,6 +15,8 @@ import { formatMoney, todayISO, toNumber } from '../../lib/format';
 import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
 import ShareSheet from './ShareSheet';
+import FastProductSearch from '../FastProductSearch';
+import B2BBillShare from './B2BBillShare';
 
 const blankBuyer = () => ({ name: '', phone: '', doctorName: '', patientAge: '', patientGender: '', address: '', gstin: '', dlNumber: '', stateName: '' });
 
@@ -58,6 +60,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     notes: '',
   }));
   const [buyer, setBuyer] = useState(blankBuyer);
+  const [b2bMode, setB2BMode] = useState(false);
   const [storeOverrides, setStoreOverrides] = useState({});
   const [items, setItems] = useState(() => [emptyItem()]);
   const [extraDiscount, setExtraDiscount] = useState('');
@@ -111,6 +114,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setInvoice((prev) => ({ ...prev, ...inv, date: inv.date || inv.invoiceDate || prev.date }));
     const b = editBill.buyerDetails || {};
     setBuyer({ ...blankBuyer(), ...b, stateName: b.stateName || b.state || '' });
+    setB2BMode(Boolean(editBill.options?.b2bMode));
     setStoreOverrides(editBill.storeDetails || {});
     setItems(editBill.items?.length ? editBill.items.map((i) => ({ ...emptyItem(), ...i, batch: i.batch || '' })) : [emptyItem()]);
     numberTouched.current = true;
@@ -186,6 +190,17 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       : item));
   }, [userData?.storeType]);
 
+  const addSearchItemToBill = useCallback((stockItem) => {
+    const selected = fromInventory(stockItem, userData?.storeType !== 'pharmacy');
+    setItems((current) => {
+      const existingIndex = current.findIndex((item) => item.inventoryId === stockItem.id);
+      if (existingIndex >= 0) return current.map((item, index) => index === existingIndex ? { ...item, qty: toNumber(item.qty) + 1 } : item);
+      const blankIndex = current.findIndex((item) => !String(item.description || '').trim() && !toNumber(item.rate));
+      if (blankIndex >= 0) return current.map((item, index) => index === blankIndex ? { ...selected, qty: 1 } : item);
+      return [...current, { ...selected, qty: 1 }];
+    });
+  }, [userData?.storeType]);
+
   const addBarcodeToInvoice = useCallback((rawValue) => {
     const code = String(rawValue || '').trim();
     const stockItem = inventory.find((entry) => String(entry.barcode || '').trim().toLowerCase() === code.toLowerCase());
@@ -213,9 +228,9 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     items: (taxMode === 'none' ? items.map((item) => ({ ...item, gstPercent: 0 })) : items).map((item, index) => ({ ...item, _medical: userData?.storeType === 'pharmacy', _inventory: inventory, _onEdit: canWrite ? (field, value) => editInvoiceDocument('item', { index, field }, value) : undefined, _onPick: canWrite ? (stockItem) => pickStockForRow(index, stockItem) : undefined, _onBarcodeScan: canWrite ? addBarcodeToInvoice : undefined, _onAddItem: canWrite ? () => setItems((current) => [...current, emptyItem()]) : undefined, _onRemove: canWrite ? () => setItems((current) => current.length > 1 ? current.filter((_, currentIndex) => currentIndex !== index) : [emptyItem()]) : undefined })),
     onAddItem: canWrite ? () => setItems((current) => [...current, emptyItem()]) : undefined,
     totals,
-    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails },
+    options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails, b2bMode },
     onEdit: canWrite ? editInvoiceDocument : undefined,
-  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, canWrite, inventory, userData?.storeType, pickStockForRow, addBarcodeToInvoice]);
+  }), [general, storeOverrides, buyer, invoice, items, totals, accent, taxMode, extraDiscount, additionalCharge, amountReceived, showPaymentDetails, b2bMode, canWrite, inventory, userData?.storeType, pickStockForRow, addBarcodeToInvoice]);
 
   const sampleDoc = useMemo(() => ({
     store: { storeName: general.storeName || 'Your Medical Store', address: general.address || 'Main Market, City', phone: general.phone || '98XXXXXX10', gstin: general.gstin || '07ABCDE1234F1Z5', dlNumber: general.dlNumber || '20B/21B-1234' },
@@ -281,6 +296,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setSavedId(null);
     numberTouched.current = false;
     setBuyer(blankBuyer());
+    setB2BMode(false);
     setStoreOverrides({});
     setItems([emptyItem()]);
     setExtraDiscount('');
@@ -376,7 +392,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
-      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails },
+      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails, b2bMode },
       paymentStatus: isCredit || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'final',
       createdBy: existing?.createdBy || uid,
@@ -472,7 +488,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       showToast(existing ? 'Invoice updated' : 'Invoice saved');
     }
     return billRef.id;
-  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides, showPaymentDetails]);
+  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides, showPaymentDetails, b2bMode]);
 
   const handleSaveDraft = async () => {
     if (!user || locked || !canWrite) return;
@@ -505,7 +521,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
       totals,
       templateName: templateId,
-      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails },
+      options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails, b2bMode },
       paymentStatus: invoice.paymentMode === 'Credit' || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'draft',
       createdBy: savedBill?.createdBy || user.uid,
@@ -653,9 +669,12 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
               <p className="text-sm font-semibold text-white truncate">{bill.invoiceDetails?.invoiceNumber || 'Invoice'} · {bill.buyerDetails?.name || 'Cash Customer'}</p>
               <p className="text-xs text-slate-400 mt-1">{formatMoney(bill.totals?.grandTotal || 0)} · {bill.status === 'draft' ? 'Draft' : 'Saved'}</p>
             </div>
-            <Button variant="secondary" onClick={() => { onOpenBill?.(bill); setShowMyBills(false); }}>
-              <PencilLine size={15} /> Edit bill
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {bill.status !== 'draft' && <B2BBillShare bill={bill} storeId={user?.storeId} userId={user?.uid} showToast={showToast} compact />}
+              <Button variant="secondary" onClick={() => { onOpenBill?.(bill); setShowMyBills(false); }}>
+                <PencilLine size={15} /> Edit bill
+              </Button>
+            </div>
           </li>)}
         </ul> : <p className="text-sm text-slate-400 py-3">No bills created by your account yet.</p>}
       </Card>}
@@ -673,6 +692,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
       <div className="min-w-0 pb-28">
         <div className="mb-3 flex flex-wrap items-center gap-2 no-print">
+          <FastProductSearch inventory={inventory} retailMode={userData?.storeType !== 'pharmacy'} onAddToBill={addSearchItemToBill} />
           <ProductSearch inventory={inventory} retailMode={userData?.storeType !== 'pharmacy'} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true}
             onPick={(nextItem) => setItems((current) => {
               if (nextItem.inventoryId) {
@@ -690,11 +710,21 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           {canWrite && <Button variant="secondary" onClick={handleSaveDraft} disabled={savingSale || Boolean(savedId && savedBill?.status !== 'draft')}><Save size={16} /> {savingSale ? 'Saving…' : 'Save Draft'}</Button>}
           <Button variant="secondary" onClick={handlePrint}><Printer size={16} /> Print</Button>
           <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> PDF</Button>
+          {savedBill && savedBill.status !== 'draft' && <B2BBillShare bill={savedBill} storeId={user?.storeId} userId={user?.uid} showToast={showToast} compact />}
+          <Button variant="secondary" onClick={() => setB2BMode((enabled) => !enabled)} aria-pressed={b2bMode} disabled={!canWrite}>B2B Invoice {b2bMode ? 'On' : 'Off'}</Button>
           <Button variant="secondary" onClick={() => setShowPaymentDetails((visible) => !visible)} aria-pressed={showPaymentDetails} disabled={!canWrite}>UPI / Bank {showPaymentDetails ? 'On' : 'Off'}</Button>
           <Button variant="secondary" onClick={handleShare} disabled={busy === 'share'}><Share2 size={16} /> WhatsApp Share</Button>
           {canWrite && <Button onClick={handleSave} disabled={savingSale}><Save size={16} /> {savingSale ? 'Saving…' : 'Complete Sale'}</Button>}
         </div>
 
+        {b2bMode && <section className="mb-3 grid gap-3 rounded-xl border border-brand-sky/20 bg-brand-sky/[0.06] p-4 sm:grid-cols-2 lg:grid-cols-3 no-print" aria-label="Optional B2B buyer details">
+          <label className="grid gap-1 text-xs text-slate-400">Buyer Business / Shop Name<input value={buyer.businessName || buyer.name} onChange={(event) => setBuyer((current) => ({ ...current, businessName: event.target.value, name: event.target.value }))} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Buyer GSTIN<input value={buyer.gstin} onChange={(event) => editInvoiceDocument('buyer', 'gstin', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Buyer DL No. (optional)<input value={buyer.dlNumber} onChange={(event) => editInvoiceDocument('buyer', 'dlNumber', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Buyer Phone<input value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400 sm:col-span-2">Buyer Address<input value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Place of Supply<input value={invoice.placeOfSupply} onChange={(event) => editInvoiceDocument('invoice', 'placeOfSupply', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
+        </section>}
         {voiceOpen && <div className="mb-3 no-print"><VoiceBillingAssistant inventory={inventory} onApply={applyVoiceDraft} /></div>}
 
         <div className="min-w-0">

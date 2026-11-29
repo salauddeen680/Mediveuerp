@@ -5,9 +5,10 @@ import { collection, onSnapshot, doc, serverTimestamp, query, where, runTransact
 import { readableFirebaseError } from '../lib/firebaseError';
 import { ShoppingCart, Save, Plus, Trash2, ArrowLeft } from 'lucide-react';
 import ImportPurchaseBill from './ImportPurchaseBill';
+import B2BBillImport from './B2BBillImport';
 import RecordExportButtons from './RecordExportButtons';
 
-export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, showToast, canEdit = true, canViewPurchaseRateAndProfit = false, canManageKhata = false }) {
+export default function PurchaseEntry({ user, storeType = 'pharmacy', onNavigate, preSelectedSupplier, showToast, canEdit = true, canViewPurchaseRateAndProfit = false, canManageKhata = false }) {
   const [suppliers, setSuppliers] = useState([]);
   const [supplierError, setSupplierError] = useState('');
   const [supplierRetry, setSupplierRetry] = useState(0);
@@ -236,6 +237,7 @@ export default function PurchaseEntry({ user, onNavigate, preSelectedSupplier, s
         
         <div className="mt-4 flex flex-col items-end gap-3 md:mt-0">
           <RecordExportButtons user={user} type="purchases" canViewPurchaseRateAndProfit={canViewPurchaseRateAndProfit} showToast={showToast} />
+          <B2BBillImport user={user} storeType={storeType} showToast={showToast} canEdit={canEdit} canManageKhata={canManageKhata} />
           <ImportPurchaseBill user={user} showToast={showToast} canEdit={canEdit} />
           <div className="text-right">
             <p className="text-sm font-bold text-slate-400 uppercase tracking-widest mb-1">Total Bill Value</p>

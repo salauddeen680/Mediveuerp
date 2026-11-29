@@ -93,6 +93,10 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const ViewIcon = siteView === 'mobile' ? Monitor : Smartphone;
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('importBill') && canAccessView(role, 'inventory', permissions)) setPath('inventory');
+  }, [role, setPath]);
+
+  useEffect(() => {
     if (!['privacy', 'terms'].includes(path) && !canAccessView(role, path, permissions)) setPath('dashboard');
   }, [role, path, setPath]);
 
@@ -155,8 +159,8 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
       case 'customers': return <Customers user={user} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} canManageBills={canManageBills(role, permissions)} />;
       case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
       case 'supplierLedger': return <SupplierLedger user={user} supplier={activeSupplier} onBack={() => go('suppliers')} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
-      case 'purchaseEntry': return <PurchaseEntry user={user} preSelectedSupplier={activeSupplier} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canAddOrImportStock === true} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} canManageKhata={role === 'owner' || permissions.canManageKhata === true} />;
-      case 'reports': return <Reports data={{ ...safeData, medicines: safeData.inventory }} role={role} canViewReportsAndGst={role === 'owner' || role === 'accountant' || permissions.canViewReportsAndGst === true} staff={data.members || []} onOpenBill={(bill) => go('billing', bill)} />;
+      case 'purchaseEntry': return <PurchaseEntry user={user} storeType={userData?.storeType} preSelectedSupplier={activeSupplier} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canAddOrImportStock === true} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} canManageKhata={role === 'owner' || permissions.canManageKhata === true} />;
+      case 'reports': return <Reports data={{ ...safeData, medicines: safeData.inventory }} storeId={user?.storeId} userId={user?.uid} role={role} canViewReportsAndGst={role === 'owner' || role === 'accountant' || permissions.canViewReportsAndGst === true} staff={data.members || []} onOpenBill={(bill) => go('billing', bill)} />;
       case 'plans': return <SubscriptionPlans user={user} userData={userData} showToast={showToast} navigate={(v, p) => (v === 'public' ? navigate(v, p) : go(p === 'pos' ? 'billing' : p || 'dashboard'))} />;
       case 'referrals': return <ReferralCenter user={user} userData={userData} showToast={showToast} />;
       case 'team': return <TeamAccess user={user} showToast={showToast} />;
