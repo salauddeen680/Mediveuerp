@@ -13,12 +13,16 @@ export default async function handler(req, res) {
     const submittedReferralCode = String(req.body?.referralCode || '').trim();
     let referrerUid = String(userData.referredBy || '');
     if (submittedReferralCode) {
-      const matched = submittedReferralCode.match(/^MEDI-([A-Za-z0-9_-]{20,128})$/);
-      if (!matched) return respond(res, 400, { error: 'That owner referral code is invalid.' });
-      if (referrerUid && referrerUid !== matched[1]) {
+      let matchedUid = '';
+      const cleanCode = submittedReferralCode.toUpperCase().match(/^MED-[A-Z0-9]{8}$/);
+      if (cleanCode) matchedUid = String((await db.doc(`referralCodes/${cleanCode[0]}`).get()).get('uid') || '');
+      const legacyCode = submittedReferralCode.match(/^MEDI-([A-Za-z0-9_-]{20,128})$/i);
+      if (!matchedUid && legacyCode) matchedUid = legacyCode[1];
+      if (!matchedUid) return respond(res, 400, { error: 'That owner referral code is invalid or inactive.' });
+      if (referrerUid && referrerUid !== matchedUid) {
         return respond(res, 409, { error: 'A different owner referral is already linked to this account.' });
       }
-      referrerUid = matched[1];
+      referrerUid = matchedUid;
     }
 
     if (referrerUid) {
@@ -59,11 +63,19 @@ export default async function handler(req, res) {
           throw Object.assign(new Error('An owner referral can only be linked before the first paid subscription.'), { statusCode: 409 });
         }
         if (!referralSnap.exists) {
-          transaction.set(buyerRef, { referredBy: referrerUid, referralLinkedAt: FieldValue.serverTimestamp() }, { merge: true });
+          const buyerEmail = String(buyer.email || '').trim().toLowerCase();
+          const buyerStoreName = String(buyerStoreSnap.get('name') || buyer.storeName || 'My Store');
+          const referralCode = submittedReferralCode || String(buyer.referredByCode || '');
+          transaction.set(buyerRef, { referredBy: referrerUid, referredByCode: referralCode, referralLinkedAt: FieldValue.serverTimestamp() }, { merge: true });
           transaction.set(referralRef, {
-            referrerUid, referredUserId: uid, status: 'pending',
-            linkedAt: FieldValue.serverTimestamp(), rewardEligible: false,
+            referrerUid, referrerCode: referralCode, referredUid: uid, referredUserId: uid,
+            referredName: String(buyer.displayName || buyer.name || buyerEmail.split('@')[0] || 'Store owner'),
+            referredEmail: buyerEmail, referredStoreName: buyerStoreName, referredStoreId: storeId,
+            status: 'joined', pointsAwarded: 1, linkedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp(), rewardEligible: false,
           });
+          transaction.set(db.doc(`referralStats/${referrerUid}`), {
+            joinedCount: FieldValue.increment(1), joinedPoints: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp(),
+          }, { merge: true });
         } else if (referralSnap.get('referrerUid') !== referrerUid || referralSnap.get('referredUserId') !== uid) {
           throw Object.assign(new Error('This owner referral record could not be verified.'), { statusCode: 409 });
         }

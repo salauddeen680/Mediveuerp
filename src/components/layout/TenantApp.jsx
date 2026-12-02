@@ -82,6 +82,19 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const [dismissedBroadcast, setDismissedBroadcast] = useState('');
   const nativeApp = Capacitor.isNativePlatform();
 
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const syncViewportHeight = () => document.documentElement.style.setProperty('--app-visual-height', `${Math.round(viewport?.height || window.innerHeight)}px`);
+    syncViewportHeight();
+    viewport?.addEventListener('resize', syncViewportHeight);
+    window.addEventListener('resize', syncViewportHeight);
+    return () => {
+      viewport?.removeEventListener('resize', syncViewportHeight);
+      window.removeEventListener('resize', syncViewportHeight);
+      document.documentElement.style.removeProperty('--app-visual-height');
+    };
+  }, []);
+
   useEffect(() => onSnapshot(doc(db, 'admin', 'broadcast'), (snapshot) => {
     const data = snapshot.data();
     setBroadcast(snapshot.exists() && data?.enabled ? data : null);
@@ -172,7 +185,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   })();
 
   return (
-    <div className={cn('flex h-dvh overflow-hidden bg-ink-950', wideViewport && desktopSidebarOpen && 'desktop-sidebar-open')}>
+    <div className={cn('flex overflow-hidden bg-ink-950', wideViewport && desktopSidebarOpen && 'desktop-sidebar-open')} style={{ height: 'var(--app-visual-height, 100dvh)' }}>
       <aside id="primary-sidebar" className={cn('hidden w-64 shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/70 no-print', desktopSidebarOpen && 'lg:flex')}>
         <div className="sidebar-header min-h-16 px-4 flex items-center justify-between border-b border-white/[0.07]"><BrandMark size="sm" /><button type="button" onClick={() => setDesktopSidebarOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Close menu"><X size={18} /></button></div>
         <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} />
@@ -249,7 +262,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
             <button type="button" aria-label="Dismiss announcement" onClick={() => setDismissedBroadcast(broadcast.updatedAt?.toMillis?.() || 'dismissed')} className="absolute right-3 top-3 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"><X size={16}/></button>
           </section>
         )}
-        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 md:p-6 pb-6">
+        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 md:p-6 pb-6">
           <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>
         </main>
       </div>

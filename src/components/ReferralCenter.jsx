@@ -16,10 +16,11 @@ async function fetchReferralDashboard() {
 }
 
 export default function ReferralCenter({ user, userData, showToast }) {
-  const { data, error, isLoading } = useSWR(user?.uid ? ['referral-dashboard', user.uid] : null, fetchReferralDashboard);
-  const referralCode = user?.uid ? `MEDI-${user.uid}` : '';
-  const referralUrl = typeof window !== 'undefined' ? `${window.location.origin}/?ref=${encodeURIComponent(referralCode)}#register` : '';
+  const { data, error, isLoading } = useSWR(user?.uid ? ['referral-dashboard', user.uid] : null, fetchReferralDashboard, { refreshInterval: 10000, revalidateOnFocus: true });
+  const referralCode = data?.referralCode || '';
+  const referralUrl = typeof window !== 'undefined' && referralCode ? `${window.location.origin}/?ref=${encodeURIComponent(referralCode)}` : '';
   const verified = Number(data?.verified || 0);
+  const joinedPoints = Number(data?.joinedPoints || 0);
   const progressCount = verified > 0 ? ((verified - 1) % 3) + 1 : 0;
   const rewardDaysEarned = (Number(data?.rewardMonthsEarned) || 0) * 30;
   const referrals = Array.isArray(data?.referrals) ? data.referrals.filter(Boolean) : [];
@@ -57,17 +58,18 @@ export default function ReferralCenter({ user, userData, showToast }) {
               <div>
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Your unique referral code</div>
                 <p className="mt-2 break-all font-mono text-xl font-bold tracking-wide text-white" aria-label={`Referral code ${referralCode}`}>{referralCode}</p>
-                <p className="mt-2 text-sm text-slate-400">Share this code. The new owner enters it at checkout; each referred store counts after its first verified paid plan purchase.</p>
+                <p className="mt-2 text-sm text-slate-400">Share this link with a new store owner. Their signup is tracked immediately; subscription rewards are counted after a verified purchase.</p>
               </div>
               <div className="flex gap-2 shrink-0">
-                <Button variant="secondary" onClick={() => copy(referralCode, 'Referral code copied.')} aria-label="Copy referral code"><Copy size={16} /> Copy code</Button>
-                <Button onClick={share} aria-label="Share referral link"><Share2 size={16} /> Share</Button>
+                <Button variant="secondary" onClick={() => copy(referralCode, 'Referral code copied.')} aria-label="Copy referral code" disabled={!referralCode}><Copy size={16} /> Copy code</Button>
+                <Button onClick={share} aria-label="Share referral link" disabled={!referralCode}><Share2 size={16} /> Share</Button>
               </div>
             </div>
           </Card>
           {error && <Card role="alert" className="border-red-500/30 p-4 text-sm text-red-200">{error.message}</Card>}
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Card className="p-5"><p className="text-sm text-slate-400">Total referrals</p><p className="mt-2 text-3xl font-bold text-white">{isLoading ? '—' : data?.total || 0}</p></Card>
+            <Card className="p-5"><p className="text-sm text-slate-400">Referral points</p><p className="mt-2 text-3xl font-bold text-white">{isLoading ? '—' : joinedPoints}</p><p className="mt-1 text-xs text-slate-500">Points for referred signups</p></Card>
             <Card className="p-5"><p className="text-sm text-slate-400">Verified rewards</p><p className="mt-2 text-3xl font-bold text-white">{isLoading ? '—' : verified}</p><p className="mt-1 text-xs text-slate-500">Verified paid plan purchases</p></Card>
             <Card className="p-5"><p className="text-sm text-slate-400">Subscription time earned</p><p className="mt-2 text-3xl font-bold text-white">{isLoading ? '—' : `${rewardDaysEarned} days`}</p><p className="mt-1 text-xs text-slate-500">{Number(data?.rewardMonthsApplied) || 0} months applied to your account</p></Card>
           </div>
@@ -92,12 +94,17 @@ export default function ReferralCenter({ user, userData, showToast }) {
               <ul className="mt-4 divide-y divide-white/[0.07]">
                 {referrals.map((referral, index) => {
                   const referralId = String(referral?.id || `referral-${index}`);
-                  const isVerified = referral?.status === 'verified';
+                  const subscribed = referral?.status === 'subscribed' || referral?.status === 'verified';
+                  const joinedDate = referral?.createdAt ? new Date(referral.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Date unavailable';
                   return (
-                    <li key={referralId} className="flex items-center justify-between gap-3 py-3 text-sm">
-                      <span className="font-mono text-slate-300">{referralId.slice(0, 5)}…{referralId.slice(-4)}</span>
-                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${isVerified ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>
-                        {isVerified && <Check size={13} />}{isVerified ? 'Verified' : 'Pending'}
+                    <li key={referralId} className="flex flex-col gap-2 py-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-white">{referral?.name || referral?.email || 'Former User'}</p>
+                        <p className="mt-0.5 truncate text-xs text-slate-300">{referral?.storeName || 'Store unavailable'}</p>
+                        <p className="mt-0.5 break-all text-xs text-slate-400">{referral?.email || 'Email unavailable'} · {joinedDate}</p>
+                      </div>
+                      <span className={`inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${subscribed ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>
+                        {subscribed && <Check size={13} />}{subscribed ? 'Subscribed' : 'Joined'}
                       </span>
                     </li>
                   );

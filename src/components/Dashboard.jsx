@@ -6,6 +6,7 @@ import { IndianRupee, FileText, Package, Users, AlertTriangle, ArrowRight, Plus,
 import { Card, Button, Badge, cn } from './ui';
 import { formatMoney, formatDate, toMillis, toNumber } from '../lib/format';
 import { useSubscriptionTimer } from '../lib/plan';
+import { staffDisplayName, isFirebaseUid } from '../lib/staffIdentity';
 
 const DAY = 86400000;
 
@@ -99,12 +100,18 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
 
   const workerSummary = (() => {
     const staff = new Map(members
-      .filter((member) => member.status === 'active' && ['owner', 'manager', 'worker'].includes(member.role))
+      .filter((member) => member.status === 'active' && ['owner', 'manager', 'worker', 'accountant'].includes(member.role))
       .map((member) => [member.id, member]));
     bills.forEach((bill) => {
       const uid = bill.createdByUid || bill.createdBy || '';
       if (!uid) return;
-      if (!staff.has(uid)) staff.set(uid, { id: uid, role: uid === userData.ownerUid || uid === userData.storeId ? 'owner' : 'worker', email: bill.createdByName || uid, status: 'active' });
+      if (!staff.has(uid)) staff.set(uid, {
+        id: uid,
+        role: bill.createdByRole || (uid === userData.ownerUid || uid === userData.storeId ? 'owner' : 'worker'),
+        name: isFirebaseUid(bill.createdByName) ? '' : bill.createdByName,
+        email: bill.createdByEmail || '',
+        status: 'active',
+      });
     });
     return [...staff.values()].map((member) => {
       const finalized = bills.filter((bill) => (bill.createdByUid || bill.createdBy) === member.id
@@ -145,7 +152,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
             {workerSummary.map((worker) => (
               <div key={worker.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-white">{worker.email || worker.id}</p>
+                  <p className="truncate text-sm font-semibold text-white">{staffDisplayName({ name: worker.name || worker.displayName, email: worker.email, role: worker.role })}</p>
                   <p className="mt-1 text-xs text-slate-400">{worker.billCount} bills created · {worker.finalizedCount} finalized</p>
                 </div>
                 <p className="text-sm font-bold tabular text-brand-green">{formatMoney(worker.billedAmount)}</p>

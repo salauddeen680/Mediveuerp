@@ -13,6 +13,7 @@ import { readableFirebaseError } from './lib/firebaseError';
 import { persistentStore, sessionStore } from './lib/sessionStore';
 import { isPlanBlocked } from './lib/plan';
 import { permissionsFor } from './lib/permissions';
+import { apiUrl, parseApiResponse } from './lib/api';
 import { Toast, Spinner, BrandMark } from './components/ui';
 import PublicSite from './components/public/PublicSite';
 import StoreSetupError from './components/StoreSetupError';
@@ -26,6 +27,27 @@ const AdminLogin = lazy(() => import('./components/AdminLogin'));
 
 const isAdminRoute = () => window.location.pathname.startsWith('/admin') || window.location.hash.includes('admin');
 const docsOf = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+if (typeof window !== 'undefined') {
+  const referralCode = new URLSearchParams(window.location.search).get('ref')?.trim();
+  if (referralCode) persistentStore.setItem('pendingReferralCode', referralCode.toUpperCase());
+}
+
+function clearStoreSelectionCache() {
+  for (const storageName of ['localStorage', 'sessionStorage']) {
+    try {
+      const storage = window[storageName];
+      for (let index = storage.length - 1; index >= 0; index -= 1) {
+        const key = storage.key(index);
+        if (/^(activeStoreId|selectedStoreId)$/i.test(key || '') || key === 'mediveu-store-session') storage.removeItem(key);
+      }
+    } catch {
+      continue;
+    }
+  }
+  persistentStore.removeItem('mediveu-store-session');
+  sessionStore.removeItem('mediveu-store-session');
+}
 
 function FullScreenLoader() {
   return (
@@ -104,6 +126,7 @@ function AuthenticatedApp() {
   useEffect(() => onAuthStateChanged(auth, (u) => {
     const nextUid = u?.uid || null;
     if (lastAuthUidRef.current !== nextUid) {
+      clearStoreSelectionCache();
       setUserDoc(null);
       setStoreData(null);
       setMembership(null);
@@ -163,6 +186,17 @@ function AuthenticatedApp() {
         } catch {
           registration = {};
         }
+        let legacyReferral = {};
+        try {
+          legacyReferral = JSON.parse(sessionStore.getItem('mediveu-owner-referral-code') || '{}');
+        } catch {
+          legacyReferral = {};
+        }
+        const pendingReferralCode = persistentStore.getItem('pendingReferralCode')
+          || (legacyReferral.email === String(user.email || '').toLowerCase() ? legacyReferral.code : '')
+          || registration.referralCode
+          || '';
+        registration = { ...registration, referralCode: pendingReferralCode };
         let context;
         let cachedStoreSession = null;
         try {
@@ -197,6 +231,29 @@ function AuthenticatedApp() {
         }
         if (!active) return;
         if (!context?.storeId) throw Object.assign(new Error('Client-side store setup returned no store.'), { code: 'failed-precondition' });
+        if (context.role === 'owner') {
+          try {
+            const token = await user.getIdToken();
+            const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+            const dashboardResponse = await fetch(apiUrl('/api/referral-dashboard'), { headers });
+            const dashboard = await parseApiResponse(dashboardResponse, 'Referral service returned an invalid response.');
+            if (!dashboardResponse.ok) throw new Error(dashboard.error || 'Referral profile could not be loaded.');
+            const referralCode = String(pendingReferralCode || '').trim();
+            if (referralCode) {
+              const response = await fetch(apiUrl('/api/referral-dashboard'), {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ action: 'attribute', referralCode }),
+              });
+              const result = await parseApiResponse(response, 'Referral attribution returned an invalid response.');
+              if (!response.ok) throw new Error(result.error || 'Referral attribution could not be recorded.');
+              persistentStore.removeItem('pendingReferralCode');
+              sessionStore.removeItem('mediveu-owner-referral-code');
+            }
+          } catch (error) {
+            console.warn('Referral attribution could not be completed yet:', error?.message || error);
+          }
+        }
         sessionStore.removeItem('mediveu-registration');
         setStoreSetupError(null);
         const storeId = context.storeId;
@@ -289,7 +346,34 @@ function AuthenticatedApp() {
     };
   }, [navigate, path, showToast, view]);
 
+  const handleCreateOwnStore = useCallback(async () => {
+    if (!user || setupRunning) return;
+    setSetupRunning(true);
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch(apiUrl('/api/referral-dashboard'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create-own-store',
+          storeName: user.displayName || user.email?.split('@')[0] || 'My Store',
+        }),
+      });
+      const result = await parseApiResponse(response, 'Store provisioning returned an invalid response.');
+      if (!response.ok) throw new Error(result.error || 'Your store could not be created.');
+      clearStoreSelectionCache();
+      setStoreSetupError(null);
+      setBootstrapAttempt((attempt) => attempt + 1);
+      showToast('Your store is ready. A 7-day trial has started.');
+    } catch (error) {
+      showToast(error?.message || 'Your store could not be created. Please retry.', 'error');
+    } finally {
+      setSetupRunning(false);
+    }
+  }, [setupRunning, showToast, user]);
+
   const handleLogout = useCallback(async () => {
+    clearStoreSelectionCache();
     try {
       await signOut(auth);
       setUserDoc(null);
@@ -383,6 +467,7 @@ function AuthenticatedApp() {
         error={storeSetupError}
         running={setupRunning}
         onRetry={() => { if (!setupRunning) setBootstrapAttempt((attempt) => attempt + 1); }}
+        onCreateStore={handleCreateOwnStore}
         onSignOut={handleLogout}
       />
     );

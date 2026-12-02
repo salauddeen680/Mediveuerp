@@ -3,7 +3,7 @@ import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmail
 import { Capacitor } from '@capacitor/core';
 import { Receipt, Package, WifiOff, Smartphone, LayoutTemplate, BarChart3, ShieldCheck, Users, Check, ArrowRight, Menu, X, Phone, Mail, Download, LockKeyhole, Sparkles } from 'lucide-react';
 import { auth } from '../../firebase';
-import { sessionStore } from '../../lib/sessionStore';
+import { persistentStore, sessionStore } from '../../lib/sessionStore';
 import { BrandMark, Button, Card, Field, cn } from '../ui';
 import LegalDocuments from '../LegalDocuments';
 
@@ -281,7 +281,7 @@ function ForgotPassword({ setTab, showToast }) {
 function Register({ setTab, showToast }) {
   const [form, setForm] = useState(() => ({
     storeName: '', storeType: 'pharmacy', phone: '', email: '', password: '', invitationCode: '',
-    ownerReferralCode: new URLSearchParams(window.location.search).get('ref') || '',
+    ownerReferralCode: new URLSearchParams(window.location.search).get('ref') || persistentStore.getItem('pendingReferralCode') || '',
   }));
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -296,9 +296,11 @@ function Register({ setTab, showToast }) {
       storeType: form.storeType,
       phone: form.phone.trim(),
       invitationCode,
+      referralCode: ownerReferralCode,
     };
     sessionStore.setItem('mediveu-registration', JSON.stringify(registration));
     if (ownerReferralCode) {
+      persistentStore.setItem('pendingReferralCode', ownerReferralCode.toUpperCase());
       sessionStore.setItem('mediveu-owner-referral-code', JSON.stringify({ email: form.email.trim().toLowerCase(), code: ownerReferralCode }));
     } else {
       sessionStore.removeItem('mediveu-owner-referral-code');
@@ -338,7 +340,7 @@ function Register({ setTab, showToast }) {
 export default function PublicSite({ showToast, tab, setTab }) {
   const [menu, setMenu] = useState(false);
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).has('ref') && window.location.hash === '#register' && tab !== 'register') setTab('register');
+    if (new URLSearchParams(window.location.search).has('ref') && tab !== 'register') setTab('register');
   }, [tab, setTab]);
   const current = ['home', 'features', 'pricing', 'contact', 'login', 'register', 'forgot', 'privacy', 'terms'].includes(tab) ? tab : 'home';
   const goTab = (t) => { setTab(t); setMenu(false); window.scrollTo(0, 0); };

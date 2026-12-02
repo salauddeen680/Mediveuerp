@@ -85,6 +85,9 @@
 }
 .billing-mobile-actions { bottom: calc(.5rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
 .desktop-sidebar-open .billing-mobile-actions { z-index: 20; }
+.billing-keyboard-open { padding-bottom: max(7rem, 34vh) !important; }
+.billing-keyboard-open .billing-mobile-actions { display: none !important; }
+#main-scroll:has(.billing-keyboard-open) { padding-bottom: max(18rem, 38vh) !important; scroll-padding-bottom: max(18rem, 38vh); }
 
 .auth-scene {
   position: relative;

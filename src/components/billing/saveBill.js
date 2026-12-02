@@ -11,6 +11,7 @@ import {
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
 import { calcTotals, documentLabel } from '../../lib/invoice';
+import { isFirebaseUid } from '../../lib/staffIdentity';
 import {
   stockChanges,
   validateLines,
@@ -94,10 +95,14 @@ export async function saveBill({
     status,
     createdBy: previous?.createdBy || user.uid,
     createdByUid: previous?.createdByUid || user.uid,
-    createdByName: previous?.createdByName || user.displayName || user.email || 'Store staff',
+    createdByName: isFirebaseUid(previous?.createdByName) ? '' : (previous?.createdByName || user.displayName || user.email?.split('@')[0] || 'Store staff'),
+    createdByEmail: previous?.createdByEmail || (!previous || previous.createdByUid === user.uid || previous.createdBy === user.uid ? user.email || '' : ''),
+    createdByRole: previous?.createdByRole || (!previous || previous.createdByUid === user.uid || previous.createdBy === user.uid ? user.role : ''),
     lastEditedBy: user.uid,
     lastEditedByUid: user.uid,
-    lastEditedByName: user.displayName || user.email || 'Store staff',
+    lastEditedByName: user.displayName || user.email?.split('@')[0] || 'Store staff',
+    lastEditedByEmail: user.email || '',
+    lastEditedByRole: user.role,
     updatedAt: serverTimestamp(),
     revision: (previous?.revision || 0) + 1,
     paymentStatus: invoice.paymentMode === 'Credit' ? 'Unpaid' : 'Paid',
