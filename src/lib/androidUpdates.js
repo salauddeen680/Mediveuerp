@@ -5,6 +5,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { version as webVersion } from '../../package.json';
+import { parseReleaseTag } from './androidReleaseMetadata';
 
 export const APP_VERSION_CODE = Number(import.meta.env.VITE_APP_VERSION_CODE) || 217819300;
 export const APP_VERSION = import.meta.env.VITE_APP_VERSION || webVersion;
@@ -30,10 +31,10 @@ async function githubRelease() {
   const response = await fetch(RELEASE_URL, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
   if (!response.ok) throw new Error('Release information is unavailable.');
   const release = await response.json();
-  const match = String(release.tag_name || '').match(/^v?1\.0\.(\d+)$/);
+  const version = parseReleaseTag(release.tag_name);
   const asset = Array.isArray(release.assets) && release.assets.find((item) => /\.apk$/i.test(item.name || '') && item.browser_download_url);
-  if (!match || !asset) throw new Error('The latest GitHub release has no versioned APK metadata.');
-  return validateMetadata({ latestVersionCode: Number(match[1]), latestVersionName: `1.0.${match[1]}`, apkUrl: asset.browser_download_url, releaseNotes: release.body, forceUpdate: false });
+  if (!version || !asset) throw new Error('The latest GitHub release has no versioned APK metadata.');
+  return validateMetadata({ ...version, apkUrl: asset.browser_download_url, releaseNotes: release.body, forceUpdate: false });
 }
 
 export async function checkAndroidUpdate({ manual = false } = {}) {
@@ -46,8 +47,8 @@ export async function checkAndroidUpdate({ manual = false } = {}) {
     if (!Number.isSafeInteger(currentVersionCode) || currentVersionCode <= 0) throw new Error('Installed Android version could not be read.');
     let metadata;
     if (auth.currentUser) {
-      const snapshot = await getDocFromServer(doc(db, 'appConfig', 'androidUpdate'));
-      metadata = snapshot.exists() ? validateMetadata(snapshot.data()) : await githubRelease();
+      const snapshot = await getDocFromServer(doc(db, 'appConfig', 'androidUpdate')).catch(() => null);
+      metadata = snapshot?.exists() ? validateMetadata(snapshot.data()) : await githubRelease();
     } else metadata = await githubRelease();
     const available = metadata.latestVersionCode > currentVersionCode;
     publish({ ...metadata, currentVersion: info.version, currentVersionCode, available, open: available, checking: false, error: '' });
