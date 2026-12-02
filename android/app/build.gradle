@@ -1,6 +1,15 @@
 apply plugin: 'com.android.application'
 
 def signingEnvironment = System.getenv()
+def versionBase = 217819300
+def runNumber = signingEnvironment['GITHUB_RUN_NUMBER']
+def runAttempt = signingEnvironment['GITHUB_RUN_ATTEMPT'] ?: '1'
+def versionValue = project.findProperty('appVersionCode') ?: signingEnvironment['APP_VERSION_CODE'] ?: (runNumber ? "${versionBase + Integer.parseInt(runNumber) * 100 + Integer.parseInt(runAttempt)}" : "${versionBase}")
+def appVersionCode = Integer.parseInt(versionValue.toString())
+if (appVersionCode <= 217819279 || appVersionCode > 2100000000 || (runNumber && Integer.parseInt(runAttempt) > 99)) {
+    throw new GradleException('Invalid app version code; it must exceed the previously published code and fit Android limits.')
+}
+def appVersionName = "1.0.${appVersionCode}"
 def releaseKeystore = file(signingEnvironment['ANDROID_KEYSTORE_PATH'] ?: 'mediveu-release.keystore')
 def releaseStorePassword = signingEnvironment['ANDROID_KEYSTORE_PASSWORD'] ?: 'mediveu123456'
 def releaseKeyAlias = signingEnvironment['ANDROID_KEY_ALIAS'] ?: 'mediveu'
@@ -13,8 +22,8 @@ android {
         applicationId "com.mediveuerp.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode = 217819279
-        versionName = "1.0.37"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

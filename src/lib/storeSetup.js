@@ -37,12 +37,10 @@ async function hashInvitationCode(code) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-const DAY = 86400000;
 const TRIAL_DURATION_DAYS = 7;
 
 function profileDefaults(user, registration, includeOwnerPlan = true) {
-  const createdAt = user.metadata?.creationTime ? new Date(user.metadata.creationTime).getTime() : Date.now();
-  const trialExpiry = new Date(createdAt + TRIAL_DURATION_DAYS * DAY);
+  const createdAt = serverTimestamp();
   return {
     email: normalizeEmail(user.email),
     ...(includeOwnerPlan ? {
@@ -53,29 +51,11 @@ function profileDefaults(user, registration, includeOwnerPlan = true) {
       durationDays: TRIAL_DURATION_DAYS,
       price: 0,
       createdAt,
-      expiryDate: trialExpiry,
-      subscriptionEndsAt: trialExpiry,
     } : {}),
     storeName: String(registration.storeName || '').trim().slice(0, 120),
     storeType: registration.storeType === 'retail' ? 'retail' : 'pharmacy',
     phone: String(registration.phone || '').trim().slice(0, 40),
   };
-}
-
-function planTypeFor(planName) {
-  if (/trial|free/i.test(planName)) return 'trial';
-  if (/year|annual|2799/i.test(planName)) return 'yearly';
-  if (/month|249/i.test(planName)) return 'monthly';
-  if (/lifetime|unlimited/i.test(planName)) return 'lifetime';
-  return 'custom';
-}
-
-function milliseconds(value) {
-  if (value?.toMillis) return value.toMillis();
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === 'number') return value;
-  if (typeof value === 'string') return Date.parse(value) || Number(value) || 0;
-  return 0;
 }
 
 async function acceptInvitation(user, invitationCode) {
@@ -184,24 +164,6 @@ async function initializeOwnerStore(user, registration) {
       throw Object.assign(new Error('This account has an existing non-owner membership.'), { code: 'failed-precondition' });
     }
 
-    const storeSubscription = existingStore.subscription || {};
-    const ownerSubscription = existingProfile.subscription || {};
-    const planName = String(storeSubscription.planName || existingStore.planName || existingStore.plan
-      || ownerSubscription.planName || existingProfile.planName || existingProfile.plan || defaults.planName || defaults.plan);
-    const planType = String(storeSubscription.planType || existingStore.planType || ownerSubscription.planType
-      || existingProfile.planType || planTypeFor(planName));
-    const namedDuration = Number(planName.match(/\((\d+)\s*days?\)/i)?.[1]) || 0;
-    const durationDays = Number(storeSubscription.durationDays || existingStore.durationDays || ownerSubscription.durationDays || existingProfile.durationDays)
-      || namedDuration || (planType === 'trial' ? TRIAL_DURATION_DAYS : planType === 'monthly' ? 30 : planType === 'yearly' ? 365 : 0);
-    const createdAt = milliseconds(storeSubscription.startedAt || existingStore.planStartedAt || existingStore.createdAt
-      || ownerSubscription.startedAt || existingProfile.createdAt || defaults.createdAt);
-    const expiryDate = storeSubscription.expiryDate || storeSubscription.endsAt || existingStore.expiryDate || existingStore.subscriptionEndsAt
-      || ownerSubscription.expiryDate || ownerSubscription.endsAt || existingProfile.expiryDate || existingProfile.subscriptionEndsAt
-      || (createdAt && durationDays ? new Date(createdAt + durationDays * DAY) : null);
-    const namedPrice = Number(planName.match(/(?:₹|Rs\.?\s*)([\d,]+)/i)?.[1]?.replace(/,/g, ''));
-    const price = storeSubscription.price ?? existingStore.price ?? ownerSubscription.price ?? existingProfile.price
-      ?? (Number.isFinite(namedPrice) ? namedPrice : planType === 'trial' ? 0 : null);
-    const status = String(existingStore.status || existingProfile.status || 'Active');
     const storeName = String(
       legacyStoreName
       || existingStore.name
@@ -213,14 +175,6 @@ async function initializeOwnerStore(user, registration) {
     ).trim().slice(0, 120);
     transaction.set(userRef, {
       ...(userSnapshot.exists() ? {} : defaults),
-      status,
-      plan: planName,
-      planName,
-      planType,
-      durationDays,
-      price,
-      expiryDate,
-      subscriptionEndsAt: expiryDate,
       migrationStoreId: user.uid,
       migrationStatus: 'in_progress',
       migrationError: deleteField(),
@@ -231,15 +185,15 @@ async function initializeOwnerStore(user, registration) {
       ownerUid: user.uid,
       name: storeName,
       storeType: existingStore.storeType === 'retail' || registration.storeType === 'retail' ? 'retail' : 'pharmacy',
-      status,
-      plan: planName,
-      planName,
-      planType,
-      durationDays,
-      price,
-      expiryDate,
-      subscriptionEndsAt: expiryDate,
-      createdAt: storeSnapshot.exists() ? (storeSnapshot.get('createdAt') || serverTimestamp()) : serverTimestamp(),
+      ...(!storeSnapshot.exists() ? {
+        status: 'Active',
+        plan: '7 Days Free Trial',
+        planName: '7 Days Free Trial',
+        planType: 'trial',
+        durationDays: TRIAL_DURATION_DAYS,
+        price: 0,
+        createdAt: serverTimestamp(),
+      } : {}),
       migrationStatus: 'in_progress',
     }, { merge: true });
     if (!memberSnapshot.exists()) {
