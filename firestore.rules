@@ -162,9 +162,9 @@ service cloud.firestore {
         allow write: if isSuperAdmin();
       }
 
-      match /{legacyPath=**} {
-        allow read: if isSuperAdmin() || legacyReadAllowed(userId);
-        allow write: if isSuperAdmin() || legacyWriteAllowed(userId);
+      match /{legacyCollection}/{legacyDocument}/{legacyPath=**} {
+        allow read: if legacyCollection != 'payments' && (isSuperAdmin() || legacyReadAllowed(userId));
+        allow write: if legacyCollection != 'payments' && (isSuperAdmin() || legacyWriteAllowed(userId));
       }
     }
 
