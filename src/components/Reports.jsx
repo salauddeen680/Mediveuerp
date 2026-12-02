@@ -1,4 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db } from '../firebase';
+import { staffDisplayName, isFirebaseUid } from '../lib/staffIdentity';
 import { Download, FileSpreadsheet } from 'lucide-react';
 // 🔥 YAHAN EXPORT ENGINE KO LINK KIYA HAI 🔥
 import { exportGSTR1, exportToCSV } from '../utils/excelExport';
@@ -15,17 +18,36 @@ const Card = ({ children, className = '' }) => (
 export default function Reports({ data, onOpenBill, storeId, userId, role = 'owner', canViewReportsAndGst = true }) {
   const [staffFilter, setStaffFilter] = useState('all');
   const [activityDate, setActivityDate] = useState('');
+  const [staff, setStaff] = useState([]);
+  useEffect(() => {
+    if (role !== 'owner' || !storeId) {
+      setStaff([]);
+      return undefined;
+    }
+    return onSnapshot(collection(db, 'stores', storeId, 'members'), (snapshot) => {
+      setStaff(snapshot.docs.map((member) => ({ id: member.id, ...member.data() })));
+    }, (error) => console.warn('Store staff could not be loaded for reports:', error));
+  }, [role, storeId]);
   const allBills = (data?.bills || []).filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
+  const staffByUid = useMemo(() => new Map(staff.map((member) => [member.uid || member.id, member])), [staff]);
+  const staffLabel = (uid, name, email, roleName) => {
+    const member = staffByUid.get(uid) || {};
+    const safeName = isFirebaseUid(name) ? '' : name;
+    return staffDisplayName({ name: safeName || member.name || member.displayName, email: email || member.email, role: roleName || member.role });
+  };
   const staffOptions = useMemo(() => {
     const people = new Map();
+    staff.forEach((member) => {
+      if (member.status === 'active') people.set(member.uid || member.id, staffDisplayName({ name: member.name || member.displayName, email: member.email, role: member.role }));
+    });
     allBills.forEach((bill) => {
       const creatorUid = bill.createdByUid || bill.createdBy || '';
       const editorUid = bill.lastEditedByUid || bill.lastEditedBy || creatorUid;
-      if (creatorUid) people.set(creatorUid, bill.createdByName || creatorUid);
-      if (editorUid) people.set(editorUid, bill.lastEditedByName || bill.createdByName || editorUid);
+      if (creatorUid && !people.has(creatorUid)) people.set(creatorUid, staffLabel(creatorUid, bill.createdByName, bill.createdByEmail, bill.createdByRole));
+      if (editorUid && !people.has(editorUid)) people.set(editorUid, staffLabel(editorUid, bill.lastEditedByName || bill.createdByName, bill.lastEditedByEmail || bill.createdByEmail, bill.lastEditedByRole || bill.createdByRole));
     });
     return [...people].map(([uid, name]) => ({ uid, name }));
-  }, [allBills]);
+  }, [allBills, staff, staffByUid]);
   const billsArray = allBills.filter((bill) => {
     const creator = bill.createdByUid || bill.createdBy || '';
     const editor = bill.lastEditedByUid || bill.lastEditedBy || creator;
@@ -177,6 +199,10 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
                   const amount = bill.totals?.grandTotal || bill.total || 0;
                   const partyName = bill.buyerDetails?.name || bill.customerName || 'Unknown Party';
                   const invNo = bill.invoiceDetails?.invoiceNumber || `INV-${i+1}`;
+                  const creatorUid = bill.createdByUid || bill.createdBy || '';
+                  const editorUid = bill.lastEditedByUid || bill.lastEditedBy || creatorUid;
+                  const creatorLabel = creatorUid ? staffLabel(creatorUid, bill.createdByName, bill.createdByEmail, bill.createdByRole) : '—';
+                  const editorLabel = editorUid ? staffLabel(editorUid, bill.lastEditedByName || bill.createdByName, bill.lastEditedByEmail || bill.createdByEmail, bill.lastEditedByRole || bill.createdByRole) : '—';
 
                   return (
                     <tr key={i} className="hover:bg-slate-800/50 transition-colors">
@@ -186,7 +212,7 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
                       </td>
                       <td className="p-4 text-blue-400 font-bold">{invNo}</td>
                       <td className="p-4 text-white font-bold uppercase">{partyName}</td>
-                      {role === 'owner' && <><td className="p-4 text-slate-300">{bill.createdByName || bill.createdByUid || bill.createdBy || '—'}</td><td className="p-4 text-slate-300">{bill.lastEditedByName || bill.createdByName || '—'}</td></>}
+                      {role === 'owner' && <><td className="p-4 text-slate-300">{creatorLabel}</td><td className="p-4 text-slate-300">{editorLabel}</td></>}
                       <td className="p-4 font-black text-emerald-400">₹{Number(amount).toFixed(2)}</td>
                       <td className="p-4 text-center">
                         <div className="flex flex-wrap justify-center gap-2">

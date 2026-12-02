@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Check, Crown, ShieldCheck, Sparkles } from 'lucide-react';
 import { auth } from '../firebase';
 import { apiUrl, parseApiResponse } from '../lib/api';
-import { sessionStore } from '../lib/sessionStore';
+import { persistentStore, sessionStore } from '../lib/sessionStore';
 import { Button, Card, Field, PageHeader } from './ui';
 
 const PLAN_CARDS = [
@@ -38,9 +38,10 @@ function loadRazorpay() {
 export default function SubscriptionPlans({ user, userData, showToast, navigate }) {
   const [referralCode, setReferralCode] = useState(() => {
     const queryCode = new URLSearchParams(window.location.search).get('ref') || '';
+    const pendingCode = persistentStore.getItem('pendingReferralCode') || '';
     try {
       const saved = JSON.parse(sessionStore.getItem('mediveu-owner-referral-code') || 'null');
-      return saved?.email === String(user?.email || '').trim().toLowerCase() ? saved.code || '' : queryCode;
+      return queryCode || pendingCode || (saved?.email === String(user?.email || '').trim().toLowerCase() ? saved.code || '' : '');
     } catch {
       return queryCode;
     }
@@ -127,7 +128,7 @@ export default function SubscriptionPlans({ user, userData, showToast, navigate 
   return (
     <div className="max-w-6xl mx-auto py-4 sm:py-8">
       <PageHeader title="Choose the right plan" subtitle="Secure, verified subscriptions for your store." icon={<Crown size={20} />} />
-      {isOwner && <div className="max-w-xl mb-5"><Field label="Referral code (optional)" id="subscription-referral-code" value={referralCode} onChange={(event) => setReferralCode(event.target.value)} placeholder="MEDI-…" autoComplete="off" /></div>}
+      {isOwner && <div className="max-w-xl mb-5"><Field label="Referral code (optional)" id="subscription-referral-code" value={referralCode} onChange={(event) => setReferralCode(event.target.value)} placeholder="MED-XXXXXXXX" autoComplete="off" /></div>}
       <div className="grid md:grid-cols-3 gap-4 lg:gap-6 items-stretch">
         {PLAN_CARDS.map((plan) => (
           <Card key={plan.id} className={`relative p-5 sm:p-6 flex flex-col ${plan.featured ? 'border-brand-sky/40 shadow-glow bg-gradient-to-b from-sky-500/[0.08] to-ink-900' : ''}`}>

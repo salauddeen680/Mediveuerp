@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Copy, LogOut, RotateCw, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Copy, LogOut, RotateCw, ShieldCheck, Store } from 'lucide-react';
 import { BrandMark } from './ui';
 
-export default function StoreSetupError({ error, running, onRetry, onSignOut }) {
+export default function StoreSetupError({ error, running, onRetry, onCreateStore, onSignOut }) {
   const [copied, setCopied] = useState(false);
   const copyDetails = async () => {
     try {
@@ -50,6 +50,11 @@ export default function StoreSetupError({ error, running, onRetry, onSignOut }) 
               {running ? 'Retrying...' : 'Retry setup'}
             </button>
           )}
+          <button type="button" onClick={onCreateStore} disabled={running}
+            className="inline-flex items-center gap-2 rounded-xl border border-brand-green/30 bg-brand-green/10 px-4 py-2 text-sm font-semibold text-brand-green disabled:opacity-60">
+            <Store size={16} aria-hidden="true" />
+            Create My Own Store
+          </button>
           <button type="button" onClick={onSignOut}
             className="inline-flex items-center gap-2 rounded-xl border border-white/15 px-4 py-2 text-sm font-semibold text-slate-200">
             <LogOut size={16} aria-hidden="true" />

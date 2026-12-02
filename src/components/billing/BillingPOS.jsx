@@ -17,6 +17,7 @@ import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
 import ShareSheet from './ShareSheet';
 import FastProductSearch from '../FastProductSearch';
 import B2BBillShare from './B2BBillShare';
+import { isFirebaseUid } from '../../lib/staffIdentity';
 
 const blankBuyer = () => ({ name: '', phone: '', doctorName: '', patientAge: '', patientGender: '', address: '', gstin: '', dlNumber: '', stateName: '' });
 
@@ -75,9 +76,35 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState('');
   const [savingSale, setSavingSale] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const saveInFlightRef = useRef(false);
   const paperRef = useRef(null);
   const numberTouched = useRef(false);
+
+  const centerFieldInScroller = (field) => {
+    const scroller = field.closest('#main-scroll');
+    if (!scroller) return;
+    const fieldRect = field.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    const fieldCenterInScroller = fieldRect.top - scrollerRect.top + fieldRect.height / 2;
+    const top = scroller.scrollTop + fieldCenterInScroller - scroller.clientHeight / 2;
+    scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  };
+  const handleEditorFocus = (event) => {
+    const field = event.target;
+    if (!field.matches?.('input, textarea, select, [contenteditable="true"]')) return;
+    setKeyboardOpen(true);
+    window.setTimeout(() => {
+      if (document.activeElement === field) centerFieldInScroller(field);
+    }, 280);
+  };
+  const handleEditorBlur = (event) => {
+    const editor = event.currentTarget;
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      setKeyboardOpen(Boolean(editor.contains(active) && active.matches?.('input, textarea, select, [contenteditable="true"]')));
+    }, 180);
+  };
 
   useEffect(() => {
     const onHardwareBack = (event) => {
@@ -397,10 +424,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       status: 'final',
       createdBy: existing?.createdBy || uid,
       createdByUid: existing?.createdByUid || uid,
-      createdByName: existing?.createdByName || user.displayName || user.email || 'Store staff',
+      createdByName: isFirebaseUid(existing?.createdByName) ? '' : (existing?.createdByName || user.displayName || user.email?.split('@')[0] || 'Store staff'),
+      createdByEmail: existing?.createdByEmail || (!existing || existing.createdByUid === uid || existing.createdBy === uid ? user.email || '' : ''),
+      createdByRole: existing?.createdByRole || (!existing || existing.createdByUid === uid || existing.createdBy === uid ? role : ''),
       lastEditedBy: uid,
       lastEditedByUid: uid,
-      lastEditedByName: user.displayName || user.email || 'Store staff',
+      lastEditedByName: user.displayName || user.email?.split('@')[0] || 'Store staff',
+      lastEditedByEmail: user.email || '',
+      lastEditedByRole: role,
       updatedAt: serverTimestamp(),
     };
 
@@ -526,10 +557,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       status: 'draft',
       createdBy: savedBill?.createdBy || user.uid,
       createdByUid: savedBill?.createdByUid || user.uid,
-      createdByName: savedBill?.createdByName || user.displayName || user.email || 'Store staff',
+      createdByName: isFirebaseUid(savedBill?.createdByName) ? '' : (savedBill?.createdByName || user.displayName || user.email?.split('@')[0] || 'Store staff'),
+      createdByEmail: savedBill?.createdByEmail || (!savedBill || savedBill.createdByUid === user.uid || savedBill.createdBy === user.uid ? user.email || '' : ''),
+      createdByRole: savedBill?.createdByRole || (!savedBill || savedBill.createdByUid === user.uid || savedBill.createdBy === user.uid ? role : ''),
       lastEditedBy: user.uid,
       lastEditedByUid: user.uid,
-      lastEditedByName: user.displayName || user.email || 'Store staff',
+      lastEditedByName: user.displayName || user.email?.split('@')[0] || 'Store staff',
+      lastEditedByEmail: user.email || '',
+      lastEditedByRole: role,
       updatedAt: serverTimestamp(),
     };
     if (!savedId) draftData.createdAt = serverTimestamp();
@@ -637,7 +672,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }
 
   return (
-    <div className="pb-28">
+    <div className={cn('pb-28', keyboardOpen && 'billing-keyboard-open')} onFocusCapture={handleEditorFocus} onBlurCapture={handleEditorBlur}>
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4 no-print">
         <div>
           <h1 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">

@@ -106,9 +106,9 @@ service cloud.firestore {
     match /users/{userId} {
       function validProfileFields() {
         return request.resource.data.keys().hasOnly([
-          'email', 'status', 'plan', 'createdAt', 'storeName', 'phone', 'pendingInvitationCode',
-          'storeId', 'role', 'migrationStoreId', 'migrationStatus', 'migrationError',
-          'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'subscriptionEndsAt'
+          'email', 'status', 'plan', 'planName', 'planType', 'durationDays', 'price', 'createdAt', 'expiryDate',
+          'storeName', 'storeType', 'phone', 'pendingInvitationCode', 'storeId', 'role', 'migrationStoreId',
+          'migrationStatus', 'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'subscriptionEndsAt'
         ]);
       }
 
@@ -130,11 +130,18 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'plan', 'createdAt']))
         || (signedIn()
         && request.auth.uid == userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'storeId', 'role', 'migrationStoreId', 'migrationStatus', 'migrationError',
-          'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'pendingInvitationCode'
-        ])
-        && (ownerBootstrapProfile() || membershipAfterMatches(userId)));
+        && (
+          (ownerBootstrapProfile()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'email', 'status', 'plan', 'planName', 'planType', 'durationDays', 'price', 'createdAt', 'expiryDate',
+              'storeName', 'storeType', 'phone', 'pendingInvitationCode', 'migrationStoreId', 'migrationStatus',
+              'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'subscriptionEndsAt'
+            ]))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'storeId', 'role', 'migrationStoreId', 'migrationStatus', 'migrationError',
+            'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'pendingInvitationCode'
+          ]) && membershipAfterMatches(userId))
+        ));
       allow delete: if isSuperAdmin();
 
       match /payments/{paymentId} {
