@@ -18,6 +18,8 @@ import { Toast, Spinner, BrandMark } from './components/ui';
 import PublicSite from './components/public/PublicSite';
 import StoreSetupError from './components/StoreSetupError';
 import { ApkUpdateModal } from './components/UpdatePrompt';
+import AndroidUpdateModal from './components/AndroidUpdateModal';
+import { initializeAndroidUpdates } from './lib/androidUpdates';
 import { initializeOtaUpdates } from './lib/otaUpdates';
 
 const PromotionHub = lazy(() => import('./components/PromotionHub'));
@@ -511,12 +513,14 @@ function AuthenticatedApp() {
       {Capacitor.isNativePlatform() && !showViewToggle && <button type="button" className="view-mode-restore no-print" onClick={() => { persistentStore.removeItem('mediveu-view-toggle'); sessionStore.removeItem('mediveu-view-toggle'); setShowViewToggle(true); }} aria-label="Restore view switcher" title="Restore view switcher"><Eye size={16} aria-hidden="true" /><span>View</span></button>}
       {toast && <Toast key={toast.key} message={toast.message} type={toast.type} onClose={closeToast} />}
       <ApkUpdateModal />
+      <AndroidUpdateModal />
     </>
   );
 }
 
 export default function App() {
   useEffect(() => initializeOtaUpdates(), []);
+  useEffect(() => initializeAndroidUpdates(), []);
   if (window.location.pathname.replace(/\/$/, '') === '/promote-assets') {
     return <Suspense fallback={<FullScreenLoader />}><PromotionHub /></Suspense>;
   }

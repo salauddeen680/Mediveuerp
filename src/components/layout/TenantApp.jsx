@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone } from 'lucide-react';
+import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw } from 'lucide-react';
+import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../../lib/androidUpdates';
 import { BrandMark, Spinner, cn } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -46,7 +47,7 @@ function useOnline() {
   return online;
 }
 
-function NavList({ path, go, onLogout, role, permissions }) {
+function NavList({ path, go, onLogout, role, permissions, updateState, onCheckUpdate }) {
   const visibleNav = NAV.filter(({ id }) => canAccessView(role, id, permissions));
   return (
     <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Main">
@@ -57,6 +58,11 @@ function NavList({ path, go, onLogout, role, permissions }) {
           <Icon size={18} /> {label}
         </button>
       ))}
+      <button type="button" onClick={onCheckUpdate} disabled={updateState.checking} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-60">
+        <RefreshCw size={18} className={updateState.checking ? 'animate-spin' : ''} /> <span>App Update</span>
+        {updateState.available && <span className="size-2 rounded-full bg-brand-green" aria-label="Update available" />}
+        <span className="ml-auto text-xs text-slate-400">v{updateState.currentVersion}</span>
+      </button>
       <button onClick={onLogout} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-red-300 hover:bg-red-500/10 mt-6">
         <LogOut size={18} /> Logout
       </button>
@@ -81,6 +87,14 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
   const [broadcast, setBroadcast] = useState(null);
   const [dismissedBroadcast, setDismissedBroadcast] = useState('');
   const nativeApp = Capacitor.isNativePlatform();
+  const [updateState, setUpdateState] = useState(getAndroidUpdateState());
+  useEffect(() => subscribeAndroidUpdates(setUpdateState), []);
+  const onCheckUpdate = async () => {
+    const result = await checkAndroidUpdate({ manual: true });
+    setDrawer(false);
+    if (result.error) showToast(result.error, 'error');
+    else if (!result.available) showToast(`You’re on the latest version (v${result.currentVersion})`);
+  };
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -188,7 +202,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
     <div className={cn('flex overflow-hidden bg-ink-950', wideViewport && desktopSidebarOpen && 'desktop-sidebar-open')} style={{ height: 'var(--app-visual-height, 100dvh)' }}>
       <aside id="primary-sidebar" className={cn('hidden w-64 shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/70 no-print', desktopSidebarOpen && 'lg:flex')}>
         <div className="sidebar-header min-h-16 px-4 flex items-center justify-between border-b border-white/[0.07]"><BrandMark size="sm" /><button type="button" onClick={() => setDesktopSidebarOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Close menu"><X size={18} /></button></div>
-        <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} />
+        <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} updateState={updateState} onCheckUpdate={onCheckUpdate} />
         <div className="p-4 border-t border-white/[0.07] text-xs text-slate-500">
           <div className="text-slate-300 font-semibold truncate">{storeName}</div>
           <div className="truncate">{user.email}</div>
@@ -205,7 +219,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
               <BrandMark size="sm" />
               <button onClick={() => setDrawer(false)} className="p-2 text-slate-400" aria-label="Close menu"><X size={20} /></button>
             </div>
-            <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} />
+            <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} updateState={updateState} onCheckUpdate={onCheckUpdate} />
             <div className="border-t border-white/10 p-4 text-xs text-slate-400">
               <div className="truncate font-semibold text-white">{storeName}</div>
               <div className="mt-1 truncate">{user.email}</div>

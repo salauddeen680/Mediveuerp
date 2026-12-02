@@ -57,24 +57,24 @@ export function Badge({ tone = 'neutral', children, className = '' }) {
   return <span className={cn('inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border', tones[tone], className)}>{children}</span>;
 }
 
-export function Modal({ isOpen, onClose, title, children, size = 'md' }) {
+export function Modal({ isOpen, onClose, title, children, size = 'md', dismissible = true }) {
   useEffect(() => {
     if (!isOpen) return undefined;
-    const onKey = (e) => e.key === 'Escape' && onClose?.();
+    const onKey = (e) => e.key === 'Escape' && dismissible && onClose?.();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, dismissible]);
 
   if (!isOpen) return null;
   const sizes = { sm: 'max-w-md', md: 'max-w-2xl', lg: 'max-w-4xl', xl: 'max-w-6xl' };
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm sm:p-4" onMouseDown={(e) => dismissible && e.target === e.currentTarget && onClose?.()}>
       <div role="dialog" aria-modal="true" aria-label={title} className={cn('bg-ink-900 border border-white/10 w-full rounded-t-2xl sm:rounded-2xl max-h-[92vh] overflow-y-auto shadow-2xl', sizes[size])}>
         <div className="flex justify-between items-center px-5 py-4 border-b border-white/10 sticky top-0 bg-ink-900 z-10">
           <h2 className="text-lg font-semibold text-white">{title}</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-white/5" aria-label="Close">
+          {dismissible && <button onClick={onClose} className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-white/5" aria-label="Close">
             <X size={20} />
-          </button>
+          </button>}
         </div>
         <div className="p-5">{children}</div>
       </div>

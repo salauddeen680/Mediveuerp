@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
+import { version as bundledWebVersion } from '../../package.json';
 
 export const UPDATE_MANIFEST_URL = 'https://www.mediveu.site/app-version.json';
 export const APK_URL = 'https://www.mediveu.site/mediveu.apk';
@@ -85,18 +86,12 @@ export async function checkForUpdates() {
     const manifest = await response.json();
     const latestVersion = manifest?.version;
     const currentVersion = appInfo.version;
-    if (!isNewerVersion(latestVersion, currentVersion)) {
-      manifestCache = null;
-      publish({ currentVersion, latestVersion, availableVersion: null, bundleUrl: null, apkUpdate: false, otaReady: false, status: 'current', checking: false });
-      return updateState;
-    }
-
     const bundleUrl = manifest?.webVersion === latestVersion ? getSameSiteUrl(manifest?.bundleUrl) : null;
     const minNativeVersion = manifest?.minNativeVersion;
     const apkUpdate = manifest?.requiresNativeApkUpdate === true
       && isNewerVersion(minNativeVersion, currentVersion)
       && getSameSiteUrl(manifest?.apkUrl) === APK_URL;
-    const currentBundleVersion = currentBundle?.version || currentVersion;
+    const currentBundleVersion = /^\d+\.\d+\.\d+$/.test(currentBundle?.version || '') ? currentBundle.version : bundledWebVersion;
     const otaReady = !apkUpdate && Boolean(bundleUrl) && isNewerVersion(latestVersion, currentBundleVersion);
     const availableVersion = apkUpdate || otaReady ? latestVersion : null;
     manifestCache = availableVersion && !isRemindedForVersion(availableVersion)

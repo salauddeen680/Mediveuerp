@@ -130,6 +130,7 @@ async function createOwnStore(uid, requestBody) {
       throw Object.assign(new Error('This account already has an active store membership.'), { statusCode: 409 });
     }
     if (userSnap.exists && userSnap.get('storeId') === uid && memberSnap.exists && memberSnap.get('status') === 'active' && memberSnap.get('role') === 'owner') return;
+    if (storeSnap.exists) throw Object.assign(new Error('Your existing store cannot be replaced. Contact support to restore access.'), { statusCode: 409 });
     const profile = {
       email: String(userSnap.exists ? userSnap.get('email') || '' : '').trim().toLowerCase(),
       storeId: uid,

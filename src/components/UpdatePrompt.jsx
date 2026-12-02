@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { RefreshCw, Smartphone, X } from 'lucide-react';
+import { Download, RefreshCw, Smartphone, X } from 'lucide-react';
 import { applyOtaUpdate, checkForUpdates, getUpdateState, openApkUpdate, remindLater, subscribeToUpdates } from '../lib/otaUpdates';
 import { Button, Modal } from './ui';
+import { getAndroidUpdateState, subscribeAndroidUpdates } from '../lib/androidUpdates';
 
 const isNativeAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
@@ -21,8 +22,10 @@ export function UpdateBanner() {
 
 export function ApkUpdateModal() {
   const [state, setState] = useState(getUpdateState());
+  const [androidUpdate, setAndroidUpdate] = useState(getAndroidUpdateState());
   useEffect(() => subscribeToUpdates(setState), []);
-  const isOpen = isNativeAndroid() && Boolean(state.availableVersion && (state.otaReady || state.apkUpdate));
+  useEffect(() => subscribeAndroidUpdates(setAndroidUpdate), []);
+  const isOpen = !androidUpdate.open && isNativeAndroid() && Boolean(state.availableVersion && (state.otaReady || state.apkUpdate));
   const applyUpdate = () => state.apkUpdate ? openApkUpdate() : applyOtaUpdate();
   const dismiss = () => remindLater(state.availableVersion);
   if (!isOpen) return null;

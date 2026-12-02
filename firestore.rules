@@ -118,13 +118,27 @@ service cloud.firestore {
           && request.resource.data.migrationStatus == 'in_progress';
       }
 
+      function safeTrial(data) {
+        return data.get('plan', '') == '7 Days Free Trial'
+          && data.get('planName', '') == '7 Days Free Trial'
+          && data.get('planType', '') == 'trial'
+          && data.get('durationDays', 0) == 7
+          && data.get('price', -1) == 0
+          && data.get('status', '') == 'Active'
+          && data.get('createdAt', null) == request.time
+          && !data.keys().hasAny(['expiryDate', 'subscriptionEndsAt', 'subscription', 'subscriptionStatus']);
+      }
+
       allow get: if isSuperAdmin() || (signedIn() && request.auth.uid == userId);
       allow list: if isSuperAdmin() || (signedIn() && request.auth.token.admin == true);
       allow create: if isSuperAdmin() || (signedIn()
         && request.auth.uid == userId
         && validProfileFields()
         && request.resource.data.email == request.auth.token.email
-        && (ownerBootstrapProfile() || membershipAfterMatches(userId)));
+        && ((ownerBootstrapProfile() && safeTrial(request.resource.data))
+          || (membershipAfterMatches(userId) && !request.resource.data.keys().hasAny([
+            'status', 'plan', 'planName', 'planType', 'durationDays', 'price', 'expiryDate', 'subscriptionEndsAt', 'createdAt'
+          ]))));
       allow update: if isSuperAdmin()
         || (signedIn() && request.auth.token.admin == true
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'plan', 'createdAt']))
@@ -133,9 +147,8 @@ service cloud.firestore {
         && (
           (ownerBootstrapProfile()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'email', 'status', 'plan', 'planName', 'planType', 'durationDays', 'price', 'createdAt', 'expiryDate',
-              'storeName', 'storeType', 'phone', 'pendingInvitationCode', 'migrationStoreId', 'migrationStatus',
-              'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'subscriptionEndsAt'
+              'email', 'storeName', 'storeType', 'phone', 'pendingInvitationCode', 'migrationStoreId', 'migrationStatus',
+              'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt'
             ]))
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'storeId', 'role', 'migrationStoreId', 'migrationStatus', 'migrationError',
@@ -149,9 +162,9 @@ service cloud.firestore {
         allow write: if isSuperAdmin();
       }
 
-      match /{legacyPath=**} {
-        allow read: if isSuperAdmin() || legacyReadAllowed(userId);
-        allow write: if isSuperAdmin() || legacyWriteAllowed(userId);
+      match /{legacyCollection}/{legacyDocument}/{legacyPath=**} {
+        allow read: if legacyCollection != 'payments' && (isSuperAdmin() || legacyReadAllowed(userId));
+        allow write: if legacyCollection != 'payments' && (isSuperAdmin() || legacyWriteAllowed(userId));
       }
     }
 
@@ -166,10 +179,21 @@ service cloud.firestore {
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.migrationStatus == 'in_progress'
         && request.resource.data.keys().hasOnly([
-          'ownerUid', 'name', 'status', 'plan', 'subscriptionEndsAt', 'createdAt', 'migrationStatus'
-        ]));
+          'ownerUid', 'name', 'storeType', 'status', 'plan', 'planName', 'planType', 'durationDays', 'price', 'createdAt', 'migrationStatus'
+        ])
+        && request.resource.data.status == 'Active'
+        && request.resource.data.plan == '7 Days Free Trial'
+        && request.resource.data.planName == '7 Days Free Trial'
+        && request.resource.data.planType == 'trial'
+        && request.resource.data.durationDays == 7
+        && request.resource.data.price == 0
+        && request.resource.data.createdAt == request.time);
       allow update: if isSuperAdmin()
-        || isStoreOwner(storeId)
+        || (isStoreOwner(storeId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'ownerUid', 'ownerEmail', 'status', 'plan', 'planName', 'planType', 'price', 'durationDays',
+          'createdAt', 'expiryDate', 'subscriptionEndsAt', 'subscriptionStatus', 'subscription', 'planStartedAt',
+          'hasPaidSubscription', 'razorpayPaymentId', 'referralCode'
+        ]))
         || (signedIn() && request.auth.token.admin == true
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['plan', 'status', 'createdAt']))
         || (migrationOwner(storeId)
@@ -452,6 +476,11 @@ service cloud.firestore {
         && request.resource.data.items.size() <= 200
         && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    match /appConfig/androidUpdate {
+      allow read: if signedIn();
+      allow write: if isSuperAdmin();
     }
 
     match /referrals/{document=**} {
