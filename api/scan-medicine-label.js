@@ -1,4 +1,4 @@
-import { authenticate, handleCors, handleError, method, recordStoreUsage, respond } from '../server/billing.js';
+import { authenticate, handleCors, handleError, method, recordStoreUsage, requireStoreAccess, respond } from '../server/billing.js';
 import { generateGeminiJson } from '../server/gemini.js';
 
 const schema = {
@@ -15,7 +15,8 @@ export default async function handler(req, res) {
   if (handleCors(req, res)) return;
   if (req.method === 'GET' || (req.method === 'POST' && req.body?.action === 'barcode-lookup')) {
     try {
-      await authenticate(req);
+      const uid = await authenticate(req);
+      await requireStoreAccess(uid);
       const barcode = String(req.query?.barcode || req.body?.barcode || '').replace(/\D/g, '');
       if (!/^\d{8,14}$/.test(barcode)) return respond(res, 400, { error: 'Enter a valid product barcode.' });
       for (const host of ['https://in.openfoodfacts.org', 'https://world.openfoodfacts.org']) {
@@ -50,6 +51,7 @@ export default async function handler(req, res) {
   if (!method(req, res, 'POST')) return;
   try {
     const uid = await authenticate(req);
+    await requireStoreAccess(uid);
     if (!process.env.GEMINI_API_KEY) return respond(res, 503, { error: 'Medicine label scanning is not configured. Ask your administrator to add GEMINI_API_KEY.' });
     const { fileData, mimeType } = req.body || {};
     if (typeof fileData !== 'string' || !fileData || fileData.length > 1_700_000) return respond(res, 400, { error: 'Choose a clear photo smaller than 1.2 MB.' });

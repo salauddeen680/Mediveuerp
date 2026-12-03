@@ -49,6 +49,12 @@ export default async function handler(req, res) {
       return respond(res, 400, { error: 'Choose one of the available subscription plans.' });
     }
 
+    const owner = await db.doc(`users/${userId}`).get();
+    const storeId = String(owner.get('storeId') || userId);
+    const store = await db.doc(`stores/${storeId}`).get();
+    if (!owner.exists || !store.exists || store.get('ownerUid') !== userId) {
+      return respond(res, 404, { error: 'The store owner could not be verified.' });
+    }
     const startedAt = Date.now();
     const expiryDate = durationDays ? new Date(startedAt + durationDays * 86400000) : null;
     const update = {
@@ -64,10 +70,14 @@ export default async function handler(req, res) {
     };
     const batch = db.batch();
     batch.set(db.doc(`users/${userId}`), update, { merge: true });
-    batch.set(db.doc(`stores/${userId}`), update, { merge: true });
+    batch.set(db.doc(`stores/${storeId}`), update, { merge: true });
+    batch.set(db.doc(`storeEntitlements/${storeId}`), {
+      ownerUid: userId, source: 'admin', status: 'active', plan: finalPlan,
+      startedAt: new Date(startedAt), expiresAt: expiryDate, lifetime: planType === 'lifetime', updatedAt: new Date(),
+    });
     await batch.commit();
-    await sendPlanActivatedForStore(userId).catch((error) => {
-      console.error('Plan activation email failed.', { storeId: userId, code: error?.code || 'email-error' });
+    await sendPlanActivatedForStore(storeId).catch((error) => {
+      console.error('Plan activation email failed.', { storeId, code: error?.code || 'email-error' });
     });
     return respond(res, 200, { success: true, plan: finalPlan });
   } catch (error) {

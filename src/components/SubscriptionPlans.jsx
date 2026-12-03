@@ -101,7 +101,7 @@ export default function SubscriptionPlans({ user, userData, showToast, navigate 
               body: JSON.stringify(payment),
             });
             const result = await parseApiResponse(verifyResponse, 'Payment verification service returned an invalid response. Please contact support before trying to pay again.');
-            if (!verifyResponse.ok) throw new Error(result.error || 'Payment verification failed.');
+            if (!verifyResponse.ok || !result.verified) throw new Error(result.error || 'This payment needs review. Do not pay again; contact support.');
             showToast(result.referralRewardDays ? `Payment verified. Your referrer earned ${result.referralRewardDays} reward days.` : 'Payment verified. Your subscription is active.');
             sessionStore.removeItem('mediveu-owner-referral-code');
             setReferralCode('');
@@ -139,14 +139,14 @@ export default function SubscriptionPlans({ user, userData, showToast, navigate 
             <ul className="mt-6 space-y-3 flex-1">
               {plan.features.map((feature) => <li key={feature} className="flex items-start gap-2 text-sm text-slate-300"><Check size={16} className="text-brand-green mt-0.5 shrink-0" /> {feature}</li>)}
             </ul>
-            <Button variant={plan.featured ? 'primary' : 'secondary'} className="w-full mt-7" onClick={plan.id === 'trial' ? startTrial : () => startCheckout(plan.id)} disabled={Boolean(checkoutPlan)}>
-              {plan.id === 'trial' ? 'Continue free trial' : checkoutPlan === plan.id ? 'Opening secure checkout…' : `Upgrade to ${plan.name}`} <ArrowRight size={16} />
+            <Button variant={plan.featured ? 'primary' : 'secondary'} className="w-full mt-7" onClick={plan.id === 'trial' ? startTrial : () => startCheckout(plan.id)} disabled={Boolean(checkoutPlan) || (plan.id === 'trial' && userData?.entitlement?.source !== 'trial')}>
+              {plan.id === 'trial' ? 'Trial available at signup' : checkoutPlan === plan.id ? 'Opening secure checkout…' : `Upgrade to ${plan.name}`} <ArrowRight size={16} />
             </Button>
           </Card>
         ))}
       </div>
       <div role="note" className="mt-5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 flex items-start gap-3 text-xs text-slate-400"><ShieldCheck size={17} className="text-brand-green shrink-0" /><p>Payments are verified server-side before any plan change. Referral rewards are recorded only after a qualifying payment is verified.</p></div>
-      {userData?.subscriptionEndsAt && <p className="mt-3 text-center text-xs text-slate-500">Current plan: {userData.plan}. Expiry is {new Date(userData.subscriptionEndsAt?.toMillis?.() || userData.subscriptionEndsAt).toLocaleDateString('en-IN')}.</p>}
+      {userData?.entitlement?.expiresAt && <p className="mt-3 text-center text-xs text-slate-500">Verified plan: {userData.entitlement.plan}. Expiry is {new Date(userData.entitlement.expiresAt?.toMillis?.() || userData.entitlement.expiresAt).toLocaleDateString('en-IN')}.</p>}
     </div>
   );
 }

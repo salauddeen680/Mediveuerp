@@ -1,5 +1,6 @@
-import { authenticate, crypto, db, FieldValue, handleCors, handleError, millis, method, plans, razorpay, requireOwner, respond, safeEqualHex, Timestamp } from '../server/billing.js';
+import { authenticate, crypto, db, FieldValue, handleCors, handleError, method, plans, razorpay, requireOwner, respond, safeEqualHex, Timestamp } from '../server/billing.js';
 import { sendPlanActivatedForStore } from '../server/email-events.js';
+import { entitlementExtensionStart, hasActiveEntitlement, paymentRecoveryEnd } from '../src/lib/entitlement.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
@@ -33,48 +34,63 @@ export default async function handler(req, res) {
     const storeRef = db.doc(`stores/${storeId}`);
     const memberRef = db.doc(`stores/${storeId}/members/${uid}`);
     const paymentRef = db.doc(`users/${uid}/payments/${orderId}`);
+    const entitlementRef = db.doc(`storeEntitlements/${storeId}`);
     const referralRef = referrerUid ? db.doc(`referrals/${referrerUid}__${uid}`) : null;
     const referrerRef = referralRef ? db.doc(`users/${referrerUid}`) : null;
     const statsRef = referralRef ? db.doc(`referralStats/${referrerUid}`) : null;
     const now = Date.now();
 
     const result = await db.runTransaction(async (transaction) => {
-      const [paymentSnap, buyerSnap, buyerStoreSnap, buyerMemberSnap, referralSnap, referrerSnap, statsSnap] = await Promise.all([
+      const [paymentSnap, buyerSnap, buyerStoreSnap, buyerMemberSnap, referralSnap, referrerSnap, statsSnap, entitlementSnap] = await Promise.all([
         transaction.get(paymentRef), transaction.get(userRef), transaction.get(storeRef), transaction.get(memberRef),
         referralRef ? transaction.get(referralRef) : Promise.resolve(null),
         referrerRef ? transaction.get(referrerRef) : Promise.resolve(null),
-        statsRef ? transaction.get(statsRef) : Promise.resolve(null),
+        statsRef ? transaction.get(statsRef) : Promise.resolve(null), transaction.get(entitlementRef),
       ]);
-      if (paymentSnap.exists) return { alreadyProcessed: true, referralRewardDays: 0 };
       if (!buyerSnap.exists) throw Object.assign(new Error('Store account not found.'), { statusCode: 404 });
       if (!buyerStoreSnap.exists || buyerStoreSnap.get('ownerUid') !== uid
         || !buyerMemberSnap.exists || buyerMemberSnap.get('role') !== 'owner' || buyerMemberSnap.get('status') !== 'active') {
         throw Object.assign(new Error('Only the active store owner can activate a subscription.'), { statusCode: 403 });
       }
       const buyer = buyerSnap.data();
+      if (paymentSnap.exists) {
+        const existingEntitlement = entitlementSnap.data();
+        const capturedAt = Number(payment.created_at) * 1000;
+        const recoveredEnd = paymentRecoveryEnd(payment.created_at, plan.days, now);
+        if (!hasActiveEntitlement(existingEntitlement, now) && recoveredEnd) {
+          transaction.set(entitlementRef, { ownerUid: uid, source: 'payment', status: 'active', plan: plan.name,
+            startedAt: Timestamp.fromMillis(capturedAt), expiresAt: Timestamp.fromMillis(recoveredEnd), lifetime: false, orderId, paymentId, updatedAt: FieldValue.serverTimestamp() });
+          return { alreadyProcessed: true, restored: true, referralRewardDays: 0 };
+        }
+        return { alreadyProcessed: true, verificationRequired: !hasActiveEntitlement(existingEntitlement, now), referralRewardDays: 0 };
+      }
       let referrerStoreSnap = null;
       let referrerMemberSnap = null;
+      let referrerEntitlementSnap = null;
       if (referralRef && referrerSnap?.exists && referrerSnap.get('storeId')) {
         const referrerStoreId = String(referrerSnap.get('storeId'));
-        [referrerStoreSnap, referrerMemberSnap] = await Promise.all([
+        [referrerStoreSnap, referrerMemberSnap, referrerEntitlementSnap] = await Promise.all([
           transaction.get(db.doc(`stores/${referrerStoreId}`)),
           transaction.get(db.doc(`stores/${referrerStoreId}/members/${referrerUid}`)),
+          transaction.get(db.doc(`storeEntitlements/${referrerStoreId}`)),
         ]);
       }
-      const prevEnd = millis(buyer.subscriptionEndsAt);
-      const prevStart = millis(buyer.createdAt);
-      const priorDays = /year|2799/i.test(buyer.plan || '') ? 365 : /month|249/i.test(buyer.plan || '') ? 30 : 0;
-      const previousEnd = prevEnd || (priorDays && prevStart ? prevStart + priorDays * 86400000 : 0);
+      const previousEntitlement = entitlementSnap.data();
+      const previousEnd = entitlementExtensionStart(previousEntitlement, now);
       const subscriptionEndsAt = Math.max(now, previousEnd) + plan.days * 86400000;
       const expiryDate = Timestamp.fromMillis(subscriptionEndsAt);
       transaction.set(paymentRef, { razorpayPaymentId: paymentId, planId, amount: plan.amount, status: 'captured', verifiedAt: FieldValue.serverTimestamp() });
+      if (!(hasActiveEntitlement(previousEntitlement, now) && previousEntitlement.source === 'admin' && previousEntitlement.lifetime === true)) {
+        transaction.set(entitlementRef, { ownerUid: uid, source: 'payment', status: 'active', plan: plan.name,
+          startedAt: Timestamp.fromMillis(now), expiresAt: expiryDate, lifetime: false, orderId, paymentId, updatedAt: FieldValue.serverTimestamp() });
+      }
       const profile = {
         plan: plan.name,
         planName: plan.name,
         planType: planId,
         durationDays: plan.days,
         price: plan.amount / 100,
-        status: 'Active',
+        status: buyerStoreSnap.get('status') === 'Suspended' ? 'Suspended' : 'Active',
         createdAt: previousEnd > now ? buyer.createdAt : now,
         expiryDate,
         subscriptionEndsAt: expiryDate,
@@ -116,10 +132,9 @@ export default async function handler(req, res) {
         }, { merge: true });
         if (monthsToApply > 0) {
           const referrer = referrerSnap.data();
-          const referrerEnd = millis(referrer.subscriptionEndsAt);
-          const referrerStart = millis(referrer.createdAt);
+          const referrerEntitlement = referrerEntitlementSnap?.data();
           const referrerPlanDays = /year|2799/i.test(referrer.plan || '') ? 365 : /month|249/i.test(referrer.plan || '') ? 30 : 0;
-          const currentEnd = referrerEnd || (referrerPlanDays && referrerStart ? referrerStart + referrerPlanDays * 86400000 : 0);
+          const currentEnd = entitlementExtensionStart(referrerEntitlement, now);
           const rewardStart = Math.max(now, currentEnd);
           referralRewardDays = monthsToApply * 30;
           const keepsExistingPlan = Boolean(referrer.plan && referrer.plan !== '7 Days Free Trial');
@@ -132,12 +147,16 @@ export default async function handler(req, res) {
             planType: rewardPlanType,
             durationDays: keepsExistingPlan ? (Number(referrer.durationDays) || referrerPlanDays || 30) : 30,
             price: keepsExistingPlan ? (referrer.price ?? null) : 0,
-            status: 'Active',
+            status: referrerStoreSnap.get('status') === 'Suspended' ? 'Suspended' : 'Active',
             createdAt: currentEnd > now ? referrer.createdAt : rewardStart,
             expiryDate: rewardExpiry,
             subscriptionEndsAt: rewardExpiry,
             updatedAt: FieldValue.serverTimestamp(),
           };
+          if (!(hasActiveEntitlement(referrerEntitlement, now) && referrerEntitlement.source === 'admin' && referrerEntitlement.lifetime === true)) {
+            transaction.set(db.doc(`storeEntitlements/${referrer.storeId}`), { ownerUid: referrerUid, source: 'referral', status: 'active', plan: rewardPlan,
+              startedAt: Timestamp.fromMillis(now), expiresAt: rewardExpiry, lifetime: false, qualifyingOrderId: orderId, updatedAt: FieldValue.serverTimestamp() });
+          }
           transaction.set(referrerRef, rewardProfile, { merge: true });
           if (referrer.storeId) transaction.set(db.doc(`stores/${referrer.storeId}`), rewardProfile, { merge: true });
         }
@@ -149,7 +168,7 @@ export default async function handler(req, res) {
         console.error('Payment activation email failed.', { storeId, code: error?.code || 'email-error' });
       });
     }
-    return respond(res, 200, { verified: true, ...result });
+    return respond(res, 200, { verified: !result.verificationRequired, ...result });
   } catch (error) {
     return handleError(res, error);
   }

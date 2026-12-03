@@ -7,7 +7,7 @@ import { auth, db } from '../firebase';
 import { version as webVersion } from '../../package.json';
 import { parseReleaseTag } from './androidReleaseMetadata';
 
-export const APP_VERSION_CODE = Number(import.meta.env.VITE_APP_VERSION_CODE) || 217819300;
+export const APP_VERSION_CODE = Number(import.meta.env.VITE_APP_VERSION_CODE) || 217825000;
 export const APP_VERSION = import.meta.env.VITE_APP_VERSION || webVersion;
 const RELEASE_URL = 'https://api.github.com/repos/salauddeen680/Mediveuerp/releases/latest';
 const nativeAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -29,12 +29,16 @@ function validateMetadata(data) {
 
 async function githubRelease() {
   const response = await fetch(RELEASE_URL, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
-  if (!response.ok) throw new Error('Release information is unavailable.');
-  const release = await response.json();
-  const version = parseReleaseTag(release.tag_name);
-  const asset = Array.isArray(release.assets) && release.assets.find((item) => /\.apk$/i.test(item.name || '') && item.browser_download_url);
-  if (!version || !asset) throw new Error('The latest GitHub release has no versioned APK metadata.');
-  return validateMetadata({ ...version, apkUrl: asset.browser_download_url, releaseNotes: release.body, forceUpdate: false });
+  if (!response.ok) return null;
+  try {
+    const release = await response.json();
+    const version = parseReleaseTag(release.tag_name);
+    const asset = Array.isArray(release.assets) && release.assets.find((item) => /\.apk$/i.test(item.name || '') && item.browser_download_url);
+    if (!version || !asset) return null;
+    return validateMetadata({ ...version, apkUrl: asset.browser_download_url, releaseNotes: release.body, forceUpdate: false });
+  } catch {
+    return null;
+  }
 }
 
 export async function checkAndroidUpdate({ manual = false } = {}) {
@@ -45,15 +49,22 @@ export async function checkAndroidUpdate({ manual = false } = {}) {
     const info = await App.getInfo();
     const currentVersionCode = Number(info.build);
     if (!Number.isSafeInteger(currentVersionCode) || currentVersionCode <= 0) throw new Error('Installed Android version could not be read.');
-    let metadata;
+    let metadata = null;
     if (auth.currentUser) {
       const snapshot = await getDocFromServer(doc(db, 'appConfig', 'androidUpdate')).catch(() => null);
-      metadata = snapshot?.exists() ? validateMetadata(snapshot.data()) : await githubRelease();
-    } else metadata = await githubRelease();
-    const available = metadata.latestVersionCode > currentVersionCode;
-    publish({ ...metadata, currentVersion: info.version, currentVersionCode, available, open: available, checking: false, error: '' });
+      if (snapshot?.exists()) {
+        try { metadata = validateMetadata(snapshot.data()); } catch { metadata = null; }
+      }
+    }
+    if (!metadata) metadata = await githubRelease();
+    const available = !!metadata && metadata.latestVersionCode > currentVersionCode;
+    publish({ latestVersionCode: null, latestVersionName: '', apkUrl: '', releaseNotes: '', forceUpdate: false, ...metadata, currentVersion: info.version, currentVersionCode, available, open: available, checking: false, error: '' });
     return state;
-  })().catch(() => { publish({ checking: false, error: 'Could not check for app updates. Please try again.' }); return state; }).finally(() => { checkPromise = undefined; });
+  })().catch((error) => {
+    const offline = !navigator.onLine || error instanceof TypeError;
+    publish({ checking: false, error: manual && offline ? 'Unable to check for updates. Please check your internet connection.' : '' });
+    return state;
+  }).finally(() => { checkPromise = undefined; });
   return checkPromise;
 }
 

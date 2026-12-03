@@ -1,5 +1,6 @@
 import { authenticateSuperAdmin, db, handleCors, handleError, method, respond } from './billing.js';
 import { sendPlanActivatedForStore } from './email-events.js';
+import { entitlementExtensionStart, hasActiveEntitlement } from '../src/lib/entitlement.js';
 
 const validId = (value) => /^[A-Za-z0-9_-]{1,128}$/.test(String(value || ''));
 const cleanText = (value, max) => String(value || '').trim().slice(0, max);
@@ -33,12 +34,19 @@ export default async function handler(req, res) {
         batch.set(storeRef, { status }, { merge: true });
         batch.set(ownerRef, { status }, { merge: true });
       } else {
-        const currentExpiry = storeSnap.get('subscriptionEndsAt')?.toMillis?.() || Number(storeSnap.get('subscriptionEndsAt')) || Date.now();
-        const nextExpiry = new Date(Math.max(currentExpiry, Date.now()) + 7 * 86400000);
-        batch.set(storeRef, { subscriptionEndsAt: nextExpiry, expiryDate: nextExpiry, status: 'Active' }, { merge: true });
-        batch.set(ownerRef, { subscriptionEndsAt: nextExpiry, expiryDate: nextExpiry, status: 'Active' }, { merge: true });
+        if (!storeSnap.exists || !ownerUid) return respond(res, 404, { error: 'Store not found.' });
+        const entitlementRef = db.doc(`storeEntitlements/${storeId}`);
+        await db.runTransaction(async (transaction) => {
+          const entitlement = (await transaction.get(entitlementRef)).data();
+          const now = Date.now();
+          if (hasActiveEntitlement(entitlement, now) && entitlement.source === 'admin' && entitlement.lifetime === true) return;
+          const nextExpiry = new Date(entitlementExtensionStart(entitlement, now) + 7 * 86400000);
+          transaction.set(entitlementRef, { ownerUid, source: 'admin', status: 'active', plan: 'Admin extension', startedAt: new Date(now), expiresAt: nextExpiry, lifetime: false, updatedAt: new Date(now) });
+          transaction.set(storeRef, { subscriptionEndsAt: nextExpiry, expiryDate: nextExpiry, status: 'Active' }, { merge: true });
+          transaction.set(ownerRef, { subscriptionEndsAt: nextExpiry, expiryDate: nextExpiry, status: 'Active' }, { merge: true });
+        });
       }
-      await batch.commit();
+      if (action !== 'extend') await batch.commit();
       if (action === 'extend') {
         await sendPlanActivatedForStore(storeId).catch((error) => {
           console.error('Plan extension email failed.', { storeId, code: error?.code || 'email-error' });

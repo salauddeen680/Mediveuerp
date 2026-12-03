@@ -157,8 +157,10 @@ async function initializeOwnerStore(user, registration) {
     const existingProfile = userSnapshot.exists() ? userSnapshot.data() : {};
     const existingStore = storeSnapshot.exists() ? storeSnapshot.data() : {};
     if (existingProfile.storeId) return;
-    if (storeSnapshot.exists() && storeSnapshot.get('ownerUid') !== user.uid) {
-      throw Object.assign(new Error('A store with this account ID already exists but is not owned by your account.'), { code: 'permission-denied' });
+    const ownerUid = existingStore.ownerUid;
+    const ownerEmail = normalizeEmail(existingStore.ownerEmail || existingStore.email);
+    if (storeSnapshot.exists() && ownerUid && ownerUid !== user.uid && !(user.emailVerified && ownerEmail && ownerEmail === normalizeEmail(user.email))) {
+      throw Object.assign(new Error('The existing store ownership could not be verified.'), { code: 'permission-denied' });
     }
     if (memberSnapshot.exists() && memberSnapshot.get('status') === 'active' && memberSnapshot.get('role') !== 'owner') {
       throw Object.assign(new Error('This account has an existing non-owner membership.'), { code: 'failed-precondition' });
@@ -269,6 +271,7 @@ async function migrateLegacyCollections(user, storeId, profile) {
     }, { merge: true });
     transaction.set(userRef, {
       storeId,
+      activeStoreId: storeId,
       role: 'owner',
       migrationStoreId: deleteField(),
       migrationStatus: 'complete',
@@ -295,23 +298,33 @@ export async function setupStoreForUser(user, registration = {}) {
   if (userData.storeId) {
     const storeId = userData.storeId;
     const memberRef = doc(db, 'stores', storeId, 'members', user.uid);
-    const [storeSnapshot, memberSnapshot] = await Promise.all([getDoc(doc(db, 'stores', storeId)), getDoc(memberRef)]);
+    const storeRef = doc(db, 'stores', storeId);
+    const [storeSnapshot, memberSnapshot] = await Promise.all([getDoc(storeRef), getDoc(memberRef)]);
     let member = memberSnapshot;
-    if (!member.exists() && storeSnapshot.exists() && storeSnapshot.get('ownerUid') === user.uid) {
-      await setDoc(memberRef, {
-        uid: user.uid,
-        email: normalizeEmail(user.email || userData.email),
-        role: 'owner',
-        status: 'active',
-        joinedAt: serverTimestamp(),
-      });
-      member = await getDoc(memberRef);
+    if (!member.exists() && storeSnapshot.exists()) {
+      const store = storeSnapshot.data();
+      const ownerEmail = normalizeEmail(store.ownerEmail || store.email);
+      const mayRepairOwner = store.ownerUid === user.uid || (storeId === user.uid && (!store.ownerUid
+        || (user.emailVerified && ownerEmail && ownerEmail === normalizeEmail(user.email))));
+      if (mayRepairOwner) {
+        if (store.ownerUid !== user.uid) await setDoc(storeRef, { ownerUid: user.uid }, { merge: true });
+        await setDoc(memberRef, {
+          uid: user.uid,
+          email: normalizeEmail(user.email || userData.email),
+          role: 'owner',
+          status: 'active',
+          joinedAt: serverTimestamp(),
+        });
+        member = await getDoc(memberRef);
+      }
     }
     if (!member.exists() || member.get('status') !== 'active' || !['owner', 'manager', 'worker', 'accountant'].includes(member.get('role'))) {
       throw Object.assign(new Error('Your store membership is not active. Ask the store owner to re-invite you.'), { code: 'permission-denied' });
     }
-    if (userData.role !== member.get('role') || userData.migrationStatus !== 'complete' || userData.migrationError || userData.migrationFailedAt || userData.pendingInvitationCode) {
+    if (userData.role !== member.get('role') || userData.activeStoreId !== storeId || userData.migrationStatus !== 'complete' || userData.migrationError || userData.migrationFailedAt || userData.pendingInvitationCode) {
       await setDoc(userRef, {
+        storeId,
+        activeStoreId: storeId,
         role: member.get('role'),
         migrationStatus: 'complete',
         migrationError: deleteField(),
