@@ -246,12 +246,9 @@ function AuthenticatedApp() {
             const trialResponse = await fetch(apiUrl('/api/referral-dashboard'), {
               method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
               body: JSON.stringify({ action: 'ensure-trial' }),
-            });
-            if (!trialResponse.ok) throw new Error('Trial verification is unavailable.');
+            }).catch(() => null);
+            if (!trialResponse?.ok) console.warn('Trial verification is unavailable.');
             const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-            const dashboardResponse = await fetch(apiUrl('/api/referral-dashboard'), { headers });
-            const dashboard = await parseApiResponse(dashboardResponse, 'Referral service returned an invalid response.');
-            if (!dashboardResponse.ok) throw new Error(dashboard.error || 'Referral profile could not be loaded.');
             const referralCode = String(pendingReferralCode || '').trim();
             if (referralCode) {
               const response = await fetch(apiUrl('/api/referral-dashboard'), {
@@ -530,8 +527,7 @@ function AuthenticatedApp() {
       )}
       {Capacitor.isNativePlatform() && !showViewToggle && <button type="button" className="view-mode-restore no-print" onClick={() => { persistentStore.removeItem('mediveu-view-toggle'); sessionStore.removeItem('mediveu-view-toggle'); setShowViewToggle(true); }} aria-label="Restore view switcher" title="Restore view switcher"><Eye size={16} aria-hidden="true" /><span>View</span></button>}
       {toast && <Toast key={toast.key} message={toast.message} type={toast.type} onClose={closeToast} />}
-      <ApkUpdateModal />
-      <AndroidUpdateModal />
+      {Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android' && <><ApkUpdateModal /><AndroidUpdateModal /></>}
     </>
   );
 }
