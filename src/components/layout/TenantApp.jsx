@@ -13,6 +13,7 @@ const Dashboard = lazy(() => import('../Dashboard'));
 const BillingPOS = lazy(() => import('../billing/BillingPOS'));
 const Inventory = lazy(() => import('../Inventory'));
 const Customers = lazy(() => import('../Customers'));
+const Khata = lazy(() => import('../Khata'));
 const Suppliers = lazy(() => import('../Suppliers'));
 const SupplierLedger = lazy(() => import('../SupplierLedger'));
 const PurchaseEntry = lazy(() => import('../PurchaseEntry'));
@@ -27,6 +28,7 @@ const NAV = [
   { id: 'billing', label: 'Billing / POS', icon: Receipt, short: 'Billing' },
   { id: 'inventory', label: 'Inventory', icon: Package, short: 'Stock' },
   { id: 'customers', label: 'Customers', icon: Users },
+  { id: 'khata', label: 'Khata / Udhaari', icon: Receipt },
   { id: 'suppliers', label: 'Suppliers', icon: Truck },
   { id: 'purchaseEntry', label: 'Purchase Entry', icon: ShoppingCart },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -186,6 +188,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
       case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onOpenBill={setEditBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} />;
       case 'inventory': return <Inventory user={user} storeType={userData?.storeType} showToast={showToast} canEdit={canEditInventory(role, permissions)} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} initialBarcode={inventoryBarcode} />;
       case 'customers': return <Customers user={user} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} canManageBills={canManageBills(role, permissions)} />;
+      case 'khata': return <Khata user={user} storeName={storeName} canEdit={role === 'owner' || permissions.canManageKhata === true} showToast={showToast} />;
       case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
       case 'supplierLedger': return <SupplierLedger user={user} supplier={activeSupplier} onBack={() => go('suppliers')} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
       case 'purchaseEntry': return <PurchaseEntry user={user} storeType={userData?.storeType} preSelectedSupplier={activeSupplier} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canAddOrImportStock === true} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} canManageKhata={role === 'owner' || permissions.canManageKhata === true} />;
