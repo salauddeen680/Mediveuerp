@@ -90,9 +90,11 @@ export async function recordStoreUsage(uid, field = 'active') {
   const storeId = user.get('storeId') || uid;
   const update = { lastActiveAt: FieldValue.serverTimestamp() };
   if (field !== 'active') update[field] = FieldValue.increment(1);
+  const storeRef = db.doc(`stores/${storeId}`);
+  const store = await storeRef.get();
   await Promise.all([
     db.doc(`admin/usage/stores/${storeId}`).set(update, { merge: true }),
-    db.doc(`stores/${storeId}`).set({ lastActiveAt: FieldValue.serverTimestamp() }, { merge: true }),
+    ...(store.exists ? [storeRef.update({ lastActiveAt: FieldValue.serverTimestamp() })] : []),
   ]);
 }
 

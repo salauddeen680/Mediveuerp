@@ -116,51 +116,41 @@ async function createOwnStore(uid, requestBody) {
   const storeRef = db.doc(`stores/${uid}`);
   const memberRef = db.doc(`stores/${uid}/members/${uid}`);
   const settingsRef = db.doc(`stores/${uid}/settings/general`);
-  const now = Date.now();
-  const createdAt = Timestamp.fromMillis(now);
-  const expiresAt = Timestamp.fromMillis(now + 7 * 86400000);
+  const account = await getAuth().getUser(uid);
+  const email = String(account.email || '').trim().toLowerCase();
+  const createdAtMillis = Date.parse(account.metadata.creationTime);
+  const createdAt = Timestamp.fromMillis(Number.isFinite(createdAtMillis) ? createdAtMillis : Date.now());
+  const expiresAt = Timestamp.fromMillis(createdAt.toMillis() + 7 * 86400000);
   const storeName = String(requestBody.storeName || '').trim().slice(0, 120) || 'My Store';
   const storeType = requestBody.storeType === 'retail' ? 'retail' : 'pharmacy';
   await db.runTransaction(async (transaction) => {
-    const [userSnap, storeSnap, memberSnap] = await Promise.all([
-      transaction.get(userRef), transaction.get(storeRef), transaction.get(memberRef),
+    const [userSnap, storeSnap, memberSnap, settingsSnap] = await Promise.all([
+      transaction.get(userRef), transaction.get(storeRef), transaction.get(memberRef), transaction.get(settingsRef),
     ]);
-    if (storeSnap.exists && storeSnap.get('ownerUid') !== uid) {
-      throw Object.assign(new Error('A store with this account ID already exists and cannot be replaced.'), { statusCode: 409 });
+    const ownerUid = storeSnap.get('ownerUid');
+    const ownerEmail = String(storeSnap.get('ownerEmail') || storeSnap.get('email') || '').trim().toLowerCase();
+    if (storeSnap.exists && ownerUid && ownerUid !== uid && !(account.emailVerified && email && ownerEmail === email)) {
+      throw Object.assign(new Error('The existing store ownership could not be verified.'), { statusCode: 403 });
     }
-    if (memberSnap.exists && memberSnap.get('status') === 'active' && memberSnap.get('role') !== 'owner') {
-      throw Object.assign(new Error('This account already has an active store membership.'), { statusCode: 409 });
+    if (memberSnap.exists && (memberSnap.get('status') !== 'active' || memberSnap.get('role') !== 'owner')) {
+      throw Object.assign(new Error('This account has an existing membership that cannot be replaced.'), { statusCode: 409 });
     }
-    if (userSnap.exists && userSnap.get('storeId') === uid && memberSnap.exists && memberSnap.get('status') === 'active' && memberSnap.get('role') === 'owner') return;
-    if (storeSnap.exists) throw Object.assign(new Error('Your existing store cannot be replaced. Contact support to restore access.'), { statusCode: 409 });
-    const profile = {
-      email: String(userSnap.exists ? userSnap.get('email') || '' : '').trim().toLowerCase(),
-      storeId: uid,
-      role: 'owner',
-      storeName,
-      storeType,
-      status: 'Active',
-      plan: '7 Days Free Trial',
-      planName: '7 Days Free Trial',
-      planType: 'trial',
-      durationDays: 7,
-      price: 0,
-      createdAt,
-      expiryDate: expiresAt,
-      subscriptionEndsAt: expiresAt,
-      migrationStatus: 'complete',
-      updatedAt: FieldValue.serverTimestamp(),
-    };
-    transaction.set(userRef, profile, { merge: true });
-    transaction.set(storeRef, {
-      ownerUid: uid, name: storeName, storeType, status: 'Active', plan: '7 Days Free Trial', planName: '7 Days Free Trial',
+    const trial = {
+      status: 'Active', plan: '7 Days Free Trial', planName: '7 Days Free Trial',
       planType: 'trial', durationDays: 7, price: 0, createdAt, expiryDate: expiresAt, subscriptionEndsAt: expiresAt,
-      migrationStatus: 'complete',
+    };
+    transaction.set(userRef, {
+      ...(!userSnap.exists ? { email, storeName, storeType, ...trial } : {}),
+      storeId: uid, activeStoreId: uid, role: 'owner', migrationStatus: 'complete', updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
-    transaction.set(memberRef, {
-      uid, email: profile.email, role: 'owner', status: 'active', joinedAt: FieldValue.serverTimestamp(),
+    transaction.set(storeRef, {
+      ...(!storeSnap.exists ? { name: storeName, storeType, ...trial, migrationStatus: 'complete' } : {}),
+      ownerUid: uid,
+    }, { merge: true });
+    if (!memberSnap.exists) transaction.create(memberRef, {
+      uid, email, role: 'owner', status: 'active', joinedAt: FieldValue.serverTimestamp(),
     });
-    transaction.set(settingsRef, { storeName, storeType, phone: '', address: '', gstin: '', dlNumber: '' }, { merge: true });
+    if (!settingsSnap.exists) transaction.create(settingsRef, { storeName, storeType, phone: '', address: '', gstin: '', dlNumber: '' });
   });
   return { storeId: uid };
 }

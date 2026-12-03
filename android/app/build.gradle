@@ -4,12 +4,15 @@ def signingEnvironment = System.getenv()
 def versionBase = 217819300
 def runNumber = signingEnvironment['GITHUB_RUN_NUMBER']
 def runAttempt = signingEnvironment['GITHUB_RUN_ATTEMPT'] ?: '1'
-def versionValue = project.findProperty('appVersionCode') ?: signingEnvironment['APP_VERSION_CODE'] ?: (runNumber ? "${versionBase + Integer.parseInt(runNumber) * 100 + Integer.parseInt(runAttempt)}" : "${versionBase}")
+def versionValue = project.findProperty('appVersionCode') ?: signingEnvironment['APP_VERSION_CODE'] ?: (runNumber ? "${versionBase + Integer.parseInt(runNumber) * 100 + Integer.parseInt(runAttempt)}" : '217825000')
 def appVersionCode = Integer.parseInt(versionValue.toString())
-if (appVersionCode <= 217819279 || appVersionCode > 2100000000 || (runNumber && Integer.parseInt(runAttempt) > 99)) {
+if (appVersionCode <= 217824901 || appVersionCode > 2100000000 || (runNumber && Integer.parseInt(runAttempt) > 99)) {
     throw new GradleException('Invalid app version code; it must exceed the previously published code and fit Android limits.')
 }
-def appVersionName = "1.0.${appVersionCode}"
+def appVersionName = project.findProperty('appVersionName') ?: signingEnvironment['APP_VERSION_NAME'] ?: "1.0.${38 + (runNumber ? Integer.parseInt(runNumber) : 0)}"
+if (!(appVersionName ==~ /1\.0\.\d+/)) {
+    throw new GradleException('Invalid app version name; use 1.0.<release number>.')
+}
 def releaseKeystore = file(signingEnvironment['ANDROID_KEYSTORE_PATH'] ?: 'mediveu-release.keystore')
 def releaseStorePassword = signingEnvironment['ANDROID_KEYSTORE_PASSWORD'] ?: 'mediveu123456'
 def releaseKeyAlias = signingEnvironment['ANDROID_KEY_ALIAS'] ?: 'mediveu'

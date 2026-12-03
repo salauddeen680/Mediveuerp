@@ -125,7 +125,7 @@ service cloud.firestore {
       function validProfileFields() {
         return request.resource.data.keys().hasOnly([
           'email', 'status', 'plan', 'planName', 'planType', 'durationDays', 'price', 'createdAt', 'expiryDate',
-          'storeName', 'storeType', 'phone', 'pendingInvitationCode', 'storeId', 'role', 'migrationStoreId',
+          'storeName', 'storeType', 'phone', 'pendingInvitationCode', 'storeId', 'activeStoreId', 'role', 'migrationStoreId',
           'migrationStatus', 'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'subscriptionEndsAt'
         ]);
       }
@@ -167,9 +167,10 @@ service cloud.firestore {
               'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt'
             ]))
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'storeId', 'role', 'migrationStoreId', 'migrationStatus', 'migrationError',
+            'storeId', 'activeStoreId', 'role', 'migrationStoreId', 'migrationStatus', 'migrationError',
             'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'pendingInvitationCode'
-          ]) && membershipAfterMatches(userId))
+          ]) && request.resource.data.get('activeStoreId', request.resource.data.storeId) == request.resource.data.storeId
+            && membershipAfterMatches(userId))
         ));
       allow delete: if isSuperAdmin();
 
@@ -205,6 +206,12 @@ service cloud.firestore {
         && request.resource.data.price == 0
         && request.resource.data.createdAt == request.time);
       allow update: if isSuperAdmin()
+        || (signedIn() && storeId == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid
+          && (resource.data.get('ownerUid', '') == ''
+            || (request.auth.token.email_verified == true && request.auth.token.email is string
+              && resource.data.get('ownerEmail', resource.data.get('email', '')).lower() == request.auth.token.email.lower()))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUid', 'name', 'storeType', 'migrationStatus']))
         || (isStoreOwner(storeId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'ownerUid', 'ownerEmail', 'status', 'plan', 'planName', 'planType', 'price', 'durationDays',
           'createdAt', 'expiryDate', 'subscriptionEndsAt', 'subscriptionStatus', 'subscription', 'planStartedAt',
@@ -501,7 +508,7 @@ service cloud.firestore {
     }
 
     match /appConfig/androidUpdate {
-      allow read: if signedIn();
+      allow read: if true;
       allow write: if isSuperAdmin();
     }
 
