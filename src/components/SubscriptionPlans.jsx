@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import useSWR from 'swr';
 import { ArrowRight, Check, Crown, ShieldCheck, Sparkles } from 'lucide-react';
 import { auth } from '../firebase';
 import { apiUrl, parseApiResponse } from '../lib/api';
@@ -47,6 +48,37 @@ export default function SubscriptionPlans({ user, userData, showToast, navigate 
     }
   });
   const [checkoutPlan, setCheckoutPlan] = useState('');
+  const [applyingReferral, setApplyingReferral] = useState(false);
+  const isOwner = userData?.role === 'owner';
+  const { data: referralState, error: referralError, mutate: refreshReferral } = useSWR(isOwner && user?.uid ? ['referral-dashboard', user.uid] : null, async () => {
+    const token = await auth.currentUser.getIdToken();
+    const response = await fetch(apiUrl('/api/referral-dashboard'), { headers: { Authorization: `Bearer ${token}` } });
+    const result = await parseApiResponse(response, 'Referral service returned an invalid response.');
+    if (!response.ok) throw new Error(result.error || 'Could not check referral eligibility.');
+    return result;
+  });
+  const appliedCode = referralState?.appliedCode || userData?.referredByCode || '';
+
+  const applyReferral = async () => {
+    const code = referralCode.trim();
+    if (!code || appliedCode) return;
+    setApplyingReferral(true);
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const response = await fetch(apiUrl('/api/referral-dashboard'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: 'attribute', referralCode: code }),
+      });
+      const result = await parseApiResponse(response, 'Referral service returned an invalid response.');
+      if (!response.ok) throw new Error(result.error || 'Could not apply referral code.');
+      persistentStore.removeItem('pendingReferralCode');
+      sessionStore.removeItem('mediveu-owner-referral-code');
+      await refreshReferral({ ...referralState, appliedCode: result.referralCode, canApplyReferral: false }, { revalidate: false });
+      showToast('Referral code applied.');
+    } finally {
+      setApplyingReferral(false);
+    }
+  };
 
   const startTrial = () => {
     if (!user) {
@@ -72,11 +104,12 @@ export default function SubscriptionPlans({ user, userData, showToast, navigate 
     }
     setCheckoutPlan(planId);
     try {
+      if (referralCode.trim() && !appliedCode && referralState?.canApplyReferral) await applyReferral();
       const token = await authUser.getIdToken();
       const response = await fetch(apiUrl('/api/create-order'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ planId, referralCode: referralCode.trim() || undefined }),
+        body: JSON.stringify({ planId }),
       });
       const order = await parseApiResponse(response, 'Payment service returned an invalid response. Check your connection and retry.');
       if (!response.ok) throw new Error(order.error || 'Could not start checkout.');
@@ -124,11 +157,10 @@ export default function SubscriptionPlans({ user, userData, showToast, navigate 
     }
   };
 
-  const isOwner = userData?.role === 'owner';
   return (
     <div className="max-w-6xl mx-auto py-4 sm:py-8">
       <PageHeader title="Choose the right plan" subtitle="Secure, verified subscriptions for your store." icon={<Crown size={20} />} />
-      {isOwner && <div className="max-w-xl mb-5"><Field label="Referral code (optional)" id="subscription-referral-code" value={referralCode} onChange={(event) => setReferralCode(event.target.value)} placeholder="MED-XXXXXXXX" autoComplete="off" /></div>}
+      {isOwner && appliedCode ? <div className="mb-5 inline-flex items-center gap-2 rounded-full bg-brand-green/10 px-4 py-2 text-sm font-semibold text-brand-green"><Check size={16} /> Referral applied: {appliedCode}</div> : isOwner && referralState?.canApplyReferral ? <div className="mb-5 flex max-w-xl items-end gap-3"><div className="flex-1"><Field label="Referral code (optional)" id="subscription-referral-code" value={referralCode} onChange={(event) => setReferralCode(event.target.value)} placeholder="Referral code" autoComplete="off" /></div><Button variant="secondary" disabled={!referralCode.trim() || applyingReferral} onClick={() => void applyReferral().catch((error) => showToast(error.message, 'error'))}>{applyingReferral ? 'Applying…' : 'Apply'}</Button></div> : isOwner && referralError ? <p role="alert" className="mb-5 text-sm text-red-200">Referral eligibility could not be loaded.</p> : null}
       <div className="grid md:grid-cols-3 gap-4 lg:gap-6 items-stretch">
         {PLAN_CARDS.map((plan) => (
           <Card key={plan.id} className={`relative p-5 sm:p-6 flex flex-col ${plan.featured ? 'border-brand-sky/40 shadow-glow bg-gradient-to-b from-sky-500/[0.08] to-ink-900' : ''}`}>
@@ -139,7 +171,7 @@ export default function SubscriptionPlans({ user, userData, showToast, navigate 
             <ul className="mt-6 space-y-3 flex-1">
               {plan.features.map((feature) => <li key={feature} className="flex items-start gap-2 text-sm text-slate-300"><Check size={16} className="text-brand-green mt-0.5 shrink-0" /> {feature}</li>)}
             </ul>
-            <Button variant={plan.featured ? 'primary' : 'secondary'} className="w-full mt-7" onClick={plan.id === 'trial' ? startTrial : () => startCheckout(plan.id)} disabled={Boolean(checkoutPlan) || (plan.id === 'trial' && userData?.entitlement?.source !== 'trial')}>
+            <Button variant={plan.featured ? 'primary' : 'secondary'} className="w-full mt-7" onClick={plan.id === 'trial' ? startTrial : () => startCheckout(plan.id)} disabled={Boolean(checkoutPlan) || applyingReferral || (plan.id === 'trial' && userData?.entitlement?.source !== 'trial')}>
               {plan.id === 'trial' ? 'Trial available at signup' : checkoutPlan === plan.id ? 'Opening secure checkout…' : `Upgrade to ${plan.name}`} <ArrowRight size={16} />
             </Button>
           </Card>

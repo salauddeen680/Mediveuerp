@@ -120,7 +120,7 @@ export default async function handler(req, res) {
         const monthsToApply = Math.max(0, earnedMonths - appliedMonths);
         transaction.set(userRef, { referredBy: referrerUid, referralLinkedAt: buyer.referralLinkedAt || FieldValue.serverTimestamp() }, { merge: true });
         transaction.set(referralRef, {
-          referrerUid, referredUid: uid, referredUserId: uid, status: 'subscribed', rewardEligible: true,
+          referrerUid, referredUid: uid, referredUserId: uid, status: 'claimed', rewardEligible: true,
           pointsAwarded: referralSnap.get('pointsAwarded') || 1,
           qualifyingOrderId: orderId, qualifyingPaymentId: paymentId, verifiedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
