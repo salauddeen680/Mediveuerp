@@ -63,7 +63,7 @@ export default function Khata({ user, storeName, canEdit, showToast }) {
   const save = async (event) => {
     event.preventDefault();
     const amount = Number(entry.amount);
-    if (!selected || !Number.isFinite(amount) || amount <= 0 || saving) return;
+    if (!selected || !Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-7 || saving) return;
     setSaving(true);
     try {
       const supplier = selected.kind === 'supplier';
