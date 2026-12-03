@@ -9,6 +9,7 @@ import ImportPurchaseBill from './ImportPurchaseBill';
 import B2BBillImport from './B2BBillImport';
 import FastProductSearch from './FastProductSearch';
 import RecordExportButtons from './RecordExportButtons';
+import Sections, { useSections } from './Sections';
 import { getApiUrl } from '../lib/api';
 import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
 
@@ -34,7 +35,7 @@ function barcodeValues(rawValue) {
   return [...new Set(values.filter(Boolean))];
 }
 
-const emptyInventoryForm = (overrides = {}) => ({ name: '', barcode: '', sku: '', category: '', unit: 'piece', manufacturer: '', packSize: '', composition: '', mfgDate: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', sellingPrice: '', mrp: '', gstPercent: 12, ...overrides });
+const emptyInventoryForm = (overrides = {}) => ({ name: '', barcode: '', sku: '', category: '', unit: 'piece', manufacturer: '', packSize: '', composition: '', schedule: '', model: '', serialNumber: '', warranty: '', size: '', color: '', mfgDate: '', hsn: '', batchNo: '', expiryDate: '', qty: '', rate: '', sellingPrice: '', mrp: '', gstPercent: 12, ...overrides });
 
 export default function Inventory({ user, storeType = 'pharmacy', canEdit = true, canDeleteOrAdjust = false, canViewPurchaseRateAndProfit = false, showToast, initialBarcode = '' }) {
   const [items, setItems] = useState([]);
@@ -42,6 +43,8 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   const [loadError, setLoadError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('');
+  const { sections, error: sectionsError } = useSections(user?.storeId);
   const [scanBusy, setScanBusy] = useState(false);
   const [scanError, setScanError] = useState('');
   const [duplicateLabel, setDuplicateLabel] = useState(null);
@@ -109,6 +112,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
         barcode: String(formData.barcode || '').trim(),
         sku: String(formData.sku || '').trim(), category: String(formData.category || '').trim(), unit: String(formData.unit || 'piece').trim(),
         manufacturer: formData.manufacturer || '', packSize: formData.packSize || '', composition: formData.composition || '', mfgDate: formData.mfgDate || '',
+        schedule: formData.schedule || '', model: formData.model || '', serialNumber: formData.serialNumber || '', warranty: formData.warranty || '', size: formData.size || '', color: formData.color || '',
         hsn: formData.hsn || '',
         batchNo: String(formData.batchNo || '').trim().toUpperCase(),
         expiryDate: String(formData.expiryDate || '').trim(),
@@ -148,6 +152,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       barcode: item.barcode || '',
       sku: item.sku || '', category: item.category || '', unit: item.unit || 'piece',
       manufacturer: item.manufacturer || '', packSize: item.packSize || '', composition: item.composition || '', mfgDate: item.mfgDate || '',
+      schedule: item.schedule || '', model: item.model || '', serialNumber: item.serialNumber || item.imei || '', warranty: item.warranty || '', size: item.size || '', color: item.color || '',
       hsn: item.hsn || '',
       batchNo: item.batchNo || '',
       expiryDate: item.expiryDate || '',
@@ -303,12 +308,9 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
     return { status: 'VALID', text: expDateStr, badgeClass: 'text-slate-300' };
   };
 
-  const filteredItems = items.filter(item => 
-    item.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.batchNo?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.barcode?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.sku?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.category?.toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredItems = items.filter((item) =>
+    (!sectionFilter || item.category === sectionFilter) &&
+    [item.name, item.batchNo, item.barcode, item.sku, item.category].some((value) => String(value || '').toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
   return (
@@ -354,6 +356,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
         </div>
       </div>
 
+      <div className="mx-auto mb-4 max-w-7xl"><Sections storeId={user.storeId} sections={sections} error={sectionsError} value={sectionFilter} onChange={setSectionFilter} canManage={user.role === 'owner'} showToast={showToast} /></div>
       {scanError && <p role="alert" className="mx-auto mb-4 max-w-7xl rounded-lg border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">{scanError}</p>}
       {duplicateLabel && <section role="status" className="mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4"><div><p className="font-bold text-amber-100">Barcode already in inventory: {duplicateLabel.item.name}</p><p className="mt-1 text-xs text-amber-100/70">Choose whether to update the existing record or add the scanned product as a new batch.</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => applyScannedLabel(duplicateLabel.label, duplicateLabel.item)} className="rounded-lg bg-amber-300 px-3 py-2 text-sm font-bold text-slate-950">Update Existing Stock</button><button type="button" onClick={() => applyScannedLabel(duplicateLabel.label)} className="rounded-lg border border-amber-200/30 px-3 py-2 text-sm font-bold text-amber-100">Add New Batch</button><button type="button" onClick={() => setDuplicateLabel(null)} className="rounded-lg px-3 py-2 text-sm text-slate-300">Dismiss</button></div></section>}
       {/* INVENTORY TABLE */}
@@ -475,15 +478,19 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
 
               <div className="grid grid-cols-2 gap-3">
                 <label className="text-xs font-bold text-slate-400 uppercase">SKU / Product code<input value={formData.sku} onChange={(event) => setFormData({ ...formData, sku: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" autoComplete="off" /></label>
-                <label className="text-xs font-bold text-slate-400 uppercase">Category<input value={formData.category} onChange={(event) => setFormData({ ...formData, category: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label>
-                <label className="text-xs font-bold text-slate-400 uppercase">Unit<input value={formData.unit} onChange={(event) => setFormData({ ...formData, unit: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" placeholder="piece, pack, kg…" /></label>
+                <label className="text-xs font-bold text-slate-400 uppercase">Category / section<input list="inventory-sections" value={formData.category} onChange={(event) => setFormData({ ...formData, category: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /><datalist id="inventory-sections">{sections.map((section) => <option key={section.id} value={section.name} />)}</datalist></label>
+                <label className="text-xs font-bold text-slate-400 uppercase">Unit<input list="inventory-units" value={formData.unit} onChange={(event) => setFormData({ ...formData, unit: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" placeholder="piece, pack, kg…" /><datalist id="inventory-units">{(retailMode ? ['pcs', 'pack', 'kg', 'gm', 'ltr'] : ['strip', 'tablet', 'pcs', 'pack']).map((unit) => <option key={unit} value={unit} />)}</datalist></label>
                 <label className="text-xs font-bold text-slate-400 uppercase">{retailMode ? 'Brand / Manufacturer' : 'Manufacturer'}<input value={formData.manufacturer} onChange={(event) => setFormData({ ...formData, manufacturer: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label>
                 <label className="text-xs font-bold text-slate-400 uppercase">Pack size<input value={formData.packSize} onChange={(event) => setFormData({ ...formData, packSize: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" placeholder={retailMode ? 'e.g. 500 g or 1 unit' : 'e.g. 10 tablets'} /></label>
                 {!retailMode && <label className="col-span-2 text-xs font-bold text-slate-400 uppercase">Composition / salts<input value={formData.composition} onChange={(event) => setFormData({ ...formData, composition: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label>}
                 {!retailMode && <label className="text-xs font-bold text-slate-400 uppercase">Manufacturing date<input value={formData.mfgDate} onChange={(event) => setFormData({ ...formData, mfgDate: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" placeholder="MM/YYYY" /></label>}
+                {!retailMode && <label className="text-xs font-bold text-slate-400 uppercase">Schedule / Rx<input value={formData.schedule} onChange={(event) => setFormData({ ...formData, schedule: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" placeholder="e.g. Schedule H" /></label>}
+                {['electronics', 'hardware'].includes(storeType) && <><label className="text-xs font-bold text-slate-400 uppercase">Model<input value={formData.model} onChange={(event) => setFormData({ ...formData, model: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label><label className="text-xs font-bold text-slate-400 uppercase">Serial / IMEI<input value={formData.serialNumber} onChange={(event) => setFormData({ ...formData, serialNumber: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label></>}
+                {storeType === 'garments' && <><label className="text-xs font-bold text-slate-400 uppercase">Size<input value={formData.size} onChange={(event) => setFormData({ ...formData, size: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label><label className="text-xs font-bold text-slate-400 uppercase">Color<input value={formData.color} onChange={(event) => setFormData({ ...formData, color: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" /></label></>}
+                {['electronics', 'hardware', 'garments'].includes(storeType) && <label className="text-xs font-bold text-slate-400 uppercase">Warranty period<input value={formData.warranty} onChange={(event) => setFormData({ ...formData, warranty: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-900 p-2.5 text-sm text-white" placeholder="e.g. 12 months" /></label>}
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              {!retailMode && <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-400 uppercase mb-1">Batch Number</label>
                   <input 
@@ -503,7 +510,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
                     onChange={e => setFormData({...formData, expiryDate: e.target.value})} 
                   />
                 </div>
-              </div>
+              </div>}
 
               <div className="grid grid-cols-3 gap-3">
                 <div>

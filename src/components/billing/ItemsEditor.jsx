@@ -46,7 +46,7 @@ function qrLookupValues(rawValue) {
   return [...new Set(values.filter(Boolean))];
 }
 
-export function ProductSearch({ inventory, onPick, onBarcodeNotFound, canViewPurchaseRateAndProfit, retailMode }) {
+export function ProductSearch({ inventory, barcodeInventory = inventory, onPick, onBarcodeNotFound, canViewPurchaseRateAndProfit, retailMode }) {
   const itemLabel = retailMode ? 'product' : 'medicine';
   const [term, setTerm] = useState('');
   const [active, setActive] = useState(0);
@@ -62,7 +62,7 @@ export function ProductSearch({ inventory, onPick, onBarcodeNotFound, canViewPur
     if (rawCode && lastBarcodeRef.current.code === rawCode && scannedAt - lastBarcodeRef.current.scannedAt < 1200) return;
     lastBarcodeRef.current = { code: rawCode, scannedAt };
     const values = qrLookupValues(rawValue).map((value) => value.trim().toLowerCase());
-    const medicine = inventory.find((item) => [item.barcode, item.sku, item.productCode, item.id]
+    const medicine = barcodeInventory.find((item) => [item.barcode, item.sku, item.productCode, item.id]
       .some((value) => value && values.includes(String(value).trim().toLowerCase())));
     if (medicine) {
       setScanNotice('');
@@ -126,7 +126,7 @@ export function ProductSearch({ inventory, onPick, onBarcodeNotFound, canViewPur
       e.preventDefault();
       if (!term.trim()) return;
       const codes = qrLookupValues(term).map((value) => value.toLowerCase());
-      const exactBarcode = inventory.find((item) => [item.barcode, item.sku, item.productCode]
+      const exactBarcode = barcodeInventory.find((item) => [item.barcode, item.sku, item.productCode]
         .some((value) => value && codes.includes(String(value).trim().toLowerCase())));
       if (exactBarcode) {
         handleBarcode(term);
@@ -179,7 +179,7 @@ export function ProductSearch({ inventory, onPick, onBarcodeNotFound, canViewPur
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold text-white truncate">{inv.name}</span>
                   <span className="block text-[11px] text-slate-400">
-                    Batch {inv.batchNo || '-'} · Exp {inv.expiryDate || '-'} · MRP ₹{formatINR(inv.mrp)}
+                    {retailMode ? `${inv.category || inv.unit || 'Product'} · MRP ₹${formatINR(inv.mrp)}` : `Batch ${inv.batchNo || '-'} · Exp ${inv.expiryDate || '-'} · MRP ₹${formatINR(inv.mrp)}`}
                   </span>
                 </span>
                 <span className="text-right shrink-0">

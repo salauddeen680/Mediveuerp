@@ -16,6 +16,7 @@ import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
 import ShareSheet from './ShareSheet';
 import FastProductSearch from '../FastProductSearch';
+import Sections, { useSections } from '../Sections';
 import B2BBillShare from './B2BBillShare';
 import { isFirebaseUid } from '../../lib/staffIdentity';
 
@@ -34,6 +35,9 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const locked = isPlanBlocked(userData);
   const role = user?.role || 'worker';
   const [savedId, setSavedId] = useState(null);
+  const [sectionFilter, setSectionFilter] = useState('');
+  const { sections, error: sectionsError } = useSections(user?.storeId);
+  const sectionInventory = useMemo(() => sectionFilter ? inventory.filter((item) => item.category === sectionFilter) : inventory, [inventory, sectionFilter]);
   const [showMyBills, setShowMyBills] = useState(false);
   const savedBill = bills.find((bill) => bill.id === savedId) || editBill;
   const myBills = useMemo(() => bills
@@ -726,9 +730,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       </details>}
 
       <div className="min-w-0 pb-28">
+        <div className="mb-3 no-print"><Sections storeId={user?.storeId} sections={sections} error={sectionsError} value={sectionFilter} onChange={setSectionFilter} canManage={false} showToast={showToast} /></div>
         <div className="mb-3 flex flex-wrap items-center gap-2 no-print">
-          <FastProductSearch inventory={inventory} retailMode={userData?.storeType !== 'pharmacy'} onAddToBill={addSearchItemToBill} />
-          <ProductSearch inventory={inventory} retailMode={userData?.storeType !== 'pharmacy'} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true}
+          <FastProductSearch inventory={sectionInventory} retailMode={userData?.storeType !== 'pharmacy'} onAddToBill={addSearchItemToBill} />
+          <ProductSearch inventory={sectionInventory} barcodeInventory={inventory} retailMode={userData?.storeType !== 'pharmacy'} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true}
             onPick={(nextItem) => setItems((current) => {
               if (nextItem.inventoryId) {
                 const existingIndex = current.findIndex((item) => item.inventoryId === nextItem.inventoryId);

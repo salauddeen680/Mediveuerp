@@ -48,7 +48,7 @@ export default function SettingsView({ user, userData, data, showToast, navigate
     try {
       const batch = writeBatch(db);
       const storeType = general.storeType || 'pharmacy';
-      batch.set(doc(db, 'stores', user.storeId), { storeType, businessType: storeType, updatedAt: new Date() }, { merge: true });
+      batch.set(doc(db, 'stores', user.storeId), { name: general.storeName.trim(), storeType, businessType: storeType, updatedAt: new Date() }, { merge: true });
       batch.set(storeDocument(user.storeId, 'settings', 'general'), { ...general, storeType, businessType: storeType }, { merge: true });
       batch.set(storeDocument(user.storeId, 'settings', 'invoice'), invoice, { merge: true });
       await batch.commit();

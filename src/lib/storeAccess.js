@@ -18,6 +18,7 @@ export const ROLE_VIEWS = {
 };
 
 export const canAccessView = (role, view, permissions = {}) => {
+  if (view === 'khata') return role === 'owner' || (permissions.isActive !== false && (role === 'accountant' || permissions.canManageKhata === true));
   if (!(ROLE_VIEWS[role] || ROLE_VIEWS.worker).includes(view)) return false;
   if (role === 'owner') return true;
   if (permissions.isActive === false) return false;
