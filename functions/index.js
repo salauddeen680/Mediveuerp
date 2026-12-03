@@ -39,6 +39,15 @@ function millis(value) {
   return 0;
 }
 
+function activeEntitlement(entitlement, now) {
+  return entitlement?.status === 'active' && ['trial', 'payment', 'referral', 'admin'].includes(entitlement?.source)
+    && ((entitlement.source === 'admin' && entitlement.lifetime === true) || millis(entitlement.expiresAt) > now);
+}
+
+function extensionStart(entitlement, now) {
+  return activeEntitlement(entitlement, now) && entitlement.lifetime !== true ? Math.max(now, millis(entitlement.expiresAt)) : now;
+}
+
 function safeEqualHex(left, right) {
   if (!/^[a-f\d]{64}$/i.test(left || '') || !/^[a-f\d]{64}$/i.test(right || '')) return false;
   return crypto.timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
@@ -180,19 +189,19 @@ exports.confirmSubscriptionPayment = onCall({ secrets: [razorpayKeyId, razorpayK
   const storeRef = db.doc(`stores/${storeId}`);
   const memberRef = db.doc(`stores/${storeId}/members/${uid}`);
   const paymentRef = db.doc(`users/${uid}/payments/${orderId}`);
+  const entitlementRef = db.doc(`storeEntitlements/${storeId}`);
   const referralRef = referrerUid ? db.doc(`referrals/${referrerUid}__${uid}`) : null;
   const statsRef = referrerUid ? db.doc(`referralStats/${referrerUid}`) : null;
   const referrerRef = referrerUid ? db.doc(`users/${referrerUid}`) : null;
   const now = Date.now();
 
   const result = await db.runTransaction(async (transaction) => {
-    const [paymentSnap, userSnap, storeSnap, memberSnap, referralSnap, statsSnap, referrerSnap] = await Promise.all([
+    const [paymentSnap, userSnap, storeSnap, memberSnap, referralSnap, statsSnap, referrerSnap, entitlementSnap] = await Promise.all([
       transaction.get(paymentRef), transaction.get(userRef), transaction.get(storeRef), transaction.get(memberRef),
       referralRef ? transaction.get(referralRef) : Promise.resolve(null),
       statsRef ? transaction.get(statsRef) : Promise.resolve(null),
-      referrerRef ? transaction.get(referrerRef) : Promise.resolve(null),
+      referrerRef ? transaction.get(referrerRef) : Promise.resolve(null), transaction.get(entitlementRef),
     ]);
-    if (paymentSnap.exists) return { alreadyProcessed: true, referralReward: false };
     if (!userSnap.exists) throw new HttpsError('not-found', 'Store account not found.');
     if (!storeSnap.exists || storeSnap.get('ownerUid') !== uid || !memberSnap.exists
       || memberSnap.get('role') !== 'owner' || memberSnap.get('status') !== 'active') {
@@ -200,19 +209,30 @@ exports.confirmSubscriptionPayment = onCall({ secrets: [razorpayKeyId, razorpayK
     }
 
     const userData = userSnap.data();
+    if (paymentSnap.exists) {
+      const existing = entitlementSnap.data();
+      const capturedAt = Number(payment.created_at) * 1000;
+      const expiresAt = capturedAt + plan.days * 86400000;
+      if (!activeEntitlement(existing, now) && Number.isFinite(capturedAt) && capturedAt > 0 && capturedAt <= now && expiresAt > now) {
+        transaction.set(entitlementRef, { ownerUid: uid, source: 'payment', status: 'active', plan: plan.name,
+          startedAt: Timestamp.fromMillis(capturedAt), expiresAt: Timestamp.fromMillis(expiresAt), lifetime: false, orderId, paymentId, updatedAt: FieldValue.serverTimestamp() });
+        return { alreadyProcessed: true, restored: true, referralReward: false };
+      }
+      return { alreadyProcessed: true, verificationRequired: !activeEntitlement(existing, now), referralReward: false };
+    }
     let referrerStoreSnap = null;
     let referrerMemberSnap = null;
+    let referrerEntitlementSnap = null;
     if (referrerRef && referrerSnap?.exists && referrerSnap.get('storeId')) {
       const referrerStoreId = String(referrerSnap.get('storeId'));
-      [referrerStoreSnap, referrerMemberSnap] = await Promise.all([
+      [referrerStoreSnap, referrerMemberSnap, referrerEntitlementSnap] = await Promise.all([
         transaction.get(db.doc(`stores/${referrerStoreId}`)),
         transaction.get(db.doc(`stores/${referrerStoreId}/members/${referrerUid}`)),
+        transaction.get(db.doc(`storeEntitlements/${referrerStoreId}`)),
       ]);
     }
-    const previousEnd = millis(userData.subscriptionEndsAt);
-    const previousStart = millis(userData.createdAt);
-    const existingDays = /year|2799/i.test(userData.plan || '') ? 365 : /month|249/i.test(userData.plan || '') ? 30 : 0;
-    const currentEnd = previousEnd || (existingDays && previousStart ? previousStart + existingDays * 86400000 : 0);
+    const previousEntitlement = entitlementSnap.data();
+    const currentEnd = extensionStart(previousEntitlement, now);
     const subscriptionEndsAt = Math.max(now, currentEnd) + plan.days * 86400000;
     transaction.set(paymentRef, {
       razorpayPaymentId: paymentId,
@@ -221,9 +241,13 @@ exports.confirmSubscriptionPayment = onCall({ secrets: [razorpayKeyId, razorpayK
       status: 'captured',
       verifiedAt: FieldValue.serverTimestamp(),
     });
+    if (!(activeEntitlement(previousEntitlement, now) && previousEntitlement.source === 'admin' && previousEntitlement.lifetime === true)) {
+      transaction.set(entitlementRef, { ownerUid: uid, source: 'payment', status: 'active', plan: plan.name,
+        startedAt: Timestamp.fromMillis(now), expiresAt: Timestamp.fromMillis(subscriptionEndsAt), lifetime: false, orderId, paymentId, updatedAt: FieldValue.serverTimestamp() });
+    }
     const subscriptionProfile = {
       plan: plan.name,
-      status: 'Active',
+      status: storeSnap.get('status') === 'Suspended' ? 'Suspended' : 'Active',
       createdAt: currentEnd > now ? userData.createdAt : now,
       subscriptionEndsAt: Timestamp.fromMillis(subscriptionEndsAt),
       hasPaidSubscription: true,
@@ -259,19 +283,21 @@ exports.confirmSubscriptionPayment = onCall({ secrets: [razorpayKeyId, razorpayK
       }, { merge: true });
       if (monthsToApply > 0) {
         const referrerData = referrerSnap.data();
-        const referrerEnd = millis(referrerData.subscriptionEndsAt);
-        const referrerStart = millis(referrerData.createdAt);
-        const referrerDays = /year|2799/i.test(referrerData.plan || '') ? 365 : /month|249/i.test(referrerData.plan || '') ? 30 : 0;
-        const currentReferrerEnd = referrerEnd || (referrerDays && referrerStart ? referrerStart + referrerDays * 86400000 : 0);
+        const referrerEntitlement = referrerEntitlementSnap?.data();
+        const currentReferrerEnd = extensionStart(referrerEntitlement, now);
         const rewardStart = Math.max(now, currentReferrerEnd);
         const rewardEnd = rewardStart + monthsToApply * 30 * 86400000;
         const rewardProfile = {
           plan: referrerData.plan && referrerData.plan !== '7 Days Free Trial' ? referrerData.plan : plans.monthly.name,
-          status: 'Active',
+          status: referrerStoreSnap.get('status') === 'Suspended' ? 'Suspended' : 'Active',
           createdAt: currentReferrerEnd > now ? referrerData.createdAt : rewardStart,
           subscriptionEndsAt: Timestamp.fromMillis(rewardEnd),
           updatedAt: FieldValue.serverTimestamp(),
         };
+        if (!(activeEntitlement(referrerEntitlement, now) && referrerEntitlement.source === 'admin' && referrerEntitlement.lifetime === true)) {
+          transaction.set(db.doc(`storeEntitlements/${referrerData.storeId}`), { ownerUid: referrerUid, source: 'referral', status: 'active', plan: rewardProfile.plan,
+            startedAt: Timestamp.fromMillis(now), expiresAt: Timestamp.fromMillis(rewardEnd), lifetime: false, qualifyingOrderId: orderId, updatedAt: FieldValue.serverTimestamp() });
+        }
         transaction.set(referrerRef, rewardProfile, { merge: true });
         transaction.set(db.doc(`stores/${referrerData.storeId}`), rewardProfile, { merge: true });
         referralReward = true;
@@ -279,7 +305,7 @@ exports.confirmSubscriptionPayment = onCall({ secrets: [razorpayKeyId, razorpayK
     }
     return { alreadyProcessed: false, referralReward };
   });
-  return { verified: true, ...result };
+  return { verified: !result.verificationRequired, ...result };
 });
 
 const STORE_COLLECTIONS_TO_MIGRATE = [
@@ -323,6 +349,16 @@ async function requireActiveOwner(db, uid) {
   }
   requireOwnerRole(memberSnap);
   return { userSnap, storeId };
+}
+
+async function requireStoreEntitlement(db, storeId) {
+  const [store, entitlement] = await Promise.all([
+    db.doc(`stores/${storeId}`).get(), db.doc(`storeEntitlements/${storeId}`).get(),
+  ]);
+  if (!store.exists || store.get('status') === 'Suspended' || !store.get('ownerUid')
+    || entitlement.get('ownerUid') !== store.get('ownerUid') || !activeEntitlement(entitlement.data(), Date.now())) {
+    throw new HttpsError('permission-denied', 'Plan verification or upgrade is required.');
+  }
 }
 
 async function acceptInvitation(db, uid, email, rawCode) {
@@ -612,6 +648,7 @@ exports.createStoreInvitation = onCall(async (request) => {
   if (!storeId) throw new HttpsError('failed-precondition', 'Your store is still being set up.');
   const memberRef = db.doc(`stores/${storeId}/members/${uid}`);
   requireOwnerRole(await memberRef.get());
+  await requireStoreEntitlement(db, storeId);
 
   const email = normalizeEmail(request.data?.email);
   const role = String(request.data?.role || '');
@@ -641,35 +678,7 @@ exports.acceptStoreInvitation = onCall(async (request) => {
 
 exports.activateStarterPlan = onCall(async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in before starting a trial.');
-  const db = getFirestore();
-  const uid = request.auth.uid;
-  const userRef = db.doc(`users/${uid}`);
-  const userSnap = await userRef.get();
-  const storeId = userSnap.get('storeId');
-  if (!storeId) throw new HttpsError('failed-precondition', 'Your store is still being set up.');
-  requireOwnerRole(await db.doc(`stores/${storeId}/members/${uid}`).get());
-  if (userSnap.get('hasPaidSubscription') || userSnap.get('trialActivatedAt')) {
-    throw new HttpsError('failed-precondition', 'The starter trial has already been used on this account.');
-  }
-
-  const now = Date.now();
-  const trialProfile = {
-    plan: '7 Days Free Trial',
-    status: 'Active',
-    createdAt: now,
-    subscriptionEndsAt: Timestamp.fromMillis(now + 7 * 86400000),
-    trialActivatedAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-  };
-  await db.runTransaction(async (transaction) => {
-    const currentSnap = await transaction.get(userRef);
-    if (currentSnap.get('hasPaidSubscription') || currentSnap.get('trialActivatedAt')) {
-      throw new HttpsError('failed-precondition', 'The starter trial has already been used on this account.');
-    }
-    transaction.set(userRef, trialProfile, { merge: true });
-    transaction.set(db.doc(`stores/${storeId}`), trialProfile, { merge: true });
-  });
-  return { activated: true };
+  throw new HttpsError('failed-precondition', 'Trials begin at account creation and cannot be restarted. Open the app to verify your plan.');
 });
 
 exports.changeStoreMemberRole = onCall(async (request) => {
@@ -680,6 +689,7 @@ exports.changeStoreMemberRole = onCall(async (request) => {
   const storeId = profileSnap.get('storeId');
   if (!storeId) throw new HttpsError('failed-precondition', 'Your store is not ready.');
   requireOwnerRole(await db.doc(`stores/${storeId}/members/${uid}`).get());
+  await requireStoreEntitlement(db, storeId);
 
   const memberUid = String(request.data?.memberUid || '');
   const role = String(request.data?.role || '');

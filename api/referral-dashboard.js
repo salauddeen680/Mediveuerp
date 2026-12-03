@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { getAuth } from 'firebase-admin/auth';
+import { trialEndForAccount } from '../src/lib/entitlement.js';
 import { authenticate, db, FieldValue, handleCors, handleError, requireOwner, respond, Timestamp } from '../server/billing.js';
 
 const normalizeCode = (value) => String(value || '').trim().toUpperCase();
@@ -163,6 +165,31 @@ async function createOwnStore(uid, requestBody) {
   return { storeId: uid };
 }
 
+async function ensureTrialEntitlement(uid) {
+  const { storeId } = await requireOwner(uid);
+  const account = await getAuth().getUser(uid);
+  const startedAt = Date.parse(account.metadata.creationTime);
+  const now = Date.now();
+  const expiresAt = trialEndForAccount(account.metadata.creationTime, now);
+  if (!expiresAt) return;
+  const entitlementRef = db.doc(`storeEntitlements/${storeId}`);
+  await db.runTransaction(async (transaction) => {
+    const [entitlement, store, member] = await Promise.all([
+      transaction.get(entitlementRef), transaction.get(db.doc(`stores/${storeId}`)),
+      transaction.get(db.doc(`stores/${storeId}/members/${uid}`)),
+    ]);
+    if (!store.exists || store.get('ownerUid') !== uid || !member.exists
+      || member.get('status') !== 'active' || member.get('role') !== 'owner') {
+      throw Object.assign(new Error('Your store ownership could not be verified.'), { statusCode: 403 });
+    }
+    if (!entitlement.exists) transaction.create(entitlementRef, {
+      ownerUid: uid, source: 'trial', status: 'active', plan: '7 Days Free Trial',
+      startedAt: Timestamp.fromMillis(startedAt), expiresAt: Timestamp.fromMillis(expiresAt),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+}
+
 async function getReferralDashboard(uid) {
   await requireOwner(uid);
   const referralCode = await ensureReferralCode(uid);
@@ -223,6 +250,10 @@ export default async function handler(req, res) {
       return respond(res, 200, payload);
     }
     const action = String(req.body?.action || 'attribute');
+    if (action === 'ensure-trial') {
+      await ensureTrialEntitlement(uid);
+      return respond(res, 200, { success: true });
+    }
     if (action === 'create-own-store') {
       const result = await createOwnStore(uid, req.body || {});
       return respond(res, 200, result);

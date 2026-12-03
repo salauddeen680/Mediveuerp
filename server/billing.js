@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { applicationDefault, cert, getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
 import Razorpay from 'razorpay';
+import { hasActiveEntitlement } from '../src/lib/entitlement.js';
 
 export const plans = {
   monthly: { name: 'Monthly Plan (₹249)', amount: 24900, days: 30 },
@@ -99,7 +100,7 @@ export async function authenticateSuperAdmin(req) {
   const token = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) throw Object.assign(new Error('Sign in with the Super Admin Firebase account to continue.'), { statusCode: 401 });
   const decoded = await (await import('firebase-admin/auth')).getAuth(firebaseApp).verifyIdToken(token);
-  if (String(decoded.email || '').toLowerCase() !== 'admin@mediveu.com') {
+  if (decoded.email_verified !== true || String(decoded.email || '').toLowerCase() !== 'admin@mediveu.com') {
     throw Object.assign(new Error('This Firebase account is not authorized for Super Admin access.'), { statusCode: 403 });
   }
   return decoded;
@@ -121,6 +122,23 @@ export async function requireOwner(uid) {
     throw Object.assign(new Error('Only the active store owner can manage a subscription.'), { statusCode: 403 });
   }
   return { userSnap, storeId };
+}
+
+export async function requireStoreAccess(uid) {
+  const user = await db.doc(`users/${uid}`).get();
+  const storeId = String(user.get('storeId') || '');
+  if (!storeId) throw Object.assign(new Error('Your store profile is not ready.'), { statusCode: 403 });
+  const [member, store, entitlement] = await Promise.all([
+    db.doc(`stores/${storeId}/members/${uid}`).get(),
+    db.doc(`stores/${storeId}`).get(),
+    db.doc(`storeEntitlements/${storeId}`).get(),
+  ]);
+  if (!member.exists || member.get('status') !== 'active' || member.get('permissions')?.isActive === false
+    || !store.exists || store.get('status') === 'Suspended' || !store.get('ownerUid')
+    || entitlement.get('ownerUid') !== store.get('ownerUid') || !hasActiveEntitlement(entitlement.data())) {
+    throw Object.assign(new Error('Plan verification or upgrade is required.'), { statusCode: 403 });
+  }
+  return storeId;
 }
 
 export function handleError(res, error) {
