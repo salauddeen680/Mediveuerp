@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { toMillis } from './format';
+import { entitlementMillis, hasActiveEntitlement } from './entitlement';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -16,22 +16,22 @@ export function getPlanDays(plan) {
 }
 
 export function getPlanInfo(data) {
-  const plan = data?.plan || '7 Days Free Trial';
-  const status = data?.status || 'Active';
-  const startedAt = toMillis(data?.createdAt) || Date.now();
-  const expiresAt = toMillis(data?.subscriptionEndsAt) || startedAt + getPlanDays(plan) * DAY;
+  const entitlement = data?.entitlement;
+  const plan = entitlement?.plan || 'Verification required';
+  const status = hasActiveEntitlement(entitlement) && data?.status !== 'Suspended' ? 'Active' : 'Verification required';
+  const startedAt = entitlementMillis(entitlement?.startedAt);
+  const expiresAt = entitlement?.source === 'admin' && entitlement?.lifetime === true ? 8640000000000000 : entitlementMillis(entitlement?.expiresAt);
   return {
     plan,
     status,
     startedAt,
     expiresAt,
-    expiryLabel: new Date(expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+    expiryLabel: entitlement?.source === 'admin' && entitlement?.lifetime === true ? 'Lifetime' : expiresAt ? new Date(expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not verified',
   };
 }
 
 export function isPlanBlocked(data) {
-  const { status, expiresAt } = getPlanInfo(data);
-  return status !== 'Active' || Date.now() > expiresAt;
+  return data?.status === 'Suspended' || !hasActiveEntitlement(data?.entitlement);
 }
 
 export function useSubscriptionTimer(data, enabled = true) {

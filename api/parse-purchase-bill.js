@@ -1,4 +1,4 @@
-import { authenticate, handleCors, handleError, method, recordStoreUsage, respond } from '../server/billing.js';
+import { authenticate, handleCors, handleError, method, recordStoreUsage, requireStoreAccess, respond } from '../server/billing.js';
 import { generateGeminiJson } from '../server/gemini.js';
 
 const schema = {
@@ -42,6 +42,7 @@ export default async function handler(req, res) {
   if (!method(req, res, 'POST')) return;
   try {
     const uid = await authenticate(req);
+    await requireStoreAccess(uid);
     const { fileData, textData, mimeType, fileName } = req.body || {};
     if (!process.env.GEMINI_API_KEY) {
       return respond(res, 503, { error: 'Bill scanning is not configured yet. Ask your administrator to add GEMINI_API_KEY in Vercel project settings.' });

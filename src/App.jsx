@@ -26,6 +26,7 @@ const PromotionHub = lazy(() => import('./components/PromotionHub'));
 const TenantApp = lazy(() => import('./components/layout/TenantApp'));
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const AdminLogin = lazy(() => import('./components/AdminLogin'));
+const SubscriptionPlans = lazy(() => import('./components/SubscriptionPlans'));
 
 const isAdminRoute = () => window.location.pathname.startsWith('/admin') || window.location.hash.includes('admin');
 const docsOf = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -79,6 +80,8 @@ function AuthenticatedApp() {
 
   const [userDoc, setUserDoc] = useState(null);
   const [storeData, setStoreData] = useState(null);
+  const [entitlement, setEntitlement] = useState(undefined);
+  const [accessClock, setAccessClock] = useState(() => Date.now());
   const [membership, setMembership] = useState(null);
   const [accessBlocked, setAccessBlocked] = useState('');
   const [storeSetupError, setStoreSetupError] = useState(null);
@@ -99,6 +102,11 @@ function AuthenticatedApp() {
     ]).catch((error) => {
       console.warn('Native status bar configuration could not be applied:', error);
     });
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => setAccessClock(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
 
   const showToast = useCallback((message, type = 'success') => setToast({ message, type, key: Date.now() }), []);
@@ -131,6 +139,7 @@ function AuthenticatedApp() {
       clearStoreSelectionCache();
       setUserDoc(null);
       setStoreData(null);
+      setEntitlement(undefined);
       setMembership(null);
       setAccessBlocked('');
       setStoreSetupError(null);
@@ -162,8 +171,6 @@ function AuthenticatedApp() {
     if (!user || view !== 'tenant') return undefined;
     let active = true;
     const unsubs = [];
-    let customerUnsub = null;
-    let customerAccess = null;
     const onErr = (label) => (error) => {
       console.error(`Listener ${label} failed`, error);
       if (!active) return;
@@ -236,6 +243,11 @@ function AuthenticatedApp() {
         if (context.role === 'owner') {
           try {
             const token = await user.getIdToken();
+            const trialResponse = await fetch(apiUrl('/api/referral-dashboard'), {
+              method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'ensure-trial' }),
+            });
+            if (!trialResponse.ok) throw new Error('Trial verification is unavailable.');
             const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
             const dashboardResponse = await fetch(apiUrl('/api/referral-dashboard'), { headers });
             const dashboard = await parseApiResponse(dashboardResponse, 'Referral service returned an invalid response.');
@@ -269,33 +281,13 @@ function AuthenticatedApp() {
             const staffPermissions = permissionsFor(member);
             if (member.role !== 'owner' && !staffPermissions.isActive) setAccessBlocked('disabled');
             else setAccessBlocked('');
-            const canReadKhata = member.role === 'owner' || member.role === 'accountant' || staffPermissions.canManageKhata;
-            if (customerAccess !== canReadKhata) {
-              customerUnsub?.();
-              customerUnsub = canReadKhata
-                ? onSnapshot(storeCollection(storeId, 'customers'), (customerSnapshot) => setCustomers(docsOf(customerSnapshot)), onErr('customers'))
-                : null;
-              customerAccess = canReadKhata;
-              if (!canReadKhata) setCustomers([]);
-            }
           } else { setMembership(null); setAccessBlocked(''); setStoreSetupError(accessError(null, 'Your store membership is not active. Contact the store owner.')); }
         }, (error) => {
           console.error('Membership listener failed', error);
           if (active) { setMembership(null); setStoreSetupError(accessError(error)); }
         }));
         unsubs.push(onSnapshot(doc(db, 'stores', storeId), (snapshot) => setStoreData(snapshot.exists() ? snapshot.data() : null), onErr('store')));
-        unsubs.push(onSnapshot(storeCollection(storeId, 'settings'), (snapshot) => {
-          const next = {};
-          snapshot.docs.forEach((document) => { next[document.id] = document.data(); });
-          setSettings(next);
-        }, onErr('settings')));
-        unsubs.push(onSnapshot(storeCollection(storeId, 'inventory'), (snapshot) => setInventory(docsOf(snapshot)), onErr('inventory')));
-        const billsRef = storeCollection(storeId, 'bills');
-        const billsQuery = context.role === 'worker'
-          ? query(billsRef, where('createdBy', '==', user.uid))
-          : billsRef;
-        unsubs.push(onSnapshot(billsQuery, (snapshot) => setBills(docsOf(snapshot)), onErr('bills')));
-        setCustomers([]);
+        unsubs.push(onSnapshot(doc(db, 'storeEntitlements', storeId), (snapshot) => setEntitlement(snapshot.exists() ? snapshot.data() : null), onErr('plan verification')));
       } catch (error) {
         const described = describeSetupError(error);
         console.error('Store setup failed', { code: described.code, details: error?.details, message: error?.message });
@@ -306,8 +298,33 @@ function AuthenticatedApp() {
     };
 
     bootstrap();
-    return () => { active = false; customerUnsub?.(); unsubs.forEach((unsubscribe) => unsubscribe()); };
+    return () => { active = false; unsubs.forEach((unsubscribe) => unsubscribe()); };
   }, [user, view, bootstrapAttempt]);
+
+  const accessAllowed = Boolean(accessClock && storeData?.ownerUid && entitlement?.ownerUid === storeData.ownerUid && membership && !accessBlocked && !isPlanBlocked({ status: storeData.status, entitlement }));
+  useEffect(() => {
+    const storeId = userDoc?.storeId;
+    if (!user || view !== 'tenant' || !storeId || !accessAllowed) {
+      setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]);
+      return undefined;
+    }
+    const onError = (label) => (error) => {
+      const described = describeSetupError(error);
+      setStoreSetupError({ ...described, title: `Could not load ${label}`, retryable: true });
+    };
+    const unsubscribers = [
+      onSnapshot(storeCollection(storeId, 'settings'), (snapshot) => {
+        const next = {}; snapshot.docs.forEach((entry) => { next[entry.id] = entry.data(); }); setSettings(next);
+      }, onError('settings')),
+      onSnapshot(storeCollection(storeId, 'inventory'), (snapshot) => setInventory(docsOf(snapshot)), onError('inventory')),
+      onSnapshot(membership.role === 'worker' ? query(storeCollection(storeId, 'bills'), where('createdBy', '==', user.uid)) : storeCollection(storeId, 'bills'), (snapshot) => setBills(docsOf(snapshot)), onError('bills')),
+    ];
+    const permissions = permissionsFor(membership);
+    if (membership.role === 'owner' || membership.role === 'accountant' || permissions.canManageKhata) {
+      unsubscribers.push(onSnapshot(storeCollection(storeId, 'customers'), (snapshot) => setCustomers(docsOf(snapshot)), onError('customers')));
+    }
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [user?.uid, view, userDoc?.storeId, membership, accessAllowed]);
 
   const navigate = useCallback((nextView, nextPath) => {
     const v = nextView === 'app' ? 'tenant' : nextView;
@@ -390,7 +407,7 @@ function AuthenticatedApp() {
 
   useEffect(() => {
     const canReadSuppliers = !!membership && (membership.role === 'owner' || membership.role === 'accountant' || permissionsFor(membership).canManageKhata || permissionsFor(membership).canAddOrImportStock);
-    if (!user || view !== 'tenant' || !userDoc?.storeId || !membership || !canReadSuppliers) {
+    if (!user || view !== 'tenant' || !userDoc?.storeId || !membership || !canReadSuppliers || !accessAllowed) {
       setSuppliers([]);
       return undefined;
     }
@@ -403,7 +420,7 @@ function AuthenticatedApp() {
         setStoreSetupError({ ...described, title: 'Could not load suppliers', retryable: true });
       },
     );
-  }, [user?.uid, view, userDoc?.storeId, membership?.role, membership?.permissions]);
+  }, [user?.uid, view, userDoc?.storeId, membership?.role, membership?.permissions, accessAllowed]);
 
   const userData = useMemo(() => {
     const subscription = storeData?.subscription || userDoc?.subscription || {};
@@ -414,6 +431,7 @@ function AuthenticatedApp() {
       storeId: userDoc?.storeId || storeData?.storeId || null,
       storeType: storeData?.businessType || storeData?.storeType || 'pharmacy',
       role: membership?.role || userDoc?.role || 'worker',
+      entitlement,
       permissions: membership?.permissions || {},
       email: userDoc?.email || user?.email || '',
       plan: storeData?.plan || subscription?.plan || userDoc?.plan || '7 Days Free Trial',
@@ -424,7 +442,7 @@ function AuthenticatedApp() {
       createdAt: storeData?.createdAt || userDoc?.createdAt || createdFallback,
       settings: settings || {},
     };
-  }, [userDoc, storeData, membership, settings, user]);
+  }, [userDoc, storeData, membership, settings, user, entitlement]);
 
   const switchSiteView = () => setSiteView((current) => current === 'mobile' ? 'desktop' : 'mobile');
   const ViewIcon = siteView === 'mobile' ? Monitor : Smartphone;
@@ -457,12 +475,12 @@ function AuthenticatedApp() {
       : isSuperAdmin
         ? <AdminPanel navigate={navigate} showToast={showToast} />
         : <AdminLogin navigate={navigate} />;
-  } else if (!authReady || (user && view === 'tenant' && (!userDoc || !membership) && !storeSetupError)) {
+  } else if (!authReady || (user && view === 'tenant' && (!userDoc || !membership || !storeData || entitlement === undefined) && !storeSetupError)) {
     content = <FullScreenLoader />;
   } else if (view === 'tenant' && user && accessBlocked === 'disabled') {
     content = <main className="min-h-dvh grid place-items-center bg-ink-950 p-6"><section role="alert" className="max-w-lg rounded-2xl border border-amber-400/30 bg-amber-950/20 p-8 text-center"><h1 className="text-xl font-bold text-white">Access disabled by store owner</h1><p className="mt-2 text-sm text-slate-300">Your store access has been turned off. Contact the store owner for help.</p><button type="button" onClick={handleLogout} className="mt-5 rounded-lg bg-white/10 px-4 py-2 text-sm font-semibold text-white hover:bg-white/15">Sign out</button></section></main>;
-  } else if (view === 'tenant' && user && membership && membership.role !== 'owner' && storeData && isPlanBlocked(storeData)) {
-    content = <main className="min-h-dvh grid place-items-center bg-ink-950 p-6"><section role="alert" className="max-w-lg rounded-2xl border border-amber-400/30 bg-amber-950/20 p-8 text-center"><h1 className="text-xl font-bold text-white">Store subscription expired</h1><p className="mt-2 text-sm text-slate-300">Store subscription expired — please contact your store owner.</p><button type="button" onClick={handleLogout} className="mt-5 rounded-lg bg-white/10 px-4 py-2 text-sm font-semibold text-white hover:bg-white/15">Sign out</button></section></main>;
+  } else if (view === 'tenant' && user && membership && !accessAllowed) {
+    content = <main className="min-h-dvh bg-ink-950 px-4 py-8 text-white sm:px-6"><section className="mx-auto max-w-6xl"><div className="rounded-2xl border border-white/10 bg-ink-900 p-6 sm:p-8" role="status"><h1 className="text-2xl font-bold">Plan Verification / Upgrade Required</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">Your store plan is expired or could not be verified. Your existing store data remains safe. {membership.role === 'owner' ? 'Upgrade below or contact support if you have already paid.' : 'Please contact your store owner to restore access.'}</p><button type="button" onClick={handleLogout} className="mt-5 rounded-lg bg-white/10 px-4 py-2 text-sm font-semibold text-white hover:bg-white/15">Sign out</button></div>{membership.role === 'owner' && <SubscriptionPlans user={user} userData={userData} showToast={showToast} />}</section></main>;
   } else if (view === 'tenant' && user && storeSetupError) {
     content = (
       <StoreSetupError

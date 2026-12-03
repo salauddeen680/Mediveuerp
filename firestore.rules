@@ -8,6 +8,7 @@ service cloud.firestore {
     function isSuperAdmin() {
       return signedIn()
         && request.auth.token.email is string
+        && request.auth.token.email_verified == true
         && request.auth.token.email.lower() == 'admin@mediveu.com';
     }
 
@@ -20,6 +21,23 @@ service cloud.firestore {
         && exists(memberPath(storeId, request.auth.uid))
         && get(memberPath(storeId, request.auth.uid)).data.status == 'active'
         && get(memberPath(storeId, request.auth.uid)).data.get('permissions', {}).get('isActive', true) == true;
+    }
+
+    function hasStoreEntitlement(storeId) {
+      let entitlementPath = /databases/$(database)/documents/storeEntitlements/$(storeId);
+      let storePath = /databases/$(database)/documents/stores/$(storeId);
+      return exists(entitlementPath) && exists(storePath)
+        && get(storePath).data.get('status', 'Active') != 'Suspended'
+        && get(entitlementPath).data.get('status', '') == 'active'
+        && get(entitlementPath).data.get('ownerUid', '') == get(storePath).data.get('ownerUid', null)
+        && get(entitlementPath).data.get('source', '') in ['trial', 'payment', 'referral', 'admin']
+        && ((get(entitlementPath).data.get('source', '') == 'admin' && get(entitlementPath).data.get('lifetime', false) == true)
+          || (get(entitlementPath).data.get('expiresAt', null) is timestamp && get(entitlementPath).data.expiresAt > request.time));
+    }
+
+    match /storeEntitlements/{storeId} {
+      allow get: if isSuperAdmin() || isStoreMember(storeId);
+      allow list, write: if false;
     }
 
     function hasRole(storeId, roles) {
@@ -140,8 +158,6 @@ service cloud.firestore {
             'status', 'plan', 'planName', 'planType', 'durationDays', 'price', 'expiryDate', 'subscriptionEndsAt', 'createdAt'
           ]))));
       allow update: if isSuperAdmin()
-        || (signedIn() && request.auth.token.admin == true
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'plan', 'createdAt']))
         || (signedIn()
         && request.auth.uid == userId
         && (
@@ -194,8 +210,6 @@ service cloud.firestore {
           'createdAt', 'expiryDate', 'subscriptionEndsAt', 'subscriptionStatus', 'subscription', 'planStartedAt',
           'hasPaidSubscription', 'razorpayPaymentId', 'referralCode'
         ]))
-        || (signedIn() && request.auth.token.admin == true
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['plan', 'status', 'createdAt']))
         || (migrationOwner(storeId)
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -241,6 +255,7 @@ service cloud.firestore {
           ])
           && (canCreateOwnerMembership() || canCreateInvitedMembership());
         allow update: if signedIn()
+          && hasStoreEntitlement(storeId)
           && request.auth.uid == storeId
           && hasRole(storeId, ['owner'])
           && memberId != storeId
@@ -248,6 +263,7 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'permissions'])
           && request.resource.data.role in ['manager', 'worker', 'accountant'];
         allow delete: if signedIn()
+          && hasStoreEntitlement(storeId)
           && request.auth.uid == storeId
           && hasRole(storeId, ['owner'])
           && memberId != storeId
@@ -370,28 +386,29 @@ service cloud.firestore {
               || (collectionName == 'purchases' && hasPermission(storeId, 'canAddOrImportStock', false)));
         }
 
-        allow read: if roleCanRead() || (signedIn() && request.auth.token.admin == true);
+        allow read: if hasStoreEntitlement(storeId) && roleCanRead();
         allow create: if (migrationOwner(storeId)
             && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions', 'payments'])
-          || roleCanCreate();
+          || (hasStoreEntitlement(storeId) && roleCanCreate());
         allow update: if (migrationOwner(storeId)
             && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions', 'payments'])
-          || (roleCanUpdate()
+          || (hasStoreEntitlement(storeId) && roleCanUpdate()
             && (collectionName != 'inventory' || request.resource.data.get('qty', 0) >= 0)
             && (collectionName != 'bills' || (
               request.resource.data.get('revision', 0) == resource.data.get('revision', 0) + 1
               && request.resource.data.get('createdBy', request.auth.uid) == resource.data.get('createdBy', request.auth.uid)
               && (resource.data.get('status', 'final') == 'draft' || request.resource.data.status == 'final')
             )));
-        allow delete: if roleCanDelete();
+        allow delete: if hasStoreEntitlement(storeId) && roleCanDelete();
 
         match /events/{eventId} {
-          allow read: if isStoreMember(storeId)
+          allow read: if hasStoreEntitlement(storeId) && isStoreMember(storeId)
             && (hasRole(storeId, ['owner', 'manager', 'accountant'])
               || (collectionName == 'bills'
                 && hasRole(storeId, ['worker'])
                 && get(/databases/$(database)/documents/stores/$(storeId)/bills/$(documentId)).data.get('createdBy', '') == request.auth.uid));
           allow create: if collectionName == 'bills'
+            && hasStoreEntitlement(storeId)
             && hasRole(storeId, ['owner', 'manager', 'worker'])
             && request.resource.data.actorUid == request.auth.uid
             && request.resource.data.actorRole == get(memberPath(storeId, request.auth.uid)).data.role
@@ -433,6 +450,7 @@ service cloud.firestore {
         ])
         && request.resource.data.storeId is string
         && request.resource.data.storeId.size() > 0
+        && hasStoreEntitlement(request.resource.data.storeId)
         && hasRole(request.resource.data.storeId, ['owner'])
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.email is string
@@ -459,7 +477,10 @@ service cloud.firestore {
     }
 
     match /sharedBills/{shareCode} {
-      allow get: if signedIn() && shareCode.matches('^B2B-[A-HJ-NP-Z2-9]{6}$');
+      allow get: if signedIn() && shareCode.matches('^B2B-[A-HJ-NP-Z2-9]{6}$')
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && isStoreMember(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('storeId', ''))
+        && hasStoreEntitlement(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('storeId', ''));
       allow list: if false;
       allow create: if signedIn()
         && shareCode.matches('^B2B-[A-HJ-NP-Z2-9]{6}$')
@@ -470,6 +491,7 @@ service cloud.firestore {
         && request.resource.data.shareCode == shareCode
         && request.resource.data.sellerStoreId is string
         && isStoreMember(request.resource.data.sellerStoreId)
+        && hasStoreEntitlement(request.resource.data.sellerStoreId)
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.items is list
         && request.resource.data.items.size() > 0
