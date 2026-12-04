@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { Receipt, Package, WifiOff, Smartphone, LayoutTemplate, BarChart3, ShieldCheck, Users, Check, ArrowRight, Menu, X, Phone, Mail, Download, LockKeyhole, Sparkles } from 'lucide-react';
 import { auth } from '../../firebase';
 import { persistentStore, sessionStore } from '../../lib/sessionStore';
+import { markFreshLogin } from '../../lib/loginSplash';
 import { BrandMark, Button, Card, Field, cn } from '../ui';
 import LegalDocuments from '../LegalDocuments';
 
@@ -225,10 +226,12 @@ function Login({ setTab, showToast }) {
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
+    markFreshLogin(sessionStore);
     try {
       await signInWithEmailAndPassword(auth, email.trim(), password);
       showToast('Logged in successfully');
     } catch (err) {
+      sessionStore.removeItem('mediveu-fresh-login-pending');
       showToast(authError(err), 'error');
     }
     setBusy(false);

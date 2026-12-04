@@ -6,6 +6,7 @@ import { Button, Card, Field, PageHeader } from './ui';
 import { formatMoney, toMillis, toNumber } from '../lib/format';
 import { FileText, Plus, Trash2 } from 'lucide-react';
 import UpiQrCode from './invoice-templates/UpiQrCode';
+import DailyClosingReport from './DailyClosingReport';
 
 const EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Staff Salary', 'Transport', 'Packaging', 'Maintenance', 'Misc', 'Other'];
 const METHODS = ['Cash', 'UPI', 'Bank'];
@@ -57,7 +58,7 @@ function ExpenseBook({ storeId, expenses, showToast }) {
   </div>;
 }
 
-function Cashbook({ storeId, expenses, cashbook, bills, supplierTransactions, customerTransactions, showToast }) {
+function Cashbook({ storeId, storeName, reportData, expenses, cashbook, bills, supplierTransactions, customerTransactions, showToast }) {
   const [form, setForm] = useState({ direction: 'in', amount: '', mode: 'Cash', note: '' });
   const [openingAmount, setOpeningAmount] = useState('');
   const today = dateInput();
@@ -97,7 +98,7 @@ function Cashbook({ storeId, expenses, cashbook, bills, supplierTransactions, cu
     catch { showToast('Opening cash could not be saved.', 'error'); }
   };
   const closing = (mode) => openingCash * (mode === 'Cash' ? 1 : 0) + sumMode(todaySales, mode) + (mode === 'Cash' ? todayCustomerReceiptTotal : 0) + ownerAdjustments(mode) - sumMode(todayExpenses, mode) - sumMode(todaySupplierPayments, mode) - refunds(mode);
-  return <div className="space-y-5"><PageHeader title="Daily Cashbook" subtitle={`Live summary · ${today}`} />
+  return <div className="space-y-5"><PageHeader title="Daily Cashbook" subtitle={`Live summary · ${today}`} actions={<DailyClosingReport activeStoreId={storeId} storeName={storeName} data={reportData} showToast={showToast} />} />
     <Card className="p-5"><h2 className="mb-3 font-bold text-white">Today&apos;s movement</h2><div className="grid grid-cols-2 gap-3 md:grid-cols-5"><div className="rounded-lg bg-white/5 p-3"><p className="text-xs text-slate-400">Opening Cash</p><p className="mt-1 font-bold text-white">{formatMoney(openingCash)}</p></div><div className="rounded-lg bg-white/5 p-3"><p className="text-xs text-slate-400">Total In · Sales + Khata</p><p className="mt-1 font-bold text-white">{formatMoney(totalSales)}</p></div><div className="rounded-lg bg-white/5 p-3"><p className="text-xs text-slate-400">Total Out · Expense + Supplier + Refund</p><p className="mt-1 font-bold text-white">{formatMoney(totalOut)}</p></div>{METHODS.map((mode) => <div key={mode} className="rounded-lg bg-white/5 p-3"><p className="text-xs text-slate-400">{mode} Closing</p><p className="mt-1 font-bold text-white">{formatMoney(closing(mode))}</p></div>)}</div></Card>
     <Card className="p-5"><h2 className="mb-3 font-bold text-white">Opening cash</h2><form className="flex flex-wrap items-end gap-3" onSubmit={saveOpening}><Field label="Opening cash (₹)" type="number" min="0" step="0.01" required value={openingAmount} onChange={(e) => setOpeningAmount(e.target.value)} /><Button type="submit">Record opening cash</Button></form></Card>
     <Card className="p-5"><h2 className="mb-3 font-bold text-white">Owner cash adjustment</h2><form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={save}><Field as="select" label="Direction" value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value })}><option value="in">Owner Cash In</option><option value="out">Owner Cash Out</option></Field><Field label="Amount (₹)" type="number" min="0.01" step="0.01" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /><Field as="select" label="Mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>{METHODS.map((mode) => <option key={mode}>{mode}</option>)}</Field><Field label="Note" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /><Button type="submit">Record adjustment</Button></form></Card>
@@ -177,6 +178,6 @@ export default function ProOperations({ user, data = {}, settings = {}, showToas
   }, [role, section, navigate]);
   const links = role === 'worker' ? ['quotations'] : role === 'accountant' ? ['expenses', 'cashbook'] : ['expenses', 'cashbook', 'returns', 'quotations'];
   if (!storeId) return <Card className="p-5">Select a store to manage its records.</Card>;
-  const view = section === 'quotations' ? <Quotations storeId={storeId} inventory={data.inventory || []} quotations={data.quotations || []} general={settings.general || {}} showToast={showToast} /> : section === 'returns' ? <Returns storeId={storeId} inventory={data.inventory || []} bills={data.bills || []} suppliers={data.suppliers || []} returns={data.returns || []} showToast={showToast} /> : section === 'cashbook' ? <Cashbook storeId={storeId} expenses={data.expenses || []} cashbook={data.cashbook || []} bills={data.bills || []} supplierTransactions={data.supplierTransactions || []} customerTransactions={data.customerTransactions || []} showToast={showToast} /> : <ExpenseBook storeId={storeId} expenses={data.expenses || []} showToast={showToast} />;
+  const view = section === 'quotations' ? <Quotations storeId={storeId} inventory={data.inventory || []} quotations={data.quotations || []} general={settings.general || {}} showToast={showToast} /> : section === 'returns' ? <Returns storeId={storeId} inventory={data.inventory || []} bills={data.bills || []} suppliers={data.suppliers || []} returns={data.returns || []} showToast={showToast} /> : section === 'cashbook' ? <Cashbook storeId={storeId} storeName={settings.general?.storeName || user?.name} reportData={data} expenses={data.expenses || []} cashbook={data.cashbook || []} bills={data.bills || []} supplierTransactions={data.supplierTransactions || []} customerTransactions={data.customerTransactions || []} showToast={showToast} /> : <ExpenseBook storeId={storeId} expenses={data.expenses || []} showToast={showToast} />;
   return <div className="space-y-4"><div className="flex flex-wrap gap-2" aria-label="Operations sections">{links.map((id) => <button key={id} type="button" onClick={() => goTo(id)} className={`rounded-lg border px-3 py-2 text-sm font-semibold ${section === id ? 'border-brand-sky/40 bg-brand-sky/10 text-brand-sky' : 'border-white/10 text-slate-300'}`}>{({ expenses: 'Expenses', cashbook: 'Daily Cashbook', returns: 'Returns', quotations: 'Quotations' })[id]}</button>)}</div>{view}</div>;
 }
