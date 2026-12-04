@@ -55,6 +55,9 @@ function PlanBanner({ userData, go }) {
 
 export default function Dashboard({ userData = {}, data = {}, go = () => {}, canViewReportsAndGst = true }) {
   const [members, setMembers] = useState([]);
+  const [profitStart, setProfitStart] = useState(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01`);
+  const [profitEnd, setProfitEnd] = useState(new Date().toISOString().slice(0, 10));
+  const [alertFilter, setAlertFilter] = useState('expired');
   useEffect(() => {
     if (userData.role !== 'owner' || !userData.storeId) {
       setMembers([]);
@@ -89,14 +92,41 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
       if (idx >= 0 && idx < 7) days[idx].v += amt;
     });
     const now = Date.now();
-    const lowStock = inventory.filter((i) => toNumber(i.qty) <= toNumber(i.minQty || 10));
-    const expiring = inventory.filter((i) => {
-      const e = toMillis(i.expiryDate);
-      return e && e - now < 90 * DAY;
-    });
+    const lowStock = inventory.filter((i) => toNumber(i.qty ?? i.stock) <= toNumber(i.minStock ?? i.minQty ?? 10));
+    const expiryDays = (item) => { const expiry = toMillis(item.expiryDate); return expiry ? Math.ceil((expiry - now) / DAY) : null; };
+    const expired = inventory.filter((item) => expiryDays(item) !== null && expiryDays(item) <= 0);
+    const expiring30 = inventory.filter((item) => expiryDays(item) > 0 && expiryDays(item) <= 30);
+    const expiring60to90 = inventory.filter((item) => expiryDays(item) > 30 && expiryDays(item) <= 90);
+    const expiring = [...expired, ...expiring30, ...expiring60to90];
     const recent = [...bills].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)).slice(0, 6);
-    return { today, month, total, days, lowStock, expiring, recent };
+    return { today, month, total, days, lowStock, expired, expiring30, expiring60to90, expiring, recent };
   }, [bills, inventory]);
+  const profitSummaries = useMemo(() => {
+    const localKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const recordKey = (record) => {
+      const raw = record.invoiceDetails?.date || record.date || record.createdAt;
+      const date = raw?.toDate ? raw.toDate() : raw?.seconds ? new Date(raw.seconds * 1000) : new Date(raw || 0);
+      return Number.isNaN(date.getTime()) ? '' : localKey(date);
+    };
+    const itemById = new Map(inventory.map((item) => [item.id, item]));
+    const summarize = (start, end) => {
+      const rangeBills = bills.filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType) && recordKey(bill) >= start && recordKey(bill) <= end);
+      const rangeExpenses = (data.expenses || []).filter((expense) => recordKey(expense) >= start && recordKey(expense) <= end);
+      const grossSales = rangeBills.reduce((sum, bill) => sum + toNumber(bill.totals?.grandTotal ?? bill.total), 0);
+      const itemProfit = rangeBills.reduce((sum, bill) => sum + (bill.items || bill.lineItems || []).reduce((lineTotal, line) => {
+        const item = itemById.get(line.inventoryId || line.productId || line.id) || {};
+        const qty = toNumber(line.qty ?? line.quantity);
+        const sales = toNumber(line.taxableValue ?? line.amount ?? line.total ?? (qty * toNumber(line.rate ?? line.price ?? line.sellingPrice)));
+        const cost = toNumber(line.purchasePrice ?? line.costPrice ?? line.purchaseRate ?? item.purchasePrice ?? item.costPrice ?? item.purchaseRate);
+        return lineTotal + sales - cost * qty;
+      }, 0), 0);
+      const expensesTotal = rangeExpenses.reduce((sum, expense) => sum + toNumber(expense.amount), 0);
+      return { grossSales, itemProfit, expensesTotal, net: itemProfit - expensesTotal };
+    };
+    const today = localKey(new Date());
+    const monthStart = `${today.slice(0, 7)}-01`;
+    return { today: summarize(today, today), month: summarize(monthStart, today), custom: summarize(profitStart, profitEnd) };
+  }, [bills, data.expenses, inventory, profitEnd, profitStart]);
 
   const workerSummary = (() => {
     const staff = new Map(members
@@ -125,6 +155,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
     }).sort((a, b) => b.billedAmount - a.billedAmount || String(a.email || a.id).localeCompare(String(b.email || b.id)));
   })();
   const max = Math.max(1, ...stats.days.map((d) => d.v));
+  const activeAlerts = alertFilter === 'expired' ? stats.expired : alertFilter === 'expiring30' ? stats.expiring30 : alertFilter === 'expiring60to90' ? stats.expiring60to90 : stats.lowStock;
   const storeName = userData?.settings?.general?.storeName;
 
   return (
@@ -170,6 +201,11 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
         <Stat icon={Users} label="Customers" value={customers.length} tone="bg-fuchsia-500/15 text-fuchsia-300" />
       </div>
 
+      {canViewReportsAndGst && <Card className="p-5">
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-bold text-white">True net profit</h2><p className="mt-1 text-xs text-slate-400">Estimated item margin less recorded expenses</p></div><div className="flex flex-wrap gap-2"><label className="text-xs text-slate-400">From<input aria-label="Profit range start date" type="date" value={profitStart} onChange={(event) => setProfitStart(event.target.value)} className="ml-2 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" /></label><label className="text-xs text-slate-400">To<input aria-label="Profit range end date" type="date" value={profitEnd} onChange={(event) => setProfitEnd(event.target.value)} className="ml-2 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" /></label></div></div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">{[['Today', profitSummaries.today], ['This Month', profitSummaries.month], ['Custom Range', profitSummaries.custom]].map(([label, summary]) => <div key={label} className="rounded-lg border border-slate-700 bg-slate-900/60 p-3"><p className="text-xs font-semibold text-slate-400">{label}</p><p className="mt-1 text-xl font-black text-emerald-300">{formatMoney(summary.net)}</p><p className="mt-1 text-xs leading-relaxed text-slate-500">Sales {formatMoney(summary.grossSales)} · Item profit {formatMoney(summary.itemProfit)} · Expenses {formatMoney(summary.expensesTotal)}</p></div>)}</div>
+      </Card>}
+
       <div className="grid lg:grid-cols-3 gap-4">
         {canViewReportsAndGst && <Card className="p-5 lg:col-span-2">
           <div className="flex items-center justify-between mb-4">
@@ -192,20 +228,12 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
             <h2 className="font-bold text-white">Stock alerts</h2>
             {userData?.role !== 'accountant' && <button onClick={() => go('inventory')} className="text-xs text-brand-sky hover:underline">View stock</button>}
           </div>
+          <div className="mb-3 flex flex-wrap gap-1.5" aria-label="Filter stock alerts">
+            {[["expired", "Expired", stats.expired.length], ["expiring30", "30 days", stats.expiring30.length], ["expiring60to90", "60–90 days", stats.expiring60to90.length], ["lowStock", "Low / Out", stats.lowStock.length]].map(([key, label, count]) => <button key={key} type="button" aria-pressed={alertFilter === key} onClick={() => setAlertFilter(key)} className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${alertFilter === key ? 'border-brand-sky bg-brand-sky/15 text-white' : 'border-slate-700 text-slate-400'}`}>{label} · {count}</button>)}
+          </div>
           <ul className="space-y-2 max-h-48 overflow-y-auto">
-            {stats.expiring.slice(0, 5).map((i) => (
-              <li key={`e-${i.id}`} className="flex items-center justify-between text-sm gap-2">
-                <span className="truncate text-slate-200">{i.name}</span>
-                <Badge tone="danger">Exp {formatDate(i.expiryDate, { month: 'short', year: '2-digit' })}</Badge>
-              </li>
-            ))}
-            {stats.lowStock.slice(0, 5).map((i) => (
-              <li key={`l-${i.id}`} className="flex items-center justify-between text-sm gap-2">
-                <span className="truncate text-slate-200">{i.name}</span>
-                <Badge tone="warning">Qty {i.qty ?? 0}</Badge>
-              </li>
-            ))}
-            {!stats.expiring.length && !stats.lowStock.length && <li className="text-sm text-slate-500">All good. No alerts.</li>}
+            {activeAlerts.slice(0, 8).map((item) => <li key={`${alertFilter}-${item.id}`} className="flex items-center justify-between gap-2 text-sm"><span className="truncate text-slate-200">{item.name}</span>{alertFilter === 'lowStock' ? <Badge tone="warning">Qty {item.qty ?? item.stock ?? 0}</Badge> : <Badge tone={alertFilter === 'expired' ? 'danger' : 'warning'}>{alertFilter === 'expired' ? 'Expired' : `Exp ${formatDate(item.expiryDate, { month: 'short', day: 'numeric' })}`}</Badge>}</li>)}
+            {!activeAlerts.length && <li className="text-sm text-slate-500">No {alertFilter === 'lowStock' ? 'low-stock items' : 'products in this expiry range'}.</li>}
           </ul>
         </Card>
       </div>

@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
 import { storeCollection, storeDocument } from '../lib/storeAccess';
 import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, increment, serverTimestamp } from 'firebase/firestore';
-import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert, ScanLine, Loader2, X } from 'lucide-react';
+import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert, ScanLine, Loader2, X, Printer } from 'lucide-react';
+import BarcodeLabels from './BarcodeLabels';
 import { readableFirebaseError } from '../lib/firebaseError';
 import BarcodeScanner from './BarcodeScanner';
 import ImportPurchaseBill from './ImportPurchaseBill';
@@ -48,6 +49,8 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   const [scanBusy, setScanBusy] = useState(false);
   const [scanError, setScanError] = useState('');
   const [duplicateLabel, setDuplicateLabel] = useState(null);
+  const [showBarcodeLabels, setShowBarcodeLabels] = useState(false);
+  const [selectedOrderIds, setSelectedOrderIds] = useState(() => new Set());
   const labelPickerRef = React.useRef(null);
   
   // Modals & Form States
@@ -58,6 +61,20 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   const retailMode = storeType !== 'pharmacy';
   const itemLabel = retailMode ? 'Product' : 'Medicine';
   const itemLabelPlural = retailMode ? 'products' : 'medicines';
+
+  const selectedLowStockItems = items.filter((item) => selectedOrderIds.has(item.id) && Number(item.qty || 0) <= Number(item.minStock ?? 10));
+  const sendOrderOnWhatsApp = () => {
+    const groups = new Map();
+    selectedLowStockItems.forEach((item) => {
+      const supplier = item.supplierName || item.supplier || item.supplierId || 'Unassigned supplier';
+      const rows = groups.get(supplier) || [];
+      const minimum = Number(item.minStock ?? 10);
+      rows.push(`• ${item.name}: ${Math.max(1, minimum * 2 - Number(item.qty || 0))} ${item.unit || 'units'} (stock ${Number(item.qty || 0)})`);
+      groups.set(supplier, rows);
+    });
+    const message = `Purchase order request\n${Array.from(groups, ([supplier, rows]) => `${supplier}\n${rows.join('\\n')}`).join('\\n\\n')}`;
+    if (message.trim()) window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+  };
 
   const handledInitialBarcode = React.useRef('');
 
@@ -336,6 +353,8 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
               onChange={e => setSearchTerm(e.target.value)}
             />
           </div>
+          <button type="button" onClick={() => setShowBarcodeLabels(true)} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-600 px-3 py-2 text-sm font-bold text-slate-100 hover:bg-white/5"><Printer size={17} /> Barcode labels</button>
+          <button type="button" disabled={!selectedLowStockItems.length} onClick={sendOrderOnWhatsApp} className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white disabled:opacity-40">Send reorder on WhatsApp ({selectedLowStockItems.length})</button>
           <FastProductSearch inventory={items} retailMode={retailMode} canEdit={canDeleteOrAdjust} canQuickStock={canEdit} onEdit={handleEdit} onQuickStock={async (item, amount) => {
             try {
               await updateDoc(storeDocument(user.storeId, 'inventory', item.id), { qty: increment(amount), updatedAt: serverTimestamp() });
@@ -387,11 +406,11 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
               ) : (
                 filteredItems.map((item) => {
                   const expInfo = getExpiryStatus(item.expiryDate);
-                  const isLowStock = Number(item.qty) <= 10;
+                  const isLowStock = Number(item.qty || 0) <= Number(item.minStock ?? 10);
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-700/20 transition-colors">
-                      <td className="p-4 font-black text-white">{item.name}</td>
+                      <td className="p-4 font-black text-white"><div className="flex items-center gap-2">{isLowStock && <input type="checkbox" aria-label={`Select ${item.name} for supplier reorder`} checked={selectedOrderIds.has(item.id)} onChange={(event) => setSelectedOrderIds((previous) => { const next = new Set(previous); event.target.checked ? next.add(item.id) : next.delete(item.id); return next; })} />}<span>{item.name}</span></div></td>
                       <td className="p-4 font-mono text-xs text-slate-400">{item.barcode || '—'}</td>
                       <td className="p-4 font-mono text-xs text-slate-400">{item.sku || '—'}</td>
                       <td className="p-4 font-bold text-slate-300 uppercase">{item.batchNo || 'N/A'}</td>
@@ -579,6 +598,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
           </div>
         </div>
       )}
+      {showBarcodeLabels && <BarcodeLabels items={items} onClose={() => setShowBarcodeLabels(false)} />}
 
     </div>
   );

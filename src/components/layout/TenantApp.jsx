@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw } from 'lucide-react';
+import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen } from 'lucide-react';
 import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../../lib/androidUpdates';
 import { BrandMark, Spinner, cn } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
@@ -23,6 +23,7 @@ const SubscriptionPlans = lazy(() => import('../SubscriptionPlans'));
 const SettingsView = lazy(() => import('../SettingsView'));
 const ReferralCenter = lazy(() => import('../ReferralCenter'));
 const TeamAccess = lazy(() => import('../TeamAccess'));
+const ProOperations = lazy(() => import('../ProOperations'));
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: Home },
@@ -32,6 +33,10 @@ const NAV = [
   { id: 'khata', label: 'Khata / Udhaari', icon: Receipt },
   { id: 'suppliers', label: 'Suppliers', icon: Truck },
   { id: 'purchaseEntry', label: 'Purchase Entry', icon: ShoppingCart },
+  { id: 'quotations', label: 'Quotations', icon: FileText },
+  { id: 'returns', label: 'Returns', icon: Receipt },
+  { id: 'expenses', label: 'Expenses', icon: IndianRupee },
+  { id: 'cashbook', label: 'Daily Cashbook', icon: BookOpen },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'team', label: 'Staff / Team Management', icon: Users },
   { id: 'plans', label: 'Upgrade Plan', icon: Crown },
@@ -73,13 +78,19 @@ function NavList({ path, go, onLogout, role, permissions, updateState, onCheckUp
   );
 }
 
-export default function TenantApp({ user = {}, userData = {}, primaryOwner = false, onSwitchStore = () => {}, path = 'dashboard', setPath = () => {}, navigate = () => {}, showToast = () => {}, onLogout = () => {}, data = {}, showViewToggle = false, siteView = 'mobile', onSwitchSiteView = () => {}, onHideViewToggle = () => {}, onShowViewToggle = () => {} }) {
+export default function TenantApp({ user = {}, userData = {}, primaryOwner = false, activeStoreId = user?.storeId, onSwitchStore = () => {}, path = 'dashboard', setPath = () => {}, navigate = () => {}, showToast = () => {}, onLogout = () => {}, data = {}, showViewToggle = false, siteView = 'mobile', onSwitchSiteView = () => {}, onHideViewToggle = () => {}, onShowViewToggle = () => {} }) {
   const safeData = {
     ...data,
     bills: Array.isArray(data?.bills) ? data.bills : [],
     inventory: Array.isArray(data?.inventory) ? data.inventory : [],
     customers: Array.isArray(data?.customers) ? data.customers : [],
     suppliers: Array.isArray(data?.suppliers) ? data.suppliers : [],
+    expenses: Array.isArray(data?.expenses) ? data.expenses : [],
+    cashbook: Array.isArray(data?.cashbook) ? data.cashbook : [],
+    returns: Array.isArray(data?.returns) ? data.returns : [],
+    quotations: Array.isArray(data?.quotations) ? data.quotations : [],
+  supplierTransactions: Array.isArray(data?.supplierTransactions) ? data.supplierTransactions : [],
+  customerTransactions: Array.isArray(data?.customerTransactions) ? data.customerTransactions : [],
   };
   const [drawer, setDrawer] = useState(false);
   const [wideViewport, setWideViewport] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
@@ -193,6 +204,10 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
       case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
       case 'supplierLedger': return <SupplierLedger user={user} supplier={activeSupplier} onBack={() => go('suppliers')} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
       case 'purchaseEntry': return <PurchaseEntry user={user} storeType={userData?.storeType} preSelectedSupplier={activeSupplier} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canAddOrImportStock === true} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} canManageKhata={role === 'owner' || permissions.canManageKhata === true} />;
+      case 'expenses':
+      case 'cashbook':
+      case 'returns':
+      case 'quotations': return <ProOperations initialSection={path} navigate={go} user={{ ...user, storeId: activeStoreId || user.storeId, role }} data={safeData} showToast={showToast} />;
       case 'reports': return <Reports data={{ ...safeData, medicines: safeData.inventory }} storeId={user?.storeId} userId={user?.uid} role={role} canViewReportsAndGst={role === 'owner' || role === 'accountant' || permissions.canViewReportsAndGst === true} staff={data.members || []} onOpenBill={(bill) => go('billing', bill)} />;
       case 'plans': return <SubscriptionPlans user={user} userData={userData} showToast={showToast} navigate={(v, p) => (v === 'public' ? navigate(v, p) : go(p === 'pos' ? 'billing' : p || 'dashboard'))} />;
       case 'referrals': return <ReferralCenter user={user} userData={userData} showToast={showToast} />;
