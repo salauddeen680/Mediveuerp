@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY_MS, entitlementExtensionStart, hasActiveEntitlement, paymentRecoveryEnd, trialEndForAccount } from './entitlement.js';
+import { DAY_MS, entitlementExtensionStart, hasActiveEntitlement, paymentRecoveryEnd, resolveStoreEntitlement, trialEndForAccount } from './entitlement.js';
+
+test('primary plan fallback is used only when no server entitlement exists', () => {
+  const now = 1700000000000;
+  const primary = { ownerUid: 'owner', status: 'Active', planType: 'trial', createdAt: { toMillis: () => now - DAY_MS } };
+  assert.equal(hasActiveEntitlement(resolveStoreEntitlement(null, primary, null, 'owner', now), now), true);
+  assert.equal(hasActiveEntitlement(resolveStoreEntitlement(null, { ...primary, createdAt: { toMillis: () => now - 8 * DAY_MS } }, null, 'owner', now), now), false);
+  const invalid = { ownerUid: 'owner', source: 'payment', status: 'inactive', expiresAt: now + DAY_MS };
+  assert.equal(resolveStoreEntitlement(invalid, primary, null, 'owner', now), invalid);
+  assert.equal(resolveStoreEntitlement(null, { status: 'Suspended' }, null, 'owner', now), null);
+});
 
 const now = Date.UTC(2026, 0, 1);
 const valid = (source, expiresAt = now + DAY_MS) => ({ source, expiresAt, status: 'active' });

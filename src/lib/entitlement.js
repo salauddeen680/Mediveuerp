@@ -16,6 +16,20 @@ export function hasActiveEntitlement(entitlement, now = Date.now()) {
   return entitlementMillis(entitlement.expiresAt) > now;
 }
 
+export function resolveStoreEntitlement(entitlement, store, owner, ownerUid, now = Date.now()) {
+  if (entitlement) return entitlement;
+  for (const data of [store, owner]) {
+    if (!data || ['Suspended', 'Expired'].includes(data.status)) continue;
+    const startedAt = entitlementMillis(data.createdAt);
+    const trialEnd = (data.planType === 'trial' || data.plan === '7 Days Free Trial') && typeof data.createdAt?.toMillis === 'function' && startedAt ? startedAt + 7 * DAY_MS : 0;
+    const expiresAt = Math.max(trialEnd, entitlementMillis(data.expiryDate), entitlementMillis(data.subscriptionEndsAt));
+    if (data.lifetime === true || expiresAt > now) {
+      return { ownerUid, status: 'active', source: data.lifetime === true ? 'admin' : 'trial', lifetime: data.lifetime === true, plan: data.planName || data.plan || 'Active plan', startedAt, expiresAt };
+    }
+  }
+  return null;
+}
+
 export function trialEndForAccount(creationTime, now = Date.now()) {
   const startedAt = Date.parse(creationTime);
   return Number.isFinite(startedAt) && startedAt <= now && startedAt + 7 * DAY_MS > now ? startedAt + 7 * DAY_MS : 0;
