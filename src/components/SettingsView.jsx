@@ -9,6 +9,8 @@ import { Button, Card, Field, PageHeader } from './ui';
 import { TEMPLATES } from './invoice-templates';
 import { storeCollection, storeDocument } from '../lib/storeAccess';
 import { readableFirebaseError } from '../lib/firebaseError';
+import { persistentStore } from '../lib/sessionStore';
+import { CINEMATIC_LOGIN_KEY, isCinematicLoginEnabled } from '../lib/loginSplash';
 
 const GENERAL_FIELDS = [
   ['storeName', 'Store Name', 'sm:col-span-2'],
@@ -27,7 +29,8 @@ const BANK_FIELDS = [
   ['upiId', 'UPI ID (VPA, e.g. shop@upi)'], ['upiPayeeName', 'UPI Payee Name (optional)'],
 ];
 
-export default function SettingsView({ user, userData, data, showToast, navigate }) {
+export default function SettingsView({ user, userData, data, showToast, navigate, previewLoginAnimation }) {
+  const [cinematicLogin, setCinematicLogin] = useState(() => isCinematicLoginEnabled(persistentStore));
   const s = userData?.settings || {};
   const [general, setGeneral] = useState(() => ({ ...Object.fromEntries(GENERAL_FIELDS.map(([k]) => [k, ''])), ...Object.fromEntries(BANK_FIELDS.map(([k]) => [k, ''])), terms: '', storeType: userData?.storeType || 'pharmacy', storeName: userData?.name || '', ...(s.general || {}) }));
   const [invoice, setInvoice] = useState(() => ({ prefix: 'INV', defaultTemplate: userData?.storeType === 'retail' ? 'classic' : 'pharma', printFormat: 'a4', allowedTemplates: TEMPLATES.map((template) => template.id), ...(s.invoice || {}) }));
@@ -175,6 +178,14 @@ export default function SettingsView({ user, userData, data, showToast, navigate
   return (
     <form onSubmit={save} className="max-w-4xl mx-auto space-y-5">
       <PageHeader title="Settings" subtitle="Store profile, invoice defaults and backup" actions={<Button type="submit"><Save size={16} /> Save</Button>} />
+
+      <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div><h2 className="font-bold text-white">Cinematic Login Animation</h2><p className="mt-1 text-sm text-slate-400">Play a short vault reveal after signing in. This preference stays on this device.</p></div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" role="switch" aria-checked={cinematicLogin} onClick={() => { const enabled = !cinematicLogin; setCinematicLogin(enabled); persistentStore.setItem(CINEMATIC_LOGIN_KEY, enabled ? 'on' : 'off'); }} className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-3 text-sm font-semibold ${cinematicLogin ? 'border-brand-green/40 bg-brand-green/10 text-brand-green' : 'border-white/15 bg-white/5 text-slate-300'}`}><span className={`size-2 rounded-full ${cinematicLogin ? 'bg-brand-green' : 'bg-slate-500'}`} />{cinematicLogin ? 'ON' : 'OFF'}</button>
+          <Button type="button" variant="secondary" onClick={previewLoginAnimation}>Preview Login Animation</Button>
+        </div>
+      </Card>
 
       <Card className="p-5">
         <h2 className="font-bold text-white mb-4">Store profile</h2>
