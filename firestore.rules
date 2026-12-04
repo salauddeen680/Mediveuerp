@@ -555,7 +555,7 @@ service cloud.firestore {
               && (collectionName != 'billEvents' || hasRole(storeId, ['manager', 'accountant', 'worker']))
               && (!isKhataCollection() || hasRole(storeId, ['accountant']) || hasPermission(storeId, 'canManageKhata', false))
               && (collectionName != 'suppliers' || hasRole(storeId, ['accountant']) || hasPermission(storeId, 'canManageKhata', false) || hasPermission(storeId, 'canAddOrImportStock', false))
-              && (collectionName != 'purchases' || collectionName != 'purchase_returns' || hasPermission(storeId, 'canAddOrImportStock', false))
+              && (!(collectionName in ['purchases', 'purchase_returns']) || hasPermission(storeId, 'canAddOrImportStock', false))
               && (collectionName != 'payments' || isOwnerOrManager(storeId))
               && (!(collectionName in ['branches', 'stock_transfers', 'shifts', 'attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders']) || hasRole(storeId, ['owner', 'manager', 'accountant'])))
           );

@@ -11,6 +11,8 @@ import { setupStoreForUser } from './lib/storeSetup';
 import { describeSetupError } from './lib/setupError';
 import { readableFirebaseError } from './lib/firebaseError';
 import { persistentStore, sessionStore } from './lib/sessionStore';
+import { consumeFreshLogin, isCinematicLoginEnabled, shouldShowLoginSplash } from './lib/loginSplash';
+import PremiumLoginSplash from './components/PremiumLoginSplash';
 import { isPlanBlocked } from './lib/plan';
 import { resolveStoreEntitlement } from './lib/entitlement';
 import { permissionsFor } from './lib/permissions';
@@ -72,6 +74,9 @@ function AuthenticatedApp() {
   const [path, setPath] = useState('home');
   const [toast, setToast] = useState(null);
   const [siteView, setSiteView] = useState(() => Capacitor.isNativePlatform() && sessionStore.getItem('mediveu-site-view') === 'desktop' ? 'desktop' : 'mobile');
+  const [showLoginSplash, setShowLoginSplash] = useState(false);
+  const [loginSplashElapsed, setLoginSplashElapsed] = useState(false);
+  const finishLoginSplash = useCallback(() => setLoginSplashElapsed(true), []);
   const [showViewToggle, setShowViewToggle] = useState(() => {
     const preference = persistentStore.getItem('mediveu-view-toggle');
     if (preference !== null) return preference !== 'hidden';
@@ -138,6 +143,12 @@ function AuthenticatedApp() {
   }, [siteView]);
 
   useEffect(() => {
+    const preview = () => { setLoginSplashElapsed(false); setShowLoginSplash(true); };
+    window.addEventListener('mediveu:preview-login-splash', preview);
+    return () => window.removeEventListener('mediveu:preview-login-splash', preview);
+  }, []);
+
+  useEffect(() => {
     const onPop = () => setView(isAdminRoute() ? 'admin' : (auth.currentUser ? 'tenant' : 'public'));
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -146,6 +157,13 @@ function AuthenticatedApp() {
   useEffect(() => onAuthStateChanged(auth, (u) => {
     const nextUid = u?.uid || null;
     if (lastAuthUidRef.current !== nextUid) {
+      setLoginSplashElapsed(false);
+      if (nextUid) {
+        const freshLogin = consumeFreshLogin(sessionStore);
+        setShowLoginSplash(shouldShowLoginSplash({ freshLogin, enabled: isCinematicLoginEnabled(persistentStore) }));
+      } else {
+        setShowLoginSplash(false);
+      }
       clearStoreSelectionCache();
       setUserDoc(null);
       setStoreData(null);
@@ -329,6 +347,10 @@ function AuthenticatedApp() {
 
   const effectiveEntitlement = useMemo(() => resolveStoreEntitlement(entitlement, primaryStore, primaryStore?.ownerUid === user?.uid ? userDoc : null, primaryStore?.ownerUid, accessClock), [entitlement, primaryStore, userDoc, user?.uid, accessClock]);
   const accessAllowed = Boolean(accessClock && storeData?.ownerUid && primaryStore?.ownerUid === storeData.ownerUid && effectiveEntitlement?.ownerUid === storeData.ownerUid && membership && !accessBlocked && primaryStore.status !== 'Suspended' && !isPlanBlocked({ status: storeData.status, entitlement: effectiveEntitlement }));
+  const tenantWorkspaceReady = Boolean(view === 'tenant' && user && (storeSetupError || accessBlocked || (userDoc && membership && storeData && primaryStore && entitlement !== undefined)));
+  useEffect(() => {
+    if (showLoginSplash && loginSplashElapsed && tenantWorkspaceReady) setShowLoginSplash(false);
+  }, [showLoginSplash, loginSplashElapsed, tenantWorkspaceReady]);
   useEffect(() => {
     const storeId = selectedStoreId;
     if (!user || view !== 'tenant' || !storeId || !accessAllowed) {
@@ -571,6 +593,7 @@ function AuthenticatedApp() {
   return (
     <>
       <Suspense fallback={<FullScreenLoader />}>{content}</Suspense>
+      {showLoginSplash && view === 'tenant' && user && <PremiumLoginSplash onComplete={finishLoginSplash} onSkip={finishLoginSplash} />}
       {Capacitor.isNativePlatform() && showViewToggle && view !== 'tenant' && (
         <div className={`view-mode-toggle no-print ${view === 'public' ? 'view-mode-toggle-public' : ''}`}>
           <button className="view-mode-toggle-action" type="button" onClick={switchSiteView}

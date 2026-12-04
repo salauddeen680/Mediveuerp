@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen, ClipboardCheck, Wallet, Store } from 'lucide-react';
+import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen, ClipboardCheck, Wallet, Store, Search, Plus } from 'lucide-react';
 import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../../lib/androidUpdates';
 import { BrandMark, Spinner, cn } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
@@ -9,6 +9,7 @@ import { db } from '../../firebase';
 import { canAccessView, canEditInventory, canManageBills, canManageStore, ROLE_LABELS } from '../../lib/storeAccess';
 import LegalDocuments from '../LegalDocuments';
 import StoreSwitcher from './StoreSwitcher';
+import GlobalQuickSearch from '../GlobalQuickSearch';
 
 const Dashboard = lazy(() => import('../Dashboard'));
 const BillingPOS = lazy(() => import('../billing/BillingPOS'));
@@ -109,6 +110,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
   const nativeApp = Capacitor.isNativePlatform();
   const nativeAndroid = nativeApp && Capacitor.getPlatform() === 'android';
   const [updateState, setUpdateState] = useState(getAndroidUpdateState());
+  const previewLoginAnimation = () => window.dispatchEvent(new CustomEvent('mediveu:preview-login-splash'));
   useEffect(() => nativeAndroid ? subscribeAndroidUpdates(setUpdateState) : undefined, [nativeAndroid]);
   const onCheckUpdate = async () => {
     if (!nativeAndroid) return;
@@ -223,7 +225,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
       case 'plans': return <SubscriptionPlans user={user} userData={userData} showToast={showToast} navigate={(v, p) => (v === 'public' ? navigate(v, p) : go(p === 'pos' ? 'billing' : p || 'dashboard'))} />;
       case 'referrals': return <ReferralCenter user={user} userData={userData} showToast={showToast} />;
       case 'team': return <TeamAccess user={user} showToast={showToast} />;
-      case 'settings': return <SettingsView user={user} userData={userData} data={safeData} showToast={showToast} navigate={go} />;
+      case 'settings': return <SettingsView user={user} userData={userData} data={safeData} showToast={showToast} navigate={go} previewLoginAnimation={previewLoginAnimation} />;
       case 'privacy': return <LegalDocuments type="privacy" embedded onBack={(next) => go(next || 'settings')} />;
       case 'terms': return <LegalDocuments type="terms" embedded onBack={(next) => go(next || 'settings')} />;
       default: return <Dashboard userData={userData} data={safeData} go={go} canViewReportsAndGst={role === 'owner' || role === 'accountant' || permissions.canViewReportsAndGst === true} />;
@@ -286,9 +288,10 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
                 <button className="view-mode-toggle-dismiss" type="button" onClick={onHideViewToggle} aria-label="Hide view toggle" title="Hide view toggle"><X size={15} aria-hidden="true" /></button>
               </div>
             )}
-            <span className={cn('hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border',
-              online ? 'text-brand-green border-brand-green/30 bg-brand-green/10' : 'text-amber-300 border-amber-400/30 bg-amber-400/10')}>
-              {online ? <Wifi size={13} /> : <WifiOff size={13} />} {online ? 'Online' : 'Offline'}
+            <GlobalQuickSearch data={safeData} go={go} />
+            <span className={cn('inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-full border sm:gap-1.5 sm:px-2.5 sm:text-xs',
+              online ? 'text-brand-green border-brand-green/30 bg-brand-green/10' : 'text-amber-300 border-amber-400/30 bg-amber-400/10')} role="status" aria-live="polite" aria-label={online ? 'Online and synced' : 'Offline mode; changes sync when online'}>
+              {online ? <Wifi size={13} /> : <WifiOff size={13} />} {online ? <><span className="hidden sm:inline">Online · Synced</span><span className="sm:hidden">Synced</span></> : 'Offline Mode'}
             </span>
             <span className="hidden sm:inline-flex rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-slate-300">{ROLE_LABELS[role] || ROLE_LABELS.worker}</span>
             {role === 'owner' && <button onClick={() => go('plans')} className={cn('max-w-[5.25rem] truncate whitespace-nowrap text-xs font-semibold px-2 py-1 rounded-full border sm:max-w-none sm:px-2.5',
@@ -309,10 +312,11 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
             <button type="button" aria-label="Dismiss announcement" onClick={() => setDismissedBroadcast(broadcast.updatedAt?.toMillis?.() || 'dismissed')} className="absolute right-3 top-3 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"><X size={16}/></button>
           </section>
         )}
-        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 md:p-6 pb-6">
+        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-24 md:p-6 md:pb-6">
           <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>
         </main>
       </div>
+      {path === 'dashboard' && role !== 'accountant' && permissions.canCreateBill !== false && <button type="button" onClick={() => go('billing')} className="counter-quick-bill sm:hidden"><Plus size={17} aria-hidden="true" /> New Bill</button>}
 
     </div>
   );

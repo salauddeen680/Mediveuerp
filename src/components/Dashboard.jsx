@@ -7,6 +7,7 @@ import { Card, Button, Badge, cn } from './ui';
 import { formatMoney, formatDate, toMillis, toNumber } from '../lib/format';
 import { useSubscriptionTimer } from '../lib/plan';
 import { staffDisplayName, isFirebaseUid } from '../lib/staffIdentity';
+import DailyClosingReport from './DailyClosingReport';
 
 const DAY = 86400000;
 
@@ -215,7 +216,10 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
           <p className="text-sm text-slate-400">Welcome back</p>
           <h1 className="text-2xl md:text-3xl font-extrabold text-white text-balance">{storeName || 'Your Store'}</h1>
         </div>
-        <Button onClick={() => go('billing')}>{userData?.role === 'accountant' || userData?.permissions?.canCreateBill === false ? <><FileText size={16} /> View billing</> : <><Plus size={16} /> New Bill</>}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {['owner', 'manager', 'accountant'].includes(userData?.role) && <DailyClosingReport activeStoreId={userData?.storeId} storeName={storeName || userData?.name} data={data} />}
+          <Button onClick={() => go('billing')}>{userData?.role === 'accountant' || userData?.permissions?.canCreateBill === false ? <><FileText size={16} /> View billing</> : <><Plus size={16} /> New Bill</>}</Button>
+        </div>
       </div>
 
       {userData?.role === 'owner' && <PlanBanner userData={userData} go={go} />}
