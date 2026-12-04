@@ -8,6 +8,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { canAccessView, canEditInventory, canManageBills, canManageStore, ROLE_LABELS } from '../../lib/storeAccess';
 import LegalDocuments from '../LegalDocuments';
+import StoreSwitcher from './StoreSwitcher';
 
 const Dashboard = lazy(() => import('../Dashboard'));
 const BillingPOS = lazy(() => import('../billing/BillingPOS'));
@@ -72,7 +73,7 @@ function NavList({ path, go, onLogout, role, permissions, updateState, onCheckUp
   );
 }
 
-export default function TenantApp({ user = {}, userData = {}, path = 'dashboard', setPath = () => {}, navigate = () => {}, showToast = () => {}, onLogout = () => {}, data = {}, showViewToggle = false, siteView = 'mobile', onSwitchSiteView = () => {}, onHideViewToggle = () => {}, onShowViewToggle = () => {} }) {
+export default function TenantApp({ user = {}, userData = {}, primaryOwner = false, onSwitchStore = () => {}, path = 'dashboard', setPath = () => {}, navigate = () => {}, showToast = () => {}, onLogout = () => {}, data = {}, showViewToggle = false, siteView = 'mobile', onSwitchSiteView = () => {}, onHideViewToggle = () => {}, onShowViewToggle = () => {} }) {
   const safeData = {
     ...data,
     bills: Array.isArray(data?.bills) ? data.bills : [],
@@ -142,7 +143,7 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
     document.getElementById('main-scroll')?.scrollTo(0, 0);
   };
 
-  const storeName = userData?.settings?.general?.storeName || 'My Store';
+  const storeName = userData?.settings?.general?.storeName || userData?.name || 'My Store';
 
   useEffect(() => {
     const onHardwareBack = (event) => {
@@ -247,7 +248,8 @@ export default function TenantApp({ user = {}, userData = {}, path = 'dashboard'
               <div className="text-xs text-slate-500 truncate">{storeName}</div>
             </div>
           </div>
-          <div className="ml-auto flex shrink-0 items-center justify-end gap-2">
+          <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
+            {primaryOwner ? <StoreSwitcher user={user} activeStoreId={user.storeId} onSwitchStore={onSwitchStore} showToast={showToast} /> : <span className="max-w-32 truncate text-sm text-slate-300" title={storeName}>{storeName}</span>}
             {nativeApp && showViewToggle && (
               <div className="view-mode-toggle view-mode-toggle-tenant no-print">
                 <button className="view-mode-toggle-action" type="button" onClick={onSwitchSiteView}

@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { Eye, Monitor, Smartphone, X } from 'lucide-react';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { StatusBar } from '@capacitor/status-bar';
@@ -12,6 +12,7 @@ import { describeSetupError } from './lib/setupError';
 import { readableFirebaseError } from './lib/firebaseError';
 import { persistentStore, sessionStore } from './lib/sessionStore';
 import { isPlanBlocked } from './lib/plan';
+import { resolveStoreEntitlement } from './lib/entitlement';
 import { permissionsFor } from './lib/permissions';
 import { apiUrl, parseApiResponse } from './lib/api';
 import { Toast, Spinner, BrandMark } from './components/ui';
@@ -80,6 +81,8 @@ function AuthenticatedApp() {
 
   const [userDoc, setUserDoc] = useState(null);
   const [storeData, setStoreData] = useState(null);
+  const [primaryStore, setPrimaryStore] = useState(null);
+  const [selectedStoreId, setSelectedStoreId] = useState(null);
   const [entitlement, setEntitlement] = useState(undefined);
   const [accessClock, setAccessClock] = useState(() => Date.now());
   const [membership, setMembership] = useState(null);
@@ -139,6 +142,8 @@ function AuthenticatedApp() {
       clearStoreSelectionCache();
       setUserDoc(null);
       setStoreData(null);
+      setPrimaryStore(null);
+      setSelectedStoreId(null);
       setEntitlement(undefined);
       setMembership(null);
       setAccessBlocked('');
@@ -185,6 +190,11 @@ function AuthenticatedApp() {
 
     const bootstrap = async () => {
       setMembership(null);
+      setStoreData(null);
+      setPrimaryStore(null);
+      setEntitlement(undefined);
+      setSelectedStoreId(null);
+      setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]);
       setAccessBlocked('');
       setStoreSetupError(null);
       setSetupRunning(true);
@@ -267,7 +277,17 @@ function AuthenticatedApp() {
         }
         sessionStore.removeItem('mediveu-registration');
         setStoreSetupError(null);
-        const storeId = context.storeId;
+        const profileSnapshot = await getDoc(doc(db, 'users', user.uid));
+        const profile = profileSnapshot.exists() ? profileSnapshot.data() : {};
+        const isPrimaryOwner = context.role === 'owner' && context.storeId === user.uid;
+        const storeId = isPrimaryOwner ? (profile.activeStoreId || context.storeId) : context.storeId;
+        const selectedSnapshot = await getDoc(doc(db, 'stores', storeId));
+        if (!selectedSnapshot.exists() || (isPrimaryOwner && (selectedSnapshot.get('ownerUid') !== user.uid || (storeId !== user.uid && selectedSnapshot.get('parentStoreId') !== user.uid)))) {
+          throw Object.assign(new Error('The selected store could not be verified.'), { code: 'permission-denied' });
+        }
+        if (!active) return;
+        setSelectedStoreId(storeId);
+        const entitlementStoreId = isPrimaryOwner ? user.uid : context.storeId;
 
         unsubs.push(onSnapshot(doc(db, 'users', user.uid), (snapshot) => setUserDoc(snapshot.exists() ? snapshot.data() : {}), onErr('account')));
         unsubs.push(onSnapshot(storeDocument(storeId, 'members', user.uid), (snapshot) => {
@@ -284,7 +304,8 @@ function AuthenticatedApp() {
           if (active) { setMembership(null); setStoreSetupError(accessError(error)); }
         }));
         unsubs.push(onSnapshot(doc(db, 'stores', storeId), (snapshot) => setStoreData(snapshot.exists() ? snapshot.data() : null), onErr('store')));
-        unsubs.push(onSnapshot(doc(db, 'storeEntitlements', storeId), (snapshot) => setEntitlement(snapshot.exists() ? snapshot.data() : null), onErr('plan verification')));
+        unsubs.push(onSnapshot(doc(db, 'stores', entitlementStoreId), (snapshot) => setPrimaryStore(snapshot.exists() ? snapshot.data() : null), onErr('primary store')));
+        unsubs.push(onSnapshot(doc(db, 'storeEntitlements', entitlementStoreId), (snapshot) => setEntitlement(snapshot.exists() ? snapshot.data() : null), onErr('plan verification')));
       } catch (error) {
         const described = describeSetupError(error);
         console.error('Store setup failed', { code: described.code, details: error?.details, message: error?.message });
@@ -298,9 +319,10 @@ function AuthenticatedApp() {
     return () => { active = false; unsubs.forEach((unsubscribe) => unsubscribe()); };
   }, [user, view, bootstrapAttempt]);
 
-  const accessAllowed = Boolean(accessClock && storeData?.ownerUid && entitlement?.ownerUid === storeData.ownerUid && membership && !accessBlocked && !isPlanBlocked({ status: storeData.status, entitlement }));
+  const effectiveEntitlement = useMemo(() => resolveStoreEntitlement(entitlement, primaryStore, primaryStore?.ownerUid === user?.uid ? userDoc : null, primaryStore?.ownerUid, accessClock), [entitlement, primaryStore, userDoc, user?.uid, accessClock]);
+  const accessAllowed = Boolean(accessClock && storeData?.ownerUid && primaryStore?.ownerUid === storeData.ownerUid && effectiveEntitlement?.ownerUid === storeData.ownerUid && membership && !accessBlocked && primaryStore.status !== 'Suspended' && !isPlanBlocked({ status: storeData.status, entitlement: effectiveEntitlement }));
   useEffect(() => {
-    const storeId = userDoc?.storeId;
+    const storeId = selectedStoreId;
     if (!user || view !== 'tenant' || !storeId || !accessAllowed) {
       setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]);
       return undefined;
@@ -321,7 +343,7 @@ function AuthenticatedApp() {
       unsubscribers.push(onSnapshot(storeCollection(storeId, 'customers'), (snapshot) => setCustomers(docsOf(snapshot)), onError('customers')));
     }
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [user?.uid, view, userDoc?.storeId, membership, accessAllowed]);
+  }, [user?.uid, view, selectedStoreId, membership, accessAllowed]);
 
   const navigate = useCallback((nextView, nextPath) => {
     const v = nextView === 'app' ? 'tenant' : nextView;
@@ -404,12 +426,12 @@ function AuthenticatedApp() {
 
   useEffect(() => {
     const canReadSuppliers = !!membership && (membership.role === 'owner' || membership.role === 'accountant' || permissionsFor(membership).canManageKhata || permissionsFor(membership).canAddOrImportStock);
-    if (!user || view !== 'tenant' || !userDoc?.storeId || !membership || !canReadSuppliers || !accessAllowed) {
+    if (!user || view !== 'tenant' || !selectedStoreId || !membership || !canReadSuppliers || !accessAllowed) {
       setSuppliers([]);
       return undefined;
     }
     return onSnapshot(
-      storeCollection(userDoc.storeId, 'suppliers'),
+      storeCollection(selectedStoreId, 'suppliers'),
       (snapshot) => setSuppliers(docsOf(snapshot)),
       (error) => {
         console.error('Listener suppliers failed', error);
@@ -417,7 +439,7 @@ function AuthenticatedApp() {
         setStoreSetupError({ ...described, title: 'Could not load suppliers', retryable: true });
       },
     );
-  }, [user?.uid, view, userDoc?.storeId, membership?.role, membership?.permissions, accessAllowed]);
+  }, [user?.uid, view, selectedStoreId, membership?.role, membership?.permissions, accessAllowed]);
 
   const userData = useMemo(() => {
     const subscription = storeData?.subscription || userDoc?.subscription || {};
@@ -425,10 +447,10 @@ function AuthenticatedApp() {
     return {
       ...(userDoc || {}),
       ...(storeData || {}),
-      storeId: userDoc?.storeId || storeData?.storeId || null,
+      storeId: selectedStoreId,
       storeType: storeData?.businessType || storeData?.storeType || 'pharmacy',
       role: membership?.role || userDoc?.role || 'worker',
-      entitlement,
+      entitlement: effectiveEntitlement,
       permissions: membership?.permissions || {},
       email: userDoc?.email || user?.email || '',
       plan: storeData?.plan || subscription?.plan || userDoc?.plan || '7 Days Free Trial',
@@ -439,7 +461,20 @@ function AuthenticatedApp() {
       createdAt: storeData?.createdAt || userDoc?.createdAt || createdFallback,
       settings: settings || {},
     };
-  }, [userDoc, storeData, membership, settings, user, entitlement]);
+  }, [userDoc, storeData, selectedStoreId, membership, settings, user, effectiveEntitlement]);
+
+  const switchStore = async (storeId) => {
+    if (!user || storeId === selectedStoreId) return;
+    const selected = await getDoc(doc(db, 'stores', storeId));
+    if (!selected.exists() || selected.get('ownerUid') !== user.uid || (storeId !== user.uid && selected.get('parentStoreId') !== user.uid)) {
+      throw new Error('This shop could not be verified.');
+    }
+    await updateDoc(doc(db, 'users', user.uid), { activeStoreId: storeId, updatedAt: serverTimestamp() });
+    setMembership(null);
+    setStoreData(null);
+    setPath('dashboard');
+    setBootstrapAttempt((attempt) => attempt + 1);
+  };
 
   const switchSiteView = () => setSiteView((current) => current === 'mobile' ? 'desktop' : 'mobile');
   const ViewIcon = siteView === 'mobile' ? Monitor : Smartphone;
@@ -472,7 +507,7 @@ function AuthenticatedApp() {
       : isSuperAdmin
         ? <AdminPanel navigate={navigate} showToast={showToast} />
         : <AdminLogin navigate={navigate} />;
-  } else if (!authReady || (user && view === 'tenant' && (!userDoc || !membership || !storeData || entitlement === undefined) && !storeSetupError)) {
+  } else if (!authReady || (user && view === 'tenant' && (!userDoc || !membership || !storeData || !primaryStore || entitlement === undefined) && !storeSetupError)) {
     content = <FullScreenLoader />;
   } else if (view === 'tenant' && user && accessBlocked === 'disabled') {
     content = <main className="min-h-dvh grid place-items-center bg-ink-950 p-6"><section role="alert" className="max-w-lg rounded-2xl border border-amber-400/30 bg-amber-950/20 p-8 text-center"><h1 className="text-xl font-bold text-white">Access disabled by store owner</h1><p className="mt-2 text-sm text-slate-300">Your store access has been turned off. Contact the store owner for help.</p><button type="button" onClick={handleLogout} className="mt-5 rounded-lg bg-white/10 px-4 py-2 text-sm font-semibold text-white hover:bg-white/15">Sign out</button></section></main>;
@@ -491,6 +526,9 @@ function AuthenticatedApp() {
   } else if (view === 'tenant' && user) {
     content = (
       <TenantApp
+        key={userData.storeId}
+        onSwitchStore={switchStore}
+        primaryOwner={userDoc?.storeId === user.uid && membership?.role === 'owner'}
         user={{ ...user, storeId: userData.storeId, role: userData.role, permissions: userData.permissions }}
         userData={userData}
         path={path}

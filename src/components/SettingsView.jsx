@@ -27,7 +27,7 @@ const BANK_FIELDS = [
 
 export default function SettingsView({ user, userData, data, showToast, navigate }) {
   const s = userData?.settings || {};
-  const [general, setGeneral] = useState(() => ({ ...Object.fromEntries(GENERAL_FIELDS.map(([k]) => [k, ''])), ...Object.fromEntries(BANK_FIELDS.map(([k]) => [k, ''])), terms: '', storeType: userData?.storeType || 'pharmacy', ...(s.general || {}) }));
+  const [general, setGeneral] = useState(() => ({ ...Object.fromEntries(GENERAL_FIELDS.map(([k]) => [k, ''])), ...Object.fromEntries(BANK_FIELDS.map(([k]) => [k, ''])), terms: '', storeType: userData?.storeType || 'pharmacy', storeName: userData?.name || '', ...(s.general || {}) }));
   const [invoice, setInvoice] = useState(() => ({ prefix: 'INV', defaultTemplate: userData?.storeType === 'retail' ? 'classic' : 'pharma', allowedTemplates: TEMPLATES.map((template) => template.id), ...(s.invoice || {}) }));
   const allowedTemplates = Array.isArray(invoice.allowedTemplates) ? invoice.allowedTemplates : TEMPLATES.map((template) => template.id);
   const toggleTemplate = (templateId) => setInvoice((current) => {
@@ -49,6 +49,9 @@ export default function SettingsView({ user, userData, data, showToast, navigate
       const batch = writeBatch(db);
       const storeType = general.storeType || 'pharmacy';
       batch.set(doc(db, 'stores', user.storeId), { name: general.storeName.trim(), storeType, businessType: storeType, updatedAt: new Date() }, { merge: true });
+      if (userData?.parentStoreId === user.uid && user.role === 'owner') {
+        batch.update(doc(db, 'stores', user.uid, 'branches', user.storeId), { name: general.storeName.trim(), storeType });
+      }
       batch.set(storeDocument(user.storeId, 'settings', 'general'), { ...general, storeType, businessType: storeType }, { merge: true });
       batch.set(storeDocument(user.storeId, 'settings', 'invoice'), invoice, { merge: true });
       await batch.commit();
