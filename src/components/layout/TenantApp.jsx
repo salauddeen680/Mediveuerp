@@ -26,6 +26,7 @@ const ReferralCenter = lazy(() => import('../ReferralCenter'));
 const TeamAccess = lazy(() => import('../TeamAccess'));
 const ProOperations = lazy(() => import('../ProOperations'));
 const PhaseThree = lazy(() => import('../PhaseThree'));
+const OfflineQueueStatus = lazy(() => import('./OfflineQueueStatus'));
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: Home },
@@ -293,6 +294,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
               online ? 'text-brand-green border-brand-green/30 bg-brand-green/10' : 'text-amber-300 border-amber-400/30 bg-amber-400/10')} role="status" aria-live="polite" aria-label={online ? 'Online and synced' : 'Offline mode; changes sync when online'}>
               {online ? <Wifi size={13} /> : <WifiOff size={13} />} {online ? <><span className="hidden sm:inline">Online · Synced</span><span className="sm:hidden">Synced</span></> : 'Offline Mode'}
             </span>
+            <Suspense fallback={null}><OfflineQueueStatus storeId={activeStoreId || user.storeId} /></Suspense>
             <span className="hidden sm:inline-flex rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-slate-300">{ROLE_LABELS[role] || ROLE_LABELS.worker}</span>
             {role === 'owner' && <button onClick={() => go('plans')} className={cn('max-w-[5.25rem] truncate whitespace-nowrap text-xs font-semibold px-2 py-1 rounded-full border sm:max-w-none sm:px-2.5',
               isUrgent || timeLeft.isExpired ? 'text-red-300 border-red-500/40 bg-red-500/10' : 'text-slate-300 border-white/10 bg-white/[0.04]')}>

@@ -62,3 +62,7 @@ test('audit identifies line and status changes', () =>
     'Line items',
     'Status',
   ]));
+test('loose tablet sales deduct a fractional strip from inventory', () => {
+  const changes = stockChanges(null, { status: 'final', items: [{ inventoryId: 'medicine', qty: 3, packType: 'Loose Tablets', packSize: 10 }] }, [{ id: 'medicine', qty: 10 }]);
+  assert.deepEqual(changes, [['medicine', -0.3]]);
+});

@@ -36,6 +36,7 @@ export default function SettingsView({ user, userData, data, showToast, navigate
   const [invoice, setInvoice] = useState(() => ({ prefix: 'INV', defaultTemplate: userData?.storeType === 'retail' ? 'classic' : 'pharma', printFormat: 'a4', allowedTemplates: TEMPLATES.map((template) => template.id), ...(s.invoice || {}) }));
   const [onlineStore, setOnlineStore] = useState(() => ({ enabled: false, deliveryFee: 0, minOrderAmount: 0, ...(s.onlineStore || {}) }));
   const [loyalty, setLoyalty] = useState(() => ({ pointsPerHundred: 1, rupeesPerPoint: 1, ...(s.loyalty || {}) }));
+  const [printerStatus, setPrinterStatus] = useState('Not paired');
   const signatureCanvas = useRef(null);
   const signatureDrawing = useRef(false);
   const allowedTemplates = Array.isArray(invoice.allowedTemplates) ? invoice.allowedTemplates : TEMPLATES.map((template) => template.id);
@@ -81,6 +82,23 @@ export default function SettingsView({ user, userData, data, showToast, navigate
   const toggleCatalogItem = async (item, visible) => {
     try { await updateDoc(storeDocument(user.storeId, 'inventory', item.id), { visibleInOnlineStore: visible }); }
     catch { showToast('Product visibility could not be updated.', 'error'); }
+  };
+
+  const testPrinter = async () => {
+    try {
+      const { buildEscPosReceipt, rawBtIntent, printWithWebBluetooth } = await import('../utils/escPosPrinter.js');
+      const mode = invoice.printerMode || 'standard';
+      if (mode === 'standard') { window.print(); return; }
+      const bytes = buildEscPosReceipt({ store: general, invoice: { invoiceNumber: 'TEST-001', date: new Date().toISOString().slice(0, 10) }, items: [{ description: 'Printer test', qty: 1, rate: 1 }], totals: { taxableValue: 1, cgst: 0.06, sgst: 0.06, grandTotal: 1.12 }, width: invoice.printFormat === '80mm' ? 80 : 58 });
+      if (mode === 'rawbt') {
+        if (Capacitor.getPlatform() !== 'android') throw new Error('RawBT direct printing is available from the Android app.');
+        window.location.href = rawBtIntent(bytes);
+      } else {
+        const device = await printWithWebBluetooth();
+        setPrinterStatus(`Paired: ${device.name || 'Bluetooth printer'}`);
+        showToast(`Test receipt sent to ${device.name || 'Bluetooth printer'}.`);
+      }
+    } catch (error) { setPrinterStatus(error.message || 'Printer unavailable'); showToast(error.message || 'Printer test failed.', 'error'); }
   };
 
   const save = async (e) => {
@@ -234,6 +252,11 @@ export default function SettingsView({ user, userData, data, showToast, navigate
           <Field as="select" label="Print format" value={invoice.printFormat || 'a4'} onChange={(e) => setInvoice((p) => ({ ...p, printFormat: e.target.value }))}>
             <option value="a4">A4 GST Invoice</option><option value="80mm">80mm Thermal Receipt</option><option value="58mm">58mm Compact Thermal Receipt</option>
           </Field>
+          <Field as="select" label="Printer connection" value={invoice.printerMode || 'standard'} onChange={(event) => setInvoice((current) => ({ ...current, printerMode: event.target.value }))}>
+            <option value="standard">Standard Print</option><option value="rawbt">Direct Bluetooth (RawBT)</option><option value="webBluetooth">Web Bluetooth</option>
+          </Field>
+          <Button type="button" variant="secondary" onClick={testPrinter} className="self-end">Test Print</Button>
+          <p className="self-center text-xs text-slate-400" role="status">Printer status: {printerStatus}</p>
           <fieldset className="sm:col-span-2">
             <legend className="field-label">Templates available to staff</legend>
             <p className="mb-3 text-xs text-slate-500">Choose which print layouts workers can use. At least one template must remain enabled.</p>
