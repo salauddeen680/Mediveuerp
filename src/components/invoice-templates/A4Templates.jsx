@@ -31,7 +31,7 @@ function Footer({ doc, accent, showSlabs = true }) {
       <div className="grid grid-cols-2 gap-5 mt-6 items-end">
         <div className="flex min-w-0 items-end gap-3">
           {options.showPaymentDetails !== false && <BankAndTerms store={store} onEdit={onEdit} />}
-          {options.showPaymentDetails !== false && <UpiQrCode store={store} amount={totals.balanceDue} invoiceNumber={doc.invoice.invoiceNumber} />}
+          {options.showPaymentDetails !== false && <UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={doc.invoice.invoiceNumber} />}
         </div>
         <Signature store={store} accent={accent} onEdit={onEdit} />
       </div>

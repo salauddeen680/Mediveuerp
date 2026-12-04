@@ -58,6 +58,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
   const [profitStart, setProfitStart] = useState(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01`);
   const [profitEnd, setProfitEnd] = useState(new Date().toISOString().slice(0, 10));
   const [alertFilter, setAlertFilter] = useState('expired');
+  const [chartRange, setChartRange] = useState(7);
   useEffect(() => {
     if (userData.role !== 'owner' || !userData.storeId) {
       setMembers([]);
@@ -76,7 +77,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
     const t0 = startToday.getTime();
     const monthStart = new Date(startToday.getFullYear(), startToday.getMonth(), 1).getTime();
     let today = 0; let month = 0; let total = 0;
-    const days = Array.from({ length: 7 }, (_, i) => ({ t: t0 - (6 - i) * DAY, v: 0 }));
+    const days = Array.from({ length: 30 }, (_, i) => ({ t: t0 - (29 - i) * DAY, v: 0, profit: 0, expense: 0 }));
     bills.forEach((b) => {
       if (b.status === 'draft' || ['estimate', 'proforma'].includes(b.invoiceDetails?.docType)) return;
       const amt = toNumber(b.totals?.grandTotal ?? b.total);
@@ -89,7 +90,21 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
       if (ts >= t0) today += amt;
       if (ts >= monthStart) month += amt;
       const idx = Math.floor((ts - days[0].t) / DAY);
-      if (idx >= 0 && idx < 7) days[idx].v += amt;
+      if (idx >= 0 && idx < 30) {
+        days[idx].v += amt;
+        days[idx].profit += (b.items || b.lineItems || []).reduce((sum, line) => {
+          const item = inventory.find((entry) => entry.id === (line.inventoryId || line.productId || line.id)) || {};
+          const qty = toNumber(line.qty ?? line.quantity);
+          const sales = toNumber(line.taxableValue ?? line.amount ?? line.total ?? qty * toNumber(line.rate ?? line.price ?? line.sellingPrice));
+          const cost = toNumber(line.purchasePrice ?? line.costPrice ?? line.purchaseRate ?? item.purchasePrice ?? item.costPrice ?? item.purchaseRate);
+          return sum + sales - cost * qty;
+        }, 0);
+      }
+    });
+    (data.expenses || []).forEach((expense) => {
+      const ts = toMillis(expense.date) || toMillis(expense.createdAt);
+      const idx = Math.floor((ts - days[0].t) / DAY);
+      if (idx >= 0 && idx < 30) { days[idx].expense += toNumber(expense.amount); days[idx].profit -= toNumber(expense.amount); }
     });
     const now = Date.now();
     const lowStock = inventory.filter((i) => toNumber(i.qty ?? i.stock) <= toNumber(i.minStock ?? i.minQty ?? 10));
@@ -100,7 +115,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
     const expiring = [...expired, ...expiring30, ...expiring60to90];
     const recent = [...bills].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)).slice(0, 6);
     return { today, month, total, days, lowStock, expired, expiring30, expiring60to90, expiring, recent };
-  }, [bills, inventory]);
+  }, [bills, inventory, data.expenses]);
   const profitSummaries = useMemo(() => {
     const localKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     const recordKey = (record) => {
@@ -128,6 +143,41 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
     return { today: summarize(today, today), month: summarize(monthStart, today), custom: summarize(profitStart, profitEnd) };
   }, [bills, data.expenses, inventory, profitEnd, profitStart]);
 
+  const ledgerBalance = (transactions, key) => {
+    const balances = new Map();
+    (transactions || []).forEach((entry) => {
+      const amount = toNumber(entry.amount);
+      if (!entry[key] || !['DEBIT', 'CREDIT'].includes(entry.type)) return;
+      balances.set(entry[key], (balances.get(entry[key]) || 0) + (entry.type === 'DEBIT' ? amount : -amount));
+    });
+    return [...balances.values()].reduce((sum, amount) => sum + Math.max(0, amount), 0);
+  };
+  const receivable = ledgerBalance(data.customerTransactions, 'customerId');
+  const payable = ledgerBalance(data.supplierTransactions, 'supplierId');
+  const collectionSplit = (period) => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const month = todayKey.slice(0, 7);
+    const split = { cash: 0, online: 0, due: 0 };
+    bills.filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType)).forEach((bill) => {
+      const raw = bill.invoiceDetails?.date || bill.createdAt;
+      const date = raw?.toDate ? raw.toDate() : raw?.seconds ? new Date(raw.seconds * 1000) : new Date(raw || 0);
+      const key = Number.isNaN(date.getTime()) ? '' : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      if (period === 'today' ? key !== todayKey : !key.startsWith(month)) return;
+      const total = toNumber(bill.totals?.grandTotal ?? bill.total);
+      const received = Math.min(total, Math.max(0, toNumber(bill.totals?.amountReceived ?? (bill.invoiceDetails?.paymentMode === 'Credit' ? 0 : total))));
+      const mode = String(bill.invoiceDetails?.paymentMode || 'Cash').toLowerCase();
+      if (/upi|online/.test(mode)) split.online += received;
+      else if (!/credit|due/.test(mode)) split.cash += received;
+      split.due += Math.max(0, total - received);
+    });
+    return split;
+  };
+  const todaySplit = collectionSplit('today');
+  const monthSplit = collectionSplit('month');
+  const chartDays = stats.days.slice(-chartRange);
+  const maxChartValue = Math.max(1, ...chartDays.map((day) => day.v));
+
   const workerSummary = (() => {
     const staff = new Map(members
       .filter((member) => member.status === 'active' && ['owner', 'manager', 'worker', 'accountant'].includes(member.role))
@@ -154,9 +204,9 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
       };
     }).sort((a, b) => b.billedAmount - a.billedAmount || String(a.email || a.id).localeCompare(String(b.email || b.id)));
   })();
-  const max = Math.max(1, ...stats.days.map((d) => d.v));
   const activeAlerts = alertFilter === 'expired' ? stats.expired : alertFilter === 'expiring30' ? stats.expiring30 : alertFilter === 'expiring60to90' ? stats.expiring60to90 : stats.lowStock;
   const storeName = userData?.settings?.general?.storeName;
+  const canViewBalances = userData?.role === 'owner' || userData?.role === 'accountant' || userData?.permissions?.canManageKhata === true;
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
@@ -169,6 +219,13 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
       </div>
 
       {userData?.role === 'owner' && <PlanBanner userData={userData} go={go} />}
+
+      {canViewBalances && <div className="grid gap-3 sm:grid-cols-2">
+        <Card className="flex items-center justify-between gap-3 border-brand-sky/20 bg-brand-sky/[0.06]"><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">To Collect</p><p className="mt-2 text-2xl font-extrabold text-white">{formatMoney(receivable)}</p><p className="text-xs text-slate-400">Pending customer udhaari</p></div><Button variant="secondary" onClick={() => go('khata')}>Open Khata <ArrowRight size={15} /></Button></Card>
+        <Card className="flex items-center justify-between gap-3 border-amber-400/20 bg-amber-500/[0.05]"><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">To Pay</p><p className="mt-2 text-2xl font-extrabold text-white">{formatMoney(payable)}</p><p className="text-xs text-slate-400">Pending supplier balance</p></div><Button variant="secondary" onClick={() => go('suppliers')}>Open suppliers <ArrowRight size={15} /></Button></Card>
+      </div>}
+
+      {canViewReportsAndGst && <Card className="p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-bold text-white">Payment mode split</h2><div className="flex gap-2">{[['Today', todaySplit], ['This month', monthSplit]].map(([label, split]) => <div key={label} className="rounded-lg border border-white/10 px-3 py-2"><p className="text-xs text-slate-400">{label}</p><p className="mt-1 text-xs text-white">Cash {formatMoney(split.cash)} · UPI {formatMoney(split.online)} · Due {formatMoney(split.due)}</p></div>)}</div></div></Card>}
 
       {userData?.role === 'owner' && (
         <Card className="overflow-hidden">
@@ -208,18 +265,10 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
 
       <div className="grid lg:grid-cols-3 gap-4">
         {canViewReportsAndGst && <Card className="p-5 lg:col-span-2">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="font-bold text-white">Sales: last 7 days</h2>
-            <span className="text-xs text-slate-400 tabular">{formatMoney(stats.days.reduce((a, d) => a + d.v, 0))}</span>
-          </div>
-          <div className="flex items-end gap-2 sm:gap-4 h-44" role="img" aria-label="Bar chart of sales for the last 7 days">
-            {stats.days.map((d) => (
-              <div key={d.t} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
-                <span className="text-[10px] text-slate-500 tabular hidden sm:block">{d.v ? Math.round(d.v) : ''}</span>
-                <div className="w-full rounded-t-lg bg-brand-gradient opacity-90 min-h-[4px]" style={{ height: `${(d.v / max) * 100}%` }} />
-                <span className="text-[11px] text-slate-400">{new Date(d.t).toLocaleDateString('en-IN', { weekday: 'short' })}</span>
-              </div>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4"><div><h2 className="font-bold text-white">Sales, profit &amp; expense trend</h2><p className="mt-1 text-xs text-slate-400">Estimated net profit uses recorded product costs and expenses.</p></div><div className="flex gap-2"><Button variant={chartRange === 7 ? 'primary' : 'secondary'} onClick={() => setChartRange(7)}>7 days</Button><Button variant={chartRange === 30 ? 'primary' : 'secondary'} onClick={() => setChartRange(30)}>30 days</Button></div></div>
+          <div className="mb-3 flex flex-wrap gap-4 text-xs text-slate-300"><span>Sales {formatMoney(chartDays.reduce((sum, day) => sum + day.v, 0))}</span><span>Net profit {formatMoney(chartDays.reduce((sum, day) => sum + day.profit, 0))}</span><span>Expenses {formatMoney(chartDays.reduce((sum, day) => sum + day.expense, 0))}</span></div>
+          <div className="flex h-44 items-end gap-1 sm:gap-2" role="img" aria-label={`Grouped bars of sales, net profit and expenses for the last ${chartRange} days`}>
+            {chartDays.map((day, index) => <div key={day.t} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"><div className="flex h-[85%] w-full items-end justify-center gap-0.5">{[[day.v, 'bg-brand-sky'], [Math.max(0, day.profit), 'bg-brand-green'], [day.expense, 'bg-amber-400']].map(([value, color], key) => <div key={key} title={`${formatMoney(value)}`} className={`min-h-[2px] w-1/3 rounded-t-sm ${color}`} style={{ height: `${Math.max(2, value / maxChartValue * 100)}%` }} />)}</div><span className="text-[9px] text-slate-400">{chartRange === 7 || index % 5 === 0 ? new Date(day.t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''}</span></div>)}
           </div>
         </Card>}
 

@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { collection, doc, writeBatch } from 'firebase/firestore';
+import { collection, doc, updateDoc, writeBatch } from 'firebase/firestore';
 import { Download, Upload, Save } from 'lucide-react';
 import { UpdateActions } from './UpdatePrompt';
 import { APP_VERSION } from '../lib/androidUpdates';
@@ -31,6 +31,10 @@ export default function SettingsView({ user, userData, data, showToast, navigate
   const s = userData?.settings || {};
   const [general, setGeneral] = useState(() => ({ ...Object.fromEntries(GENERAL_FIELDS.map(([k]) => [k, ''])), ...Object.fromEntries(BANK_FIELDS.map(([k]) => [k, ''])), terms: '', storeType: userData?.storeType || 'pharmacy', storeName: userData?.name || '', ...(s.general || {}) }));
   const [invoice, setInvoice] = useState(() => ({ prefix: 'INV', defaultTemplate: userData?.storeType === 'retail' ? 'classic' : 'pharma', printFormat: 'a4', allowedTemplates: TEMPLATES.map((template) => template.id), ...(s.invoice || {}) }));
+  const [onlineStore, setOnlineStore] = useState(() => ({ enabled: false, deliveryFee: 0, minOrderAmount: 0, ...(s.onlineStore || {}) }));
+  const [loyalty, setLoyalty] = useState(() => ({ pointsPerHundred: 1, rupeesPerPoint: 1, ...(s.loyalty || {}) }));
+  const signatureCanvas = useRef(null);
+  const signatureDrawing = useRef(false);
   const allowedTemplates = Array.isArray(invoice.allowedTemplates) ? invoice.allowedTemplates : TEMPLATES.map((template) => template.id);
   const toggleTemplate = (templateId) => setInvoice((current) => {
     const currentAllowed = Array.isArray(current.allowedTemplates) ? current.allowedTemplates : TEMPLATES.map((template) => template.id);
@@ -45,6 +49,37 @@ export default function SettingsView({ user, userData, data, showToast, navigate
     };
   });
 
+  const signaturePoint = (event) => {
+    const canvas = signatureCanvas.current;
+    if (!canvas) return null;
+    const bounds = canvas.getBoundingClientRect();
+    return { x: (event.clientX - bounds.left) * canvas.width / bounds.width, y: (event.clientY - bounds.top) * canvas.height / bounds.height };
+  };
+  const startSignature = (event) => {
+    const point = signaturePoint(event);
+    const context = signatureCanvas.current?.getContext('2d');
+    if (!point || !context) return;
+    signatureDrawing.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    context.beginPath(); context.moveTo(point.x, point.y); context.lineWidth = 3; context.lineCap = 'round'; context.lineJoin = 'round'; context.strokeStyle = '#111827';
+  };
+  const drawSignature = (event) => {
+    if (!signatureDrawing.current) return;
+    const point = signaturePoint(event);
+    const context = signatureCanvas.current?.getContext('2d');
+    if (point && context) { context.lineTo(point.x, point.y); context.stroke(); }
+  };
+  const finishSignature = () => {
+    if (!signatureDrawing.current) return;
+    signatureDrawing.current = false;
+    setGeneral((current) => ({ ...current, authorizedSignature: signatureCanvas.current?.toDataURL('image/png') || current.authorizedSignature || '' }));
+  };
+  const setOnline = (key) => (event) => setOnlineStore((current) => ({ ...current, [key]: key === 'enabled' ? event.target.checked : event.target.value }));
+  const toggleCatalogItem = async (item, visible) => {
+    try { await updateDoc(storeDocument(user.storeId, 'inventory', item.id), { visibleInOnlineStore: visible }); }
+    catch { showToast('Product visibility could not be updated.', 'error'); }
+  };
+
   const save = async (e) => {
     e.preventDefault();
     try {
@@ -56,6 +91,25 @@ export default function SettingsView({ user, userData, data, showToast, navigate
       }
       batch.set(storeDocument(user.storeId, 'settings', 'general'), { ...general, storeType, businessType: storeType }, { merge: true });
       batch.set(storeDocument(user.storeId, 'settings', 'invoice'), invoice, { merge: true });
+      batch.set(storeDocument(user.storeId, 'settings', 'onlineStore'), onlineStore, { merge: true });
+      batch.set(storeDocument(user.storeId, 'settings', 'loyalty'), { pointsPerHundred: Math.max(0, Number(loyalty.pointsPerHundred) || 0), rupeesPerPoint: Math.max(0, Number(loyalty.rupeesPerPoint) || 0) }, { merge: true });
+      const publicProducts = (data.inventory || []).filter((item) => item.visibleInOnlineStore).map((item) => ({
+        id: item.id,
+        name: String(item.name || '').slice(0, 120),
+        category: String(item.category || item.section || '').slice(0, 80),
+        price: Number(item.sellingPrice ?? item.price ?? 0),
+        mrp: Number(item.mrp ?? item.sellingPrice ?? item.price ?? 0),
+        inStock: Number(item.qty ?? item.stock ?? 0) > 0,
+        unit: String(item.unit || 'unit').slice(0, 30),
+      }));
+      batch.set(doc(db, 'public_catalogs', user.storeId), {
+        enabled: onlineStore.enabled === true,
+        storeName: String(general.storeName || 'Online Store').slice(0, 120),
+        products: publicProducts,
+        deliveryFee: Math.max(0, Number(onlineStore.deliveryFee) || 0),
+        minOrderAmount: Math.max(0, Number(onlineStore.minOrderAmount) || 0),
+        updatedAt: new Date(),
+      }, { merge: true });
       await batch.commit();
       showToast('Settings saved');
     } catch (error) {
@@ -136,6 +190,27 @@ export default function SettingsView({ user, userData, data, showToast, navigate
           {BANK_FIELDS.map(([k, label]) => <Field key={k} label={label} value={general[k]} onChange={g(k)} />)}
           <Field as="textarea" rows={3} label="Terms & Conditions" value={general.terms} onChange={g('terms')} className="sm:col-span-2" placeholder="1. Goods once sold will not be taken back." />
         </div>
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="font-bold text-white mb-2">Shop signature / stamp</h2>
+        <p className="mb-3 text-sm text-slate-400">Draw a signatory mark. It is saved with this store and printed on A4 invoices and quotations.</p>
+        {general.authorizedSignature && <img src={general.authorizedSignature} alt="Saved shop signature" className="mb-3 max-h-16 max-w-48 rounded border border-white/10 bg-white p-2" />}
+        <canvas ref={signatureCanvas} width="640" height="180" aria-label="Draw shop signature" onPointerDown={startSignature} onPointerMove={drawSignature} onPointerUp={finishSignature} onPointerCancel={finishSignature} className="h-24 w-full max-w-lg touch-none rounded-lg border border-dashed border-white/20 bg-white cursor-crosshair" />
+        <Button type="button" variant="secondary" className="mt-3" onClick={() => { const context = signatureCanvas.current?.getContext('2d'); context?.clearRect(0, 0, signatureCanvas.current.width, signatureCanvas.current.height); setGeneral((current) => ({ ...current, authorizedSignature: '' })); }}>Clear signature</Button>
+      </Card>
+
+      <Card className="space-y-4 p-5">
+        <div><h2 className="font-bold text-white">Online Store</h2><p className="mt-1 text-sm text-slate-400">Publish a safe product catalog and accept public orders without exposing private store records.</p></div>
+        <label className="flex items-center gap-3 text-sm font-semibold text-white"><input type="checkbox" checked={onlineStore.enabled === true} onChange={setOnline('enabled')} /> Enable online ordering</label>
+        <div className="grid gap-4 sm:grid-cols-2"><Field label="Delivery fee (₹)" type="number" min="0" value={onlineStore.deliveryFee} onChange={setOnline('deliveryFee')} /><Field label="Minimum order amount (₹)" type="number" min="0" value={onlineStore.minOrderAmount} onChange={setOnline('minOrderAmount')} /></div>
+        <div className="flex flex-col gap-2 sm:flex-row"><Field label="Store link" value={`${window.location.origin}/store/${user.storeId}`} readOnly /><Button type="button" variant="secondary" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(`${general.storeName || 'Our Store'}: ${window.location.origin}/store/${user.storeId}`)}`, '_blank', 'noopener,noreferrer')}>Share on WhatsApp</Button></div>
+        <div className="max-h-64 divide-y divide-white/10 overflow-y-auto rounded-lg border border-white/10">{(data.inventory || []).map((item) => <label key={item.id} className="flex items-center justify-between gap-3 p-3 text-sm"><span className="min-w-0 truncate text-white">{item.name} <span className="text-xs text-slate-400">· {item.sellingPrice ?? item.price ?? 0} · stock {item.qty ?? item.stock ?? 0}</span></span><input type="checkbox" checked={item.visibleInOnlineStore === true} onChange={(event) => toggleCatalogItem(item, event.target.checked)} aria-label={`Show ${item.name} in online store`} /></label>)}{!data.inventory?.length && <p className="p-3 text-sm text-slate-400">Add products to inventory first.</p>}</div>
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="font-bold text-white mb-1">Customer loyalty</h2><p className="mb-4 text-sm text-slate-400">Configure points earned on fully paid invoices and their redemption value.</p>
+        <div className="grid gap-4 sm:grid-cols-2"><Field label="Points earned per ₹100 spent" type="number" min="0" value={loyalty.pointsPerHundred} onChange={(event) => setLoyalty((current) => ({ ...current, pointsPerHundred: event.target.value }))} /><Field label="Redemption value per point (₹)" type="number" min="0" step="0.01" value={loyalty.rupeesPerPoint} onChange={(event) => setLoyalty((current) => ({ ...current, rupeesPerPoint: event.target.value }))} /></div>
       </Card>
 
       <Card className="p-5">

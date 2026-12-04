@@ -216,7 +216,7 @@ export function Signature({ store, accent, onEdit }) {
   return (
     <div className="text-[11px] text-right">
       <div className="font-bold" style={{ color: accent }}>For {store.storeName || 'Your Store'}</div>
-      <div className="h-12" />
+      {store.authorizedSignature ? <img src={store.authorizedSignature} alt={`${store.storeName || 'Shop'} authorized signatory`} className="ml-auto mt-2 h-12 max-w-36 object-contain object-right" /> : <div className="h-12" />}
       <div className="border-t border-gray-400 inline-block pt-1 px-6 text-gray-600 invoice-optional"><InlineField value={store.authorizedSignatory} onChange={onEdit ? (value) => onEdit('store', 'authorizedSignatory', value) : undefined} label="Authorized signatory" optional placeholder="Authorised Signatory" /></div>
     </div>
   );
