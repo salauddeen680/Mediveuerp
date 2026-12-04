@@ -35,12 +35,13 @@ export function stockChanges(previous, next, inventory) {
         (bill === previous && !previous.revision
           ? inventory.find((i) => i.name === line.description)?.id
           : '');
-      if (id)
-        changes.set(
-          id,
-          (changes.get(id) || 0) +
-            sign * (Number(line.qty || 0) + Number(line.free || 0)),
-        );
+      if (id) {
+        const soldQuantity = Number(line.qty || 0) + Number(line.free || 0);
+        const stockQuantity = line.packType === 'Loose Tablets' && Number(line.packSize) > 0
+          ? soldQuantity / Number(line.packSize)
+          : soldQuantity;
+        changes.set(id, (changes.get(id) || 0) + sign * stockQuantity);
+      }
     }
   }
   count(previous, 1);

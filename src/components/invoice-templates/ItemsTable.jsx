@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
-import BarcodeScanner from '../BarcodeScanner';
 import { fmt } from './shared';
 import { toNumber } from '../../lib/format';
+
+const BarcodeScanner = lazy(() => import('../BarcodeScanner'));
 
 const editValue = (line, field, value, type = 'text') => line._onEdit
   ? <input className="invoice-editable invoice-table-input" type={type} value={value ?? ''} onChange={(event) => line._onEdit(field, event.target.value)} aria-label={`${line.description || 'Item'} ${field}`} />
@@ -60,6 +61,7 @@ export function InvoiceItemName({ line }) {
           <label>Pack Size {editValue(line, 'packSize', line.packSize, 'number')}</label>
           <label>Pack Rate {editValue(line, 'packRate', line.packRate, 'number')}</label>
           <label>Batch No {editValue(line, 'batch', line.batch)}</label>
+          {line._onEdit && (line._inventory?.find((entry) => entry.id === line.inventoryId)?.batches || []).length > 1 && <label>Choose batch <select className="invoice-editable" value={line.batch || ''} onChange={(event) => { const batch = line._inventory.find((entry) => entry.id === line.inventoryId).batches.find((entry) => entry.batchNo === event.target.value); line._onEdit('batch', event.target.value); if (batch?.expiryDate) line._onEdit('expiry', batch.expiryDate); }} aria-label={`${line.description || 'Item'} batch selector`}>{line._inventory.find((entry) => entry.id === line.inventoryId).batches.map((batch) => <option key={batch.batchNo} value={batch.batchNo}>{batch.batchNo} · ${batch.qty} · ${batch.expiryDate || 'No expiry'}</option>)}</select></label>}
           <label>Expiry {editValue(line, 'expiry', line.expiry)}</label>
           <label>HSN {editValue(line, 'hsn', line.hsn)}</label>
           <label>MRP {editValue(line, 'mrp', line.mrp, 'number')}</label>
@@ -69,7 +71,7 @@ export function InvoiceItemName({ line }) {
           <label>Color {editValue(line, 'color', line.color)}</label>
         </div>
       </details>}
-      {(line.batch || line.expiry || line.hsn) && <div className="text-[9px] text-gray-500">{[line.hsn && `HSN ${line.hsn}`, line.batch && `B: ${line.batch}`, line.expiry && `Exp: ${line.expiry}`].filter(Boolean).join(' · ')}</div>}
+      {(line.batch || line.expiry || line.hsn || line.serialNumber || line.warrantyExpiry) && <div className="text-[9px] text-gray-500">{[line.hsn && `HSN ${line.hsn}`, line.batch && `B: ${line.batch}`, line.expiry && `Exp: ${line.expiry}`, line.serialNumber && `Serial: ${line.serialNumber}`, line.warrantyExpiry && `Warranty until: ${line.warrantyExpiry}`].filter(Boolean).join(' · ')}</div>}
     </div>
   );
 }
@@ -78,7 +80,7 @@ export function InvoiceItemControls({ line }) {
   if (!line?._onAddItem) return null;
   return <div className="no-print invoice-item-controls">
     <button type="button" onClick={line._onAddItem}><Plus size={14} /> Add Product / Medicine</button>
-    <BarcodeScanner buttonLabel="Scan Barcode" onScan={line._onBarcodeScan} />
+    <Suspense fallback={<span className="text-xs text-slate-500">Loading scanner…</span>}><BarcodeScanner buttonLabel="Scan Barcode" onScan={line._onBarcodeScan} /></Suspense>
   </div>;
 }
 
