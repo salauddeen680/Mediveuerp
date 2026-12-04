@@ -95,6 +95,12 @@ function AuthenticatedApp() {
   const [bills, setBills] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
+  const [expenses, setExpenses] = useState([]);
+  const [cashbook, setCashbook] = useState([]);
+  const [returns, setReturns] = useState([]);
+  const [quotations, setQuotations] = useState([]);
+  const [supplierTransactions, setSupplierTransactions] = useState([]);
+  const [customerTransactions, setCustomerTransactions] = useState([]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -153,6 +159,7 @@ function AuthenticatedApp() {
       setBills([]);
       setCustomers([]);
       setSuppliers([]);
+      setExpenses([]); setCashbook([]); setReturns([]); setQuotations([]); setSupplierTransactions([]); setCustomerTransactions([]);
     }
     lastAuthUidRef.current = nextUid;
     setUser(u);
@@ -194,7 +201,7 @@ function AuthenticatedApp() {
       setPrimaryStore(null);
       setEntitlement(undefined);
       setSelectedStoreId(null);
-      setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]);
+      setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]); setExpenses([]); setCashbook([]); setReturns([]); setQuotations([]); setSupplierTransactions([]); setCustomerTransactions([]);
       setAccessBlocked('');
       setStoreSetupError(null);
       setSetupRunning(true);
@@ -324,7 +331,7 @@ function AuthenticatedApp() {
   useEffect(() => {
     const storeId = selectedStoreId;
     if (!user || view !== 'tenant' || !storeId || !accessAllowed) {
-      setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]);
+      setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]); setExpenses([]); setCashbook([]); setReturns([]); setQuotations([]); setSupplierTransactions([]); setCustomerTransactions([]);
       return undefined;
     }
     const onError = (label) => (error) => {
@@ -342,6 +349,14 @@ function AuthenticatedApp() {
     if (membership.role === 'owner' || membership.role === 'accountant' || permissions.canManageKhata) {
       unsubscribers.push(onSnapshot(storeCollection(storeId, 'customers'), (snapshot) => setCustomers(docsOf(snapshot)), onError('customers')));
     }
+    if (['owner', 'manager', 'accountant'].includes(membership.role)) {
+      unsubscribers.push(onSnapshot(storeCollection(storeId, 'expenses'), (snapshot) => setExpenses(docsOf(snapshot)), onError('expenses')));
+      unsubscribers.push(onSnapshot(storeCollection(storeId, 'cashbook'), (snapshot) => setCashbook(docsOf(snapshot)), onError('cashbook')));
+      unsubscribers.push(onSnapshot(storeCollection(storeId, 'supplier_transactions'), (snapshot) => setSupplierTransactions(docsOf(snapshot)), onError('supplier transactions')));
+      unsubscribers.push(onSnapshot(storeCollection(storeId, 'transactions'), (snapshot) => setCustomerTransactions(docsOf(snapshot)), onError('customer transactions')));
+      unsubscribers.push(onSnapshot(storeCollection(storeId, 'returns'), (snapshot) => setReturns(docsOf(snapshot)), onError('returns')));
+    } else { setExpenses([]); setCashbook([]); setReturns([]); setSupplierTransactions([]); setCustomerTransactions([]); }
+    unsubscribers.push(onSnapshot(storeCollection(storeId, 'quotations'), (snapshot) => setQuotations(docsOf(snapshot)), onError('quotations')));
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [user?.uid, view, selectedStoreId, membership, accessAllowed]);
 
@@ -529,14 +544,15 @@ function AuthenticatedApp() {
         key={userData.storeId}
         onSwitchStore={switchStore}
         primaryOwner={userDoc?.storeId === user.uid && membership?.role === 'owner'}
-        user={{ ...user, storeId: userData.storeId, role: userData.role, permissions: userData.permissions }}
+        user={{ ...user, storeId: selectedStoreId, role: userData.role, permissions: userData.permissions }}
+        activeStoreId={selectedStoreId}
         userData={userData}
         path={path}
         setPath={setPath}
         navigate={navigate}
         showToast={showToast}
         onLogout={handleLogout}
-        data={{ inventory, bills, customers, suppliers }}
+        data={{ inventory, bills, customers, suppliers, expenses, cashbook, returns, quotations, supplierTransactions, customerTransactions }}
         showViewToggle={Capacitor.isNativePlatform() && showViewToggle}
         siteView={siteView}
         onSwitchSiteView={switchSiteView}

@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { collection, doc, writeBatch } from 'firebase/firestore';
 import { Download, Upload, Save } from 'lucide-react';
 import { UpdateActions } from './UpdatePrompt';
+import { APP_VERSION } from '../lib/androidUpdates';
 import { db } from '../firebase';
 import { Button, Card, Field, PageHeader } from './ui';
 import { TEMPLATES } from './invoice-templates';
@@ -28,7 +30,7 @@ const BANK_FIELDS = [
 export default function SettingsView({ user, userData, data, showToast, navigate }) {
   const s = userData?.settings || {};
   const [general, setGeneral] = useState(() => ({ ...Object.fromEntries(GENERAL_FIELDS.map(([k]) => [k, ''])), ...Object.fromEntries(BANK_FIELDS.map(([k]) => [k, ''])), terms: '', storeType: userData?.storeType || 'pharmacy', storeName: userData?.name || '', ...(s.general || {}) }));
-  const [invoice, setInvoice] = useState(() => ({ prefix: 'INV', defaultTemplate: userData?.storeType === 'retail' ? 'classic' : 'pharma', allowedTemplates: TEMPLATES.map((template) => template.id), ...(s.invoice || {}) }));
+  const [invoice, setInvoice] = useState(() => ({ prefix: 'INV', defaultTemplate: userData?.storeType === 'retail' ? 'classic' : 'pharma', printFormat: 'a4', allowedTemplates: TEMPLATES.map((template) => template.id), ...(s.invoice || {}) }));
   const allowedTemplates = Array.isArray(invoice.allowedTemplates) ? invoice.allowedTemplates : TEMPLATES.map((template) => template.id);
   const toggleTemplate = (templateId) => setInvoice((current) => {
     const currentAllowed = Array.isArray(current.allowedTemplates) ? current.allowedTemplates : TEMPLATES.map((template) => template.id);
@@ -143,6 +145,9 @@ export default function SettingsView({ user, userData, data, showToast, navigate
           <Field as="select" label="Default Template" value={invoice.defaultTemplate} onChange={(e) => setInvoice((p) => ({ ...p, defaultTemplate: e.target.value }))}>
             {TEMPLATES.filter((template) => allowedTemplates.includes(template.id)).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.paper})</option>)}
           </Field>
+          <Field as="select" label="Print format" value={invoice.printFormat || 'a4'} onChange={(e) => setInvoice((p) => ({ ...p, printFormat: e.target.value }))}>
+            <option value="a4">A4 GST Invoice</option><option value="80mm">80mm Thermal Receipt</option><option value="58mm">58mm Compact Thermal Receipt</option>
+          </Field>
           <fieldset className="sm:col-span-2">
             <legend className="field-label">Templates available to staff</legend>
             <p className="mb-3 text-xs text-slate-500">Choose which print layouts workers can use. At least one template must remain enabled.</p>
@@ -167,11 +172,11 @@ export default function SettingsView({ user, userData, data, showToast, navigate
         </div>
       </Card>
 
-      <Card className="p-5">
-        <h2 className="font-bold text-white mb-1">App updates</h2>
-        <p className="text-sm text-slate-400">Check for the latest web and Android app updates.</p>
+      {Capacitor.isNativePlatform() && <Card className="p-5">
+        <h2 className="font-bold text-white mb-1">App Version &amp; App Update</h2>
+        <p className="text-sm text-slate-400">Android app version {APP_VERSION}. Check for and install APK updates here.</p>
         <UpdateActions />
-      </Card>
+      </Card>}
 
       <Card className="p-5">
         <h2 className="font-bold text-white mb-1">Backup & restore</h2>

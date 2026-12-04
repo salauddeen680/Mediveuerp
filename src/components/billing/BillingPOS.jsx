@@ -49,7 +49,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     ? permissions.canCreateBill !== false
     : permissions.canEditOrDeleteBill === true && (role !== 'worker' || savedBill?.createdBy === user?.uid)));
 
-  const [templateId, setTemplateId] = useState(invoiceSettings.defaultTemplate || (userData?.storeType === 'retail' ? 'classic' : 'pharma'));
+  const [templateId, setTemplateId] = useState(invoiceSettings.printFormat === '80mm' ? 'thermal80' : invoiceSettings.printFormat === '58mm' ? 'thermal58' : invoiceSettings.defaultTemplate || (userData?.storeType === 'retail' ? 'classic' : 'pharma'));
   const [accent, setAccent] = useState(invoiceSettings.accent || ACCENTS[0]);
   const [taxMode, setTaxMode] = useState('intra');
   const getInvoiceNumber = () => (navigator.onLine

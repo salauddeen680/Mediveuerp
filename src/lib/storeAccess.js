@@ -11,10 +11,10 @@ export const ROLE_LABELS = {
 };
 
 export const ROLE_VIEWS = {
-  owner: ['dashboard', 'billing', 'inventory', 'customers', 'suppliers', 'supplierLedger', 'purchaseEntry', 'reports', 'team', 'plans', 'referrals', 'settings'],
-  manager: ['dashboard', 'billing', 'inventory', 'customers', 'suppliers', 'supplierLedger', 'purchaseEntry', 'reports', 'referrals'],
-  worker: ['dashboard', 'billing', 'inventory', 'customers'],
-  accountant: ['dashboard', 'billing', 'customers', 'suppliers', 'supplierLedger', 'reports'],
+  owner: ['dashboard', 'billing', 'inventory', 'customers', 'suppliers', 'supplierLedger', 'purchaseEntry', 'quotations', 'returns', 'expenses', 'cashbook', 'reports', 'team', 'plans', 'referrals', 'settings'],
+  manager: ['dashboard', 'billing', 'inventory', 'customers', 'suppliers', 'supplierLedger', 'purchaseEntry', 'quotations', 'returns', 'expenses', 'cashbook', 'reports', 'referrals'],
+  worker: ['dashboard', 'billing', 'inventory', 'customers', 'quotations'],
+  accountant: ['dashboard', 'billing', 'customers', 'suppliers', 'supplierLedger', 'expenses', 'cashbook', 'reports'],
 };
 
 export const canAccessView = (role, view, permissions = {}) => {
