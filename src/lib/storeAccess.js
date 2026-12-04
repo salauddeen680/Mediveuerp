@@ -11,10 +11,10 @@ export const ROLE_LABELS = {
 };
 
 export const ROLE_VIEWS = {
-  owner: ['dashboard', 'billing', 'inventory', 'customers', 'suppliers', 'supplierLedger', 'purchaseEntry', 'quotations', 'returns', 'expenses', 'cashbook', 'reports', 'team', 'plans', 'referrals', 'settings'],
-  manager: ['dashboard', 'billing', 'inventory', 'customers', 'suppliers', 'supplierLedger', 'purchaseEntry', 'quotations', 'returns', 'expenses', 'cashbook', 'reports', 'referrals'],
+  owner: ['dashboard', 'billing', 'inventory', 'customers', 'suppliers', 'supplierLedger', 'purchaseEntry', 'quotations', 'returns', 'expenses', 'cashbook', 'reports', 'team', 'plans', 'referrals', 'settings', 'deliveries', 'onlineOrders', 'attendance', 'payroll', 'crm'],
+  manager: ['dashboard', 'billing', 'inventory', 'customers', 'suppliers', 'supplierLedger', 'purchaseEntry', 'quotations', 'returns', 'expenses', 'cashbook', 'reports', 'referrals', 'deliveries', 'onlineOrders', 'attendance', 'payroll', 'crm'],
   worker: ['dashboard', 'billing', 'inventory', 'customers', 'quotations'],
-  accountant: ['dashboard', 'billing', 'customers', 'suppliers', 'supplierLedger', 'expenses', 'cashbook', 'reports'],
+  accountant: ['dashboard', 'billing', 'customers', 'suppliers', 'supplierLedger', 'expenses', 'cashbook', 'reports', 'deliveries', 'onlineOrders', 'attendance', 'payroll', 'crm'],
 };
 
 export const canAccessView = (role, view, permissions = {}) => {
