@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { collection, doc, increment, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, PencilLine, Keyboard, Mic, FileText, Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
 import { db } from '../../firebase';
@@ -20,8 +21,9 @@ import FastProductSearch from '../FastProductSearch';
 import Sections, { useSections } from '../Sections';
 import B2BBillShare from './B2BBillShare';
 import { isFirebaseUid } from '../../lib/staffIdentity';
+import { applyBillBatchChanges, findSaltSubstitutes } from '../../lib/medicalInventory.js';
 
-const blankBuyer = () => ({ name: '', phone: '', doctorName: '', patientAge: '', patientGender: '', address: '', gstin: '', dlNumber: '', stateName: '' });
+const blankBuyer = () => ({ name: '', patientName: '', phone: '', doctorName: '', patientAge: '', patientGender: '', address: '', gstin: '', dlNumber: '', stateName: '' });
 
 const SAMPLE_ITEMS = [
   { ...emptyItem(), description: 'PARACETAMOL 650MG TAB', hsn: '3004', batch: 'PC2381', expiry: '08/27', mrp: 32, qty: 10, rate: 24.5, gstPercent: 12 },
@@ -40,6 +42,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const { sections, error: sectionsError } = useSections(user?.storeId);
   const sectionInventory = useMemo(() => sectionFilter ? inventory.filter((item) => item.category === sectionFilter) : inventory, [inventory, sectionFilter]);
   const [showMyBills, setShowMyBills] = useState(false);
+  const [heldBills, setHeldBills] = useState([]);
+  const [showHeldBills, setShowHeldBills] = useState(false);
+  const [showShortcutHelp, setShowShortcutHelp] = useState(false);
+  const [substitutes, setSubstitutes] = useState([]);
   const savedBill = bills.find((bill) => bill.id === savedId) || editBill;
   const myBills = useMemo(() => bills
     .filter((bill) => bill.createdBy === user?.uid)
@@ -167,11 +173,35 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }, [savedId, user?.storeId]);
 
   useEffect(() => {
+    let active = true;
+    if (!user?.storeId) { setHeldBills([]); return undefined; }
+    import('../../utils/heldBillsDb.js').then(({ listHeldBills }) => listHeldBills(user.storeId)).then((records) => { if (active) setHeldBills(records); }).catch(() => { if (active) setHeldBills([]); });
+    return () => { active = false; };
+  }, [user?.storeId]);
+
+  useEffect(() => {
     if (savedId || numberTouched.current || !navigator.onLine) return;
     setInvoice((prev) => ({ ...prev, invoiceNumber: nextInvoiceNumber(bills, prefix) }));
   }, [bills, prefix, savedId]);
 
   const selectedCustomer = useMemo(() => customers.find((entry) => entry.name?.trim().toLowerCase() === String(buyer.name || '').trim().toLowerCase() || (buyer.phone && String(entry.phone || '').replace(/\D/g, '') === String(buyer.phone).replace(/\D/g, ''))), [customers, buyer.name, buyer.phone]);
+  const requiresDrugDetails = items.some((line) => {
+    const item = inventory.find((entry) => entry.id === line.inventoryId);
+    return ['H', 'H1', 'X'].includes(String(line.schedule || item?.schedule || '').toUpperCase().replace('SCHEDULE ', ''));
+  });
+  const findSubstitutes = () => {
+    const lineIndex = [...items.keys()].reverse().find((index) => items[index].inventoryId);
+    const line = lineIndex == null ? null : items[lineIndex];
+    const source = inventory.find((entry) => entry.id === line?.inventoryId) || line;
+    const matches = findSaltSubstitutes(source, inventory);
+    setSubstitutes(matches.map((item) => ({ ...item, lineIndex })));
+    if (!matches.length) showToast('No in-stock medicine with the same salt was found.', 'error');
+  };
+  const selectSubstitute = (candidate) => {
+    const selected = fromInventory(candidate, userData?.storeType !== 'pharmacy');
+    setItems((current) => current.map((item, index) => index === candidate.lineIndex ? { ...selected, qty: item.qty, free: item.free, disPercent: item.disPercent } : item));
+    setSubstitutes([]);
+  };
   const loyaltyConfig = userData?.settings?.loyalty || {};
   const pointsAvailable = Math.max(0, Number(selectedCustomer?.loyaltyPoints || 0) + (savedBill?.customerId === selectedCustomer?.id ? Number(savedBill?.options?.loyaltyPointsRedeemed || 0) : 0));
   const pointsRedeemed = Math.min(pointsAvailable, Math.max(0, Math.floor(toNumber(redeemPoints))));
@@ -406,6 +436,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const billRef = savedId
       ? storeDocument(user.storeId, 'bills', savedId)
       : doc(storeCollection(user.storeId, 'bills'));
+    const offlineId = !navigator.onLine ? (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`) : '';
     const buyerName = String(buyer.name || '').trim();
     if (homeDelivery && (!String(buyer.address || '').trim() || String(buyer.phone || '').replace(/\D/g, '').length < 10)) {
       showToast('Home delivery needs a customer address and mobile number.', 'error');
@@ -445,6 +476,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       options: { accent, taxMode, extraDiscount: toNumber(extraDiscount), additionalCharge: toNumber(additionalCharge), amountReceived: totals.amountReceived, showPaymentDetails, b2bMode },
       paymentStatus: isCredit || totals.balanceDue > 0 ? 'Unpaid' : 'Paid',
       status: 'final',
+      ...(offlineId ? { offlineId } : {}),
       createdBy: existing?.createdBy || uid,
       createdByUid: existing?.createdByUid || uid,
       createdByName: isFirebaseUid(existing?.createdByName) ? '' : (existing?.createdByName || user.displayName || user.email?.split('@')[0] || 'Store staff'),
@@ -513,8 +545,6 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   if (!existing) billPayload.createdAt = serverTimestamp();
   billPayload.ledgerTxnId = ledgerTxnId;
   billPayload.paymentTxnId = paymentTxnId;
-  batch.set(billRef, billPayload, { merge: Boolean(existing) });
-
     for (const [id, delta] of stockChanges(existing, billPayload, inventory)) {
       const stockItem = inventory.find((entry) => entry.id === id);
       if (!stockItem) {
@@ -525,8 +555,16 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         showToast(`Insufficient stock: ${stockItem.name || id}`, 'error');
         return null;
       }
-      batch.update(storeDocument(user.storeId, 'inventory', id), { qty: increment(delta) });
+      const batchState = stockItem.batches?.length
+        ? applyBillBatchChanges(stockItem.batches, existing?.items || [], billPayload.items, id)
+        : null;
+      if (batchState) billPayload.items = billPayload.items.map((line) => {
+        const allocation = batchState.allocations.find((entry) => entry.lineId === line.id);
+        return allocation ? { ...line, batchAllocations: allocation.items } : line;
+      });
+      batch.update(storeDocument(user.storeId, 'inventory', id), { qty: increment(delta), ...(batchState ? { batches: batchState.batches } : {}) });
     }
+    batch.set(billRef, billPayload, { merge: Boolean(existing) });
 
     const action = !existing ? 'created' : existing.status === 'draft' ? 'draft_finalized' : 'updated';
     batch.set(doc(collection(billRef, 'events')), {
@@ -542,7 +580,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     saveInFlightRef.current = true;
     setSavingSale(true);
     try {
-      await batch.commit();
+      if (!navigator.onLine) {
+        const { enqueueOfflineBill } = await import('../../utils/offlineBillingQueue.js');
+        await enqueueOfflineBill(user.storeId, { offlineId, billId: billRef.id, invoiceNumber: invoice.invoiceNumber });
+        window.dispatchEvent(new Event('mediveu:offline-queue-changed'));
+        batch.commit().catch((error) => console.warn('Firestore offline write remains queued for retry:', error?.code || error?.message));
+      } else {
+        await batch.commit();
+      }
     } catch (error) {
       fail(error);
       return null;
@@ -641,6 +686,23 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     requestAnimationFrame(() => printInvoice(template.paper));
   }, [template.paper]);
 
+  const handleDirectPrint = async () => {
+    try {
+      const { buildEscPosReceipt, rawBtIntent, printWithWebBluetooth } = await import('../../utils/escPosPrinter.js');
+      const width = invoiceSettings.printFormat === '80mm' || template.paper === '80mm' ? 80 : 58;
+      const bytes = buildEscPosReceipt({ store: { ...general, upiId: general.upiId }, invoice, items, totals, width });
+      const mode = invoiceSettings.printerMode || 'standard';
+      if (mode === 'standard') return handlePrint();
+      if (mode === 'rawbt') {
+        if (Capacitor.getPlatform() !== 'android') throw new Error('RawBT direct printing is available in the Android app.');
+        window.location.href = rawBtIntent(bytes);
+        return;
+      }
+      await printWithWebBluetooth(bytes);
+      showToast('Receipt sent to the Bluetooth printer.');
+    } catch (error) { showToast(error.message || 'Direct printing is unavailable. Use the thermal print fallback.', 'error'); }
+  };
+
   const handlePdf = async () => {
     if (!paperRef.current) return;
     setBusy('pdf');
@@ -686,18 +748,73 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     } finally { setBusy(''); }
   };
 
+  const refreshHeldBills = async () => {
+    const { listHeldBills } = await import('../../utils/heldBillsDb.js');
+    setHeldBills(await listHeldBills(user.storeId));
+  };
+  const holdCurrentBill = async () => {
+    if (!user?.storeId || savedId) { showToast('Save or finish the current invoice before parking another bill.', 'error'); return; }
+    const lines = items.filter((item) => item.description?.trim() || toNumber(item.rate));
+    if (!lines.length) { showToast('Add an item before holding this bill.', 'error'); return; }
+    try {
+      const { holdBill } = await import('../../utils/heldBillsDb.js');
+      await holdBill(user.storeId, { buyer, invoice, items: lines, extraDiscount, additionalCharge, amountReceived, redeemPoints, homeDelivery, templateId, accent, taxMode, showPaymentDetails, b2bMode });
+      await refreshHeldBills();
+      resetBill();
+      showToast('Bill parked on this device.');
+    } catch (error) { showToast(error.message || 'The bill could not be held on this device.', 'error'); }
+  };
+  const resumeHeldBill = async (held) => {
+    setSavedId(null);
+    setBuyer({ ...blankBuyer(), ...held.buyer });
+    setInvoice((current) => ({ ...current, ...held.invoice }));
+    setItems(held.items?.length ? held.items : [emptyItem()]);
+    setExtraDiscount(held.extraDiscount || '');
+    setAdditionalCharge(held.additionalCharge || '');
+    setAmountReceived(held.amountReceived || '');
+    setRedeemPoints(held.redeemPoints || '');
+    setHomeDelivery(Boolean(held.homeDelivery));
+    setTemplateId(held.templateId || templateId);
+    setAccent(held.accent || accent);
+    setTaxMode(held.taxMode || 'intra');
+    setShowPaymentDetails(held.showPaymentDetails !== false);
+    setB2BMode(Boolean(held.b2bMode));
+    const { removeHeldBill } = await import('../../utils/heldBillsDb.js');
+    await removeHeldBill(user.storeId, held.id);
+    await refreshHeldBills();
+    setShowHeldBills(false);
+    showToast('Held bill resumed.');
+  };
+  const discardHeldBill = async (held) => {
+    const { removeHeldBill } = await import('../../utils/heldBillsDb.js');
+    await removeHeldBill(user.storeId, held.id);
+    await refreshHeldBills();
+  };
+  const handleSaveAndPrint = async () => {
+    const saved = await handleSave();
+    if (saved) handlePrint();
+  };
   const latest = useRef({});
-  latest.current = { handleSave, handlePrint, resetBill };
+  latest.current = { handleSave, handlePrint, handleSaveAndPrint, holdCurrentBill, resetBill };
   useEffect(() => {
-    const onKey = (e) => {
-      if (e.key === 'F2') { e.preventDefault(); latest.current.handleSave(); }
-      if (e.key === 'F4') { e.preventDefault(); latest.current.handlePrint(); }
-      if (e.key === 'F9') { e.preventDefault(); latest.current.resetBill(); }
-      if (e.key === 'F3') { e.preventDefault(); document.getElementById('product-search')?.focus(); }
+    const onKey = (event) => {
+      const target = event.target;
+      const typing = target instanceof HTMLElement && target.matches('input, textarea, select, [contenteditable="true"]');
+      const inDialog = target instanceof HTMLElement && target.closest('[role="dialog"]');
+      if (event.key === 'Escape') {
+        if (showHeldBills || showShortcutHelp || inDialog) { setShowHeldBills(false); setShowShortcutHelp(false); setPreviewModalOpen(false); setShareData(null); setVoiceOpen(false); }
+        return;
+      }
+      if (inDialog || (typing && target.id !== 'product-search' && target.getAttribute('aria-label') !== 'Customer name')) return;
+      if (event.altKey && event.key.toLowerCase() === 'n') { event.preventDefault(); document.getElementById('product-search')?.focus(); return; }
+      if (event.key === 'F2') { event.preventDefault(); document.getElementById('product-search')?.focus(); }
+      if (event.key === 'F4') { event.preventDefault(); document.querySelector('[aria-label="Customer name"]')?.focus(); }
+      if (event.key === 'F8') { event.preventDefault(); void latest.current.handleSaveAndPrint(); }
+      if (event.key === 'F9') { event.preventDefault(); void latest.current.holdCurrentBill(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [showHeldBills, showShortcutHelp]);
 
   if (locked) {
     return (
@@ -719,10 +836,12 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
             <span className="text-xs font-semibold text-slate-400 border border-white/10 rounded-md px-2 py-0.5">{invoice.invoiceNumber}</span>
           </h1>
           <p className="hidden md:flex items-center gap-1.5 text-xs text-slate-500 mt-1">
-            <Keyboard size={13} /> F2 Save · F3 Search · F4 Print · F9 New
+            <Keyboard size={13} /> F2 Search · F4 Customer · F8 Save &amp; Print · F9 Hold
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => setShowHeldBills((open) => !open)} aria-expanded={showHeldBills}>Held bills ({heldBills.length})</Button>
+          <Button variant="secondary" onClick={() => setShowShortcutHelp(true)} aria-haspopup="dialog">Shortcuts (?)</Button>
           {role === 'worker' && permissions.canEditOrDeleteBill === true && <Button variant="secondary" onClick={() => setShowMyBills((isOpen) => !isOpen)} aria-expanded={showMyBills}>
             <FileText size={16} /> My bills ({myBills.length})
           </Button>}
@@ -753,6 +872,8 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         </ul> : <p className="text-sm text-slate-400 py-3">No bills created by your account yet.</p>}
       </Card>}
 
+      {showHeldBills && <Card className="mb-4 p-4"><div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold text-white">Parked bills · this device</h2><p className="text-xs text-slate-400">Held data is separated by active store and stays on this device.</p></div><Button variant="secondary" onClick={() => setShowHeldBills(false)}>Close</Button></div>{heldBills.length ? <ul className="mt-3 divide-y divide-white/10">{heldBills.map((held) => <li key={held.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold text-white">{held.invoice?.invoiceNumber || 'Unnumbered bill'} · {held.buyer?.name || 'Cash Customer'}</p><p className="text-xs text-slate-400">{held.items?.length || 0} item lines · {new Date(held.heldAt).toLocaleString()}</p></div><div className="flex gap-2"><Button onClick={() => void resumeHeldBill(held)}>Resume</Button><Button variant="secondary" onClick={() => void discardHeldBill(held)}>Discard</Button></div></li>)}</ul> : <p className="py-4 text-sm text-slate-400">No held bills for this store.</p>}</Card>}
+      {showShortcutHelp && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="pos-shortcuts-title"><section className="w-full max-w-sm rounded-xl border border-slate-600 bg-slate-900 p-5"><div className="flex items-center justify-between"><h2 id="pos-shortcuts-title" className="font-bold text-white">POS keyboard shortcuts</h2><button type="button" onClick={() => setShowShortcutHelp(false)} className="rounded-md px-2 py-1 text-slate-300" aria-label="Close shortcuts">×</button></div><dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 text-sm"><dt className="font-mono text-sky-200">F2</dt><dd className="text-slate-300">Focus item search</dd><dt className="font-mono text-sky-200">F4</dt><dd className="text-slate-300">Focus customer name</dd><dt className="font-mono text-sky-200">F8</dt><dd className="text-slate-300">Save and print bill</dd><dt className="font-mono text-sky-200">F9</dt><dd className="text-slate-300">Hold current bill</dd><dt className="font-mono text-sky-200">Alt+N</dt><dd className="text-slate-300">Quick add custom item</dd><dt className="font-mono text-sky-200">Esc</dt><dd className="text-slate-300">Close open POS panel</dd></dl></section></div>}
       {savedId && billEvents.length > 0 && <details className="mb-4 rounded-xl border border-white/10 bg-ink-900/60 px-4 py-3">
         <summary className="cursor-pointer text-sm font-semibold text-slate-200">Invoice change history <span className="text-slate-500">({billEvents.length})</span></summary>
         <ol className="mt-3 space-y-2 border-l border-white/10 pl-4">
@@ -781,9 +902,12 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
             onBarcodeNotFound={(barcode) => navigate?.('inventory', { barcode })} />
           <Button variant="secondary" onClick={() => { setPickerOpen(true); }}><LayoutTemplate size={16} /> {template.name}</Button>
           <Button variant="secondary" onClick={() => setVoiceOpen((open) => !open)} aria-expanded={voiceOpen} disabled={savingSale}><Mic size={16} /> Speak a Bill</Button>
+          <Button variant="secondary" onClick={findSubstitutes}>Find Substitute</Button>
+          <Button variant="secondary" onClick={holdCurrentBill} disabled={savingSale || Boolean(savedId)}>Hold Bill · F9</Button>
           <Button variant="secondary" onClick={resetBill} disabled={savingSale}><FilePlus2 size={16} /> New</Button>
           {canWrite && <Button variant="secondary" onClick={handleSaveDraft} disabled={savingSale || Boolean(savedId && savedBill?.status !== 'draft')}><Save size={16} /> {savingSale ? 'Saving…' : 'Save Draft'}</Button>}
           <Button variant="secondary" onClick={handlePrint}><Printer size={16} /> Print</Button>
+          <Button variant="secondary" onClick={handleDirectPrint}>Direct Bluetooth Print</Button>
           <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> PDF</Button>
           {savedBill && savedBill.status !== 'draft' && <B2BBillShare bill={savedBill} storeId={user?.storeId} userId={user?.uid} showToast={showToast} compact />}
           <Button variant="secondary" onClick={() => setB2BMode((enabled) => !enabled)} aria-pressed={b2bMode} disabled={!canWrite}>B2B Invoice {b2bMode ? 'On' : 'Off'}</Button>
@@ -792,7 +916,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           {canWrite && <Button onClick={handleSave} disabled={savingSale}><Save size={16} /> {savingSale ? 'Saving…' : 'Complete Sale'}</Button>}
         </div>
 
+        {substitutes.length > 0 && <section className="mb-3 rounded-xl border border-sky-400/20 bg-sky-400/5 p-3 no-print" aria-label="In-stock salt substitutes"><p className="text-sm font-semibold text-white">Same-composition alternatives in stock</p><div className="mt-2 flex flex-wrap gap-2">{substitutes.map((item) => <button type="button" key={item.id} onClick={() => selectSubstitute(item)} className="rounded-lg border border-slate-600 px-3 py-2 text-left text-xs text-slate-200">{item.name} · {item.qty} in stock</button>)}</div></section>}
+
         <section className="mb-3 rounded-xl border border-white/10 bg-ink-900/70 p-4 no-print"><label className="flex items-center gap-3 text-sm font-semibold text-white"><input type="checkbox" checked={homeDelivery} onChange={(event) => setHomeDelivery(event.target.checked)} disabled={!canWrite} /> Arrange home delivery for this bill</label>  {homeDelivery && <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs text-slate-400">Customer mobile<input type="tel" inputMode="tel" value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} className="field" required /></label><label className="grid gap-1 text-xs text-slate-400 sm:col-span-2">Delivery address<textarea value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} className="field min-h-20" required /></label><p className="text-xs text-slate-400">This delivery will appear in the Deliveries queue after the bill is saved.</p></div>}</section>
+  {requiresDrugDetails && <section className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/5 p-4 no-print" aria-label="Prescription details"><p className="mb-3 text-sm font-semibold text-amber-100">Schedule H / H1 medicine in this bill · capture prescription details</p><div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1 text-xs text-slate-400">Doctor name<input value={buyer.doctorName} onChange={(event) => editInvoiceDocument('buyer', 'doctorName', event.target.value)} className="field" placeholder="Prescribing doctor" /></label><label className="grid gap-1 text-xs text-slate-400">Patient name<input value={buyer.patientName} onChange={(event) => editInvoiceDocument('buyer', 'patientName', event.target.value)} className="field" placeholder="Patient name" /></label><label className="grid gap-1 text-xs text-slate-400">Patient age<input inputMode="numeric" value={buyer.patientAge} onChange={(event) => editInvoiceDocument('buyer', 'patientAge', event.target.value)} className="field" placeholder="Age" /></label></div></section>}
   {selectedCustomer && <section className="mb-3 flex flex-col gap-3 rounded-xl border border-brand-green/20 bg-brand-green/[0.05] p-4 sm:flex-row sm:items-end sm:justify-between no-print" aria-label="Customer loyalty points"><div><p className="font-semibold text-white">{selectedCustomer.name} · {pointsAvailable} loyalty points</p><p className="text-xs text-slate-400">Earn {loyaltyConfig.pointsPerHundred ?? 1} point(s) per ₹100 on fully paid bills.</p></div><label className="grid gap-1 text-xs text-slate-400">Redeem points<input type="number" min="0" max={pointsAvailable} step="1" value={redeemPoints} onChange={(event) => setRedeemPoints(event.target.value)} className="field w-40" />{pointsRedeemed > 0 && <span>Discount {formatMoney(redemptionValue)}</span>}</label></section>}
   {b2bMode && <section className="mb-3 grid gap-3 rounded-xl border border-brand-sky/20 bg-brand-sky/[0.06] p-4 sm:grid-cols-2 lg:grid-cols-3 no-print" aria-label="Optional B2B buyer details">
           <label className="grid gap-1 text-xs text-slate-400">Buyer Business / Shop Name<input value={buyer.businessName || buyer.name} onChange={(event) => setBuyer((current) => ({ ...current, businessName: event.target.value, name: event.target.value }))} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>

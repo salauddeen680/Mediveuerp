@@ -1,21 +1,25 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, Search } from 'lucide-react';
 import { calcLine, emptyItem } from '../../lib/invoice';
 import { formatINR, toNumber } from '../../lib/format';
 import { isComposing } from '../ui';
-import BarcodeScanner from '../BarcodeScanner';
+const BarcodeScanner = lazy(() => import('../BarcodeScanner'));
 
-export const fromInventory = (inv, retailMode = false) => ({
+export const fromInventory = (inv, retailMode = false) => {
+  const fefoBatch = [...(inv.batches || [])].filter((batch) => Number(batch.qty || 0) > 0).sort((a, b) => new Date(a.expiryDate || '9999-12-31') - new Date(b.expiryDate || '9999-12-31'))[0];
+  const warrantyValue = String(inv.warranty || '').match(/(\d+)\s*(year|month)/i);
+  const warrantyExpiry = warrantyValue ? (() => { const date = new Date(); const count = Number(warrantyValue[1]) * (warrantyValue[2].toLowerCase() === 'year' ? 12 : 1); date.setMonth(date.getMonth() + count); return date.toISOString().slice(0, 10); })() : '';
+  return ({
   ...emptyItem(),
   inventoryId: inv.id,
   description: inv.name || '',
   salt: inv.salt || inv.composition || '',
   manufacturer: inv.manufacturer || inv.company || '',
   hsn: inv.hsn || '',
-  batch: inv.batchNo && inv.batchNo !== 'N/A' ? inv.batchNo : '',
-  expiry: inv.expiryDate ? String(inv.expiryDate).slice(0, 7) : '',
+  batch: fefoBatch?.batchNo || (inv.batchNo && inv.batchNo !== 'N/A' ? inv.batchNo : ''),
+  expiry: fefoBatch?.expiryDate || (inv.expiryDate ? String(inv.expiryDate).slice(0, 7) : ''),
   packType: inv.packType || (retailMode ? 'Unit' : 'Strip'),
-  packSize: inv.packSize || '',
+  packSize: inv.unitsPerPack || inv.packSize || '',
   packRate: inv.packRate || inv.sellingPrice || inv.rate || '',
   mrp: inv.mrp || '',
   rate: inv.sellingPrice || inv.rate || '',
@@ -25,7 +29,11 @@ export const fromInventory = (inv, retailMode = false) => ({
   warranty: inv.warranty || '',
   size: inv.size || '',
   color: inv.color || '',
-});
+  schedule: inv.schedule || '',
+  batches: inv.batches || [],
+  warrantyExpiry,
+  });
+};
 
 function qrLookupValues(rawValue) {
   const values = [String(rawValue || '').trim()];
@@ -160,7 +168,7 @@ export function ProductSearch({ inventory, barcodeInventory = inventory, onPick,
             aria-controls="product-results"
           />
         </div>
-        <BarcodeScanner buttonLabel="Scan" onScan={handleBarcode} className="shrink-0" />
+        <Suspense fallback={<span className="text-xs text-slate-500">Loading camera…</span>}><BarcodeScanner buttonLabel="Camera Scan" onScan={handleBarcode} className="shrink-0" /></Suspense>
       </div>
       {scanNotice && (
         <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">

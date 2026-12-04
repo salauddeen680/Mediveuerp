@@ -8,6 +8,8 @@ import { exportGSTR1, exportToCSV } from '../utils/excelExport';
 import { documentLabel } from '../lib/invoice';
 import B2BBillShare from './billing/B2BBillShare';
 
+const CAReports = React.lazy(() => import('./reports/CAReports.jsx'));
+
 // Card ka design wahi same rakha hai
 const Card = ({ children, className = '' }) => (
   <div className={`bg-slate-800/50 backdrop-blur-sm border border-slate-700/50 rounded-xl p-6 shadow-xl ${className}`}>
@@ -16,12 +18,15 @@ const Card = ({ children, className = '' }) => (
 );
 
 export default function Reports({ data, onOpenBill, storeId, userId, role = 'owner', canViewReportsAndGst = true }) {
+  const [showCAReports, setShowCAReports] = useState(false);
   const [staffFilter, setStaffFilter] = useState('all');
   const [activityDate, setActivityDate] = useState('');
   const [reportPeriod, setReportPeriod] = useState('thisMonth');
   const [customStart, setCustomStart] = useState(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01`);
   const [customEnd, setCustomEnd] = useState(new Date().toISOString().slice(0, 10));
   const [staff, setStaff] = useState([]);
+  const [purchases, setPurchases] = useState([]);
+  const [payroll, setPayroll] = useState([]);
   useEffect(() => {
     if (role !== 'owner' || !storeId) {
       setStaff([]);
@@ -30,6 +35,14 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
     return onSnapshot(collection(db, 'stores', storeId, 'members'), (snapshot) => {
       setStaff(snapshot.docs.map((member) => ({ id: member.id, ...member.data() })));
     }, (error) => console.warn('Store staff could not be loaded for reports:', error));
+  }, [role, storeId]);
+  useEffect(() => {
+    if (role !== 'owner' || !storeId) { setPurchases([]); return undefined; }
+    return onSnapshot(collection(db, 'stores', storeId, 'purchases'), (snapshot) => setPurchases(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), (error) => console.warn('Purchase entries could not be loaded for accounting:', error));
+  }, [role, storeId]);
+  useEffect(() => {
+    if (!['owner', 'accountant'].includes(role) || !storeId) { setPayroll([]); return undefined; }
+    return onSnapshot(collection(db, 'stores', storeId, 'payroll'), (snapshot) => setPayroll(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), (error) => console.warn('Payroll could not be loaded for accounting:', error));
   }, [role, storeId]);
   const allBills = (data?.bills || []).filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
   const staffByUid = useMemo(() => new Map(staff.map((member) => [member.uid || member.id, member])), [staff]);
@@ -176,6 +189,7 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
           </button>
           <button onClick={exportExpenses} className="flex-1 md:flex-none rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-bold text-white">Expenses CSV</button>
           <button onClick={exportStock} className="flex-1 md:flex-none rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-bold text-white">Stock CSV</button>
+          <button type="button" onClick={() => setShowCAReports((visible) => !visible)} className="flex-1 md:flex-none rounded-lg border border-sky-500/40 px-4 py-2.5 text-sm font-bold text-sky-100">CA reports &amp; Drug Register</button>
         </div>
       </div>
       
@@ -190,6 +204,8 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
         {reportPeriod === 'custom' && <><div><label htmlFor="report-start" className="mb-1 block text-xs font-bold text-slate-400">Start date</label><input id="report-start" type="date" value={customStart} onChange={(event) => setCustomStart(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white" /></div><div><label htmlFor="report-end" className="mb-1 block text-xs font-bold text-slate-400">End date</label><input id="report-end" type="date" value={customEnd} onChange={(event) => setCustomEnd(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white" /></div></>}
         <p className="text-xs text-slate-400">GST, HSN and exports: {rangeStart} to {rangeEnd}</p>
       </section>
+
+      {showCAReports && <React.Suspense fallback={<div className="rounded-xl border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400">Loading CA reports…</div>}><CAReports data={{ ...(data || {}), purchases, payroll }} storeId={storeId} startDate={rangeStart} endDate={rangeEnd} /></React.Suspense>}
 
       <section className="grid grid-cols-1 gap-4 md:grid-cols-3" aria-label="True net profit summaries">
         {[['Today', todayProfit], ['This Month', monthProfit], ['Selected Range', customProfit]].map(([label, summary]) => <Card key={label}><h3 className="text-sm font-bold uppercase tracking-wide text-slate-400">{label} · True Net Profit</h3><p className="mt-2 text-2xl font-black text-emerald-300">₹{summary.trueNetProfit.toFixed(2)}</p><dl className="mt-3 grid grid-cols-2 gap-2 text-xs"><dt className="text-slate-400">Gross sales</dt><dd className="text-right text-white">₹{summary.grossSales.toFixed(2)}</dd><dt className="text-slate-400">Estimated item profit</dt><dd className="text-right text-white">₹{summary.estimatedItemProfit.toFixed(2)}</dd><dt className="text-slate-400">Expenses</dt><dd className="text-right text-white">₹{summary.totalExpenses.toFixed(2)}</dd></dl></Card>)}
