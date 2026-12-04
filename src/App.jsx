@@ -17,6 +17,7 @@ import { permissionsFor } from './lib/permissions';
 import { apiUrl, parseApiResponse } from './lib/api';
 import { Toast, Spinner, BrandMark } from './components/ui';
 import PublicSite from './components/public/PublicSite';
+import OnlineStore from './components/public/OnlineStore';
 import StoreSetupError from './components/StoreSetupError';
 import { ApkUpdateModal } from './components/UpdatePrompt';
 import AndroidUpdateModal from './components/AndroidUpdateModal';
@@ -515,6 +516,9 @@ function AuthenticatedApp() {
         </section>
       </main>
     );
+  } else if (/^\/store\/[^/]+\/?$/.test(window.location.pathname)) {
+    const storeId = decodeURIComponent(window.location.pathname.split('/')[2] || '');
+    content = <OnlineStore storeId={storeId} />;
   } else if (view === 'admin') {
     const isSuperAdmin = user?.email?.toLowerCase() === 'admin@mediveu.com';
     content = !authReady

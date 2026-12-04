@@ -295,6 +295,22 @@ service cloud.firestore {
       }
     }
 
+    // Public storefront catalog contains only explicitly approved product fields.
+    match /public_catalogs/{storeId} {
+      allow get: if resource.data.get('enabled', false) == true;
+      allow list: if false;
+      allow create, update: if hasStoreEntitlement(storeId)
+        && isOwnerOrManager(storeId)
+        && request.resource.data.keys().hasOnly(['enabled', 'storeName', 'products', 'deliveryFee', 'minOrderAmount', 'updatedAt'])
+        && request.resource.data.enabled is bool
+        && request.resource.data.storeName is string
+        && request.resource.data.products is list
+        && request.resource.data.products.size() <= 2000
+        && request.resource.data.deliveryFee is number
+        && request.resource.data.minOrderAmount is number;
+      allow delete: if hasStoreEntitlement(storeId) && isOwnerOrManager(storeId);
+    }
+
     // =========================
     // 7. STORES COLLECTION
     // =========================
@@ -393,8 +409,8 @@ service cloud.firestore {
         }
 
         allow get: if isSuperAdmin()
-          || (signedIn() && (request.auth.uid == memberId || isOwnerOrManager(storeId)));
-        allow list: if isSuperAdmin() || isOwnerOrManager(storeId);
+          || (signedIn() && (request.auth.uid == memberId || isOwnerOrManager(storeId) || hasRole(storeId, ['accountant'])));
+        allow list: if isSuperAdmin() || isOwnerOrManager(storeId) || hasRole(storeId, ['accountant']);
 
         allow create: if isSuperAdmin() || (signedIn()
           && request.resource.data.uid == memberId
@@ -434,7 +450,8 @@ service cloud.firestore {
             'khata', 'khata_entries', 'udhaari', 'ledger', 'reminders', 'payment_reminders',
             'categories', 'sections', 'brands', 'units', 'batches', 'stock_adjustments',
             'returns', 'sales_returns', 'purchase_returns', 'quotations', 'estimates',
-            'expenses', 'cashbook', 'daybook', 'branches', 'stock_transfers', 'shifts', 'attendance'
+            'expenses', 'cashbook', 'daybook', 'branches', 'stock_transfers', 'shifts', 'attendance',
+            'payroll', 'deliveries', 'online_orders', 'crm_reminders'
           ];
         }
 
@@ -456,6 +473,80 @@ service cloud.firestore {
           return collectionName in ['bills', 'returns', 'sales_returns', 'quotations', 'estimates'];
         }
 
+        function validOnlineOrderBill() {
+          let orderId = request.resource.data.get('onlineOrderId', '');
+          let orderPath = /databases/$(database)/documents/stores/$(storeId)/online_orders/$(orderId);
+          return collectionName == 'bills'
+            && request.resource.data.get('source', '') == 'online_order'
+            && orderId is string && orderId.size() > 0
+            && request.resource.data.get('createdBy', '') == request.auth.uid
+            && request.resource.data.get('status', '') == 'final'
+            && request.resource.data.get('items', []) is list
+            && request.resource.data.items.size() > 0
+            && request.resource.data.items.size() <= 30
+            && request.resource.data.get('inventoryIds', []) is list
+            && request.resource.data.get('totals', {}).get('grandTotal', -1) is number
+            && request.resource.data.totals.grandTotal >= 0
+            && hasRole(storeId, ['owner', 'manager', 'accountant'])
+            && existsAfter(orderPath)
+            && getAfter(orderPath).data.get('status', '') == 'Converted'
+            && getAfter(orderPath).data.get('convertedToBillId', '') == documentId
+            && request.resource.data.get('items', []) == getAfter(orderPath).data.get('items', [])
+            && request.resource.data.get('inventoryIds', []) == getAfter(orderPath).data.get('inventoryIds', [])
+            && request.resource.data.totals.grandTotal == getAfter(orderPath).data.total
+            && request.resource.data.buyerDetails.name == getAfter(orderPath).data.customerName
+            && request.resource.data.buyerDetails.phone == getAfter(orderPath).data.customerPhone
+            && request.resource.data.buyerDetails.address == getAfter(orderPath).data.address;
+        }
+
+        function validOrderStockDeduction() {
+          let orderId = request.resource.data.get('phase3OrderId', '');
+          let billId = request.resource.data.get('phase3BillId', '');
+          let orderPath = /databases/$(database)/documents/stores/$(storeId)/online_orders/$(orderId);
+          let billPath = /databases/$(database)/documents/stores/$(storeId)/bills/$(billId);
+          return collectionName == 'inventory'
+            && hasRole(storeId, ['owner', 'manager', 'accountant'])
+            && orderId is string && billId is string
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'updatedAt', 'phase3OrderId', 'phase3BillId'])
+            && request.resource.data.get('qty', -1) is number
+            && request.resource.data.qty >= 0
+            && request.resource.data.qty < resource.data.get('qty', 0)
+            && existsAfter(orderPath)
+            && getAfter(orderPath).data.get('convertedToBillId', '') == billId
+            && existsAfter(billPath)
+            && getAfter(billPath).data.get('source', '') == 'online_order'
+            && getAfter(billPath).data.get('onlineOrderId', '') == orderId
+            && getAfter(billPath).data.get('inventoryIds', []).hasAny([documentId]);
+        }
+
+        function validPublicOnlineOrder() {
+          let catalog = /databases/$(database)/documents/public_catalogs/$(storeId);
+          return collectionName == 'online_orders'
+            && exists(catalog)
+            && get(catalog).data.get('enabled', false) == true
+            && request.resource.data.keys().hasOnly([
+              'customerName', 'customerPhone', 'address', 'paymentPreference',
+              'items', 'subtotal', 'deliveryFee', 'total', 'status', 'createdAt'
+            ])
+            && request.resource.data.keys().hasAll(['customerName', 'customerPhone', 'address', 'items', 'total', 'status'])
+            && request.resource.data.customerName is string
+            && request.resource.data.customerName.size() > 0
+            && request.resource.data.customerName.size() <= 100
+            && request.resource.data.customerPhone is string
+            && request.resource.data.customerPhone.matches('^[0-9]{10,15}$')
+            && request.resource.data.address is string
+            && request.resource.data.address.size() > 0
+            && request.resource.data.address.size() <= 500
+            && request.resource.data.paymentPreference in ['Cash on Delivery', 'Pay via UPI']
+            && request.resource.data.items is list
+            && request.resource.data.items.size() > 0
+            && request.resource.data.items.size() <= 30
+            && request.resource.data.total is number
+            && request.resource.data.total > 0
+            && request.resource.data.total <= 1000000
+            && request.resource.data.status == 'New';
+        }
+
         function roleCanRead() {
           return isAllowedCollection() && (
             isStoreOwner(storeId)
@@ -466,7 +557,7 @@ service cloud.firestore {
               && (collectionName != 'suppliers' || hasRole(storeId, ['accountant']) || hasPermission(storeId, 'canManageKhata', false) || hasPermission(storeId, 'canAddOrImportStock', false))
               && (collectionName != 'purchases' || collectionName != 'purchase_returns' || hasPermission(storeId, 'canAddOrImportStock', false))
               && (collectionName != 'payments' || isOwnerOrManager(storeId))
-              && (!(collectionName in ['branches', 'stock_transfers', 'shifts', 'attendance']) || isOwnerOrManager(storeId)))
+              && (!(collectionName in ['branches', 'stock_transfers', 'shifts', 'attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders']) || hasRole(storeId, ['owner', 'manager', 'accountant'])))
           );
         }
 
@@ -491,7 +582,12 @@ service cloud.firestore {
         function roleCanCreate() {
           // NOTE: 'payments' is strictly excluded from client create/update/delete
           return collectionName != 'payments' && isAllowedCollection() && (
-            isStoreOwner(storeId)
+            validPublicOnlineOrder()
+            || validOnlineOrderBill()
+            || isStoreOwner(storeId)
+            || (collectionName == 'expenses' && request.resource.data.get('type', '') == 'Staff Salary' && hasRole(storeId, ['owner', 'manager', 'accountant']))
+            || (collectionName == 'cashbook' && request.resource.data.get('type', '') == 'staff_salary' && hasRole(storeId, ['owner', 'manager', 'accountant']))
+            || (collectionName in ['attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders'] && hasRole(storeId, ['owner', 'manager', 'accountant']))
             || (collectionName == 'bills' && billDiscountWithinLimit()
               && hasPermission(storeId, 'canCreateBill', true)
               && hasRole(storeId, ['manager', 'worker'])
@@ -510,6 +606,7 @@ service cloud.firestore {
               && request.resource.data.get('createdByUid', '') == request.auth.uid
               && request.resource.data.get('createdByName', '') is string)
             || (collectionName in ['settings', 'branches', 'stock_transfers', 'shifts', 'attendance'] && isOwnerOrManager(storeId))
+            || (collectionName in ['attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders'] && hasRole(storeId, ['owner', 'manager', 'accountant']))
           );
         }
 
@@ -540,6 +637,7 @@ service cloud.firestore {
             ))
             || (collectionName in ['returns', 'sales_returns', 'quotations', 'estimates']
               && hasRole(storeId, ['manager']) && hasPermission(storeId, 'canEditOrDeleteBill', true))
+            || validOrderStockDeduction()
             || (collectionName == 'inventory' && (
               (hasPermission(storeId, 'canDeleteOrAdjustStock', false) && hasRole(storeId, ['manager', 'worker']))
               || (hasPermission(storeId, 'canAddOrImportStock', false)
@@ -558,6 +656,7 @@ service cloud.firestore {
             || (collectionName == 'suppliers' && hasPermission(storeId, 'canManageKhata', false))
             || (collectionName in ['purchases', 'purchase_returns'] && hasPermission(storeId, 'canAddOrImportStock', false))
             || (collectionName in ['settings', 'branches', 'stock_transfers', 'shifts', 'attendance'] && isOwnerOrManager(storeId))
+            || (collectionName in ['attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders'] && hasRole(storeId, ['owner', 'manager', 'accountant']))
           );
         }
 
@@ -574,7 +673,8 @@ service cloud.firestore {
 
         allow read: if hasStoreEntitlement(storeId) && roleCanRead();
 
-        allow create: if (migrationOwner(storeId)
+        allow create: if validPublicOnlineOrder()
+          || (migrationOwner(storeId)
             && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions'])
           || (hasStoreEntitlement(storeId) && roleCanCreate());
 

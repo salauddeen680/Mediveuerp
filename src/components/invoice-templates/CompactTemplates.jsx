@@ -32,7 +32,7 @@ export function CompactTemplate({ doc }) {
           <div className="mt-1 text-right text-[9px] font-bold text-emerald-700">Savings vs. MRP: ₹{fmt(savings)}</div>
         </div>
       </div>
-      {options.showPaymentDetails !== false && <div className="mt-3 flex items-start justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.balanceDue} invoiceNumber={invoice.invoiceNumber} /></div>}
+      {options.showPaymentDetails !== false && <div className="mt-3 flex items-start justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={invoice.invoiceNumber} /></div>}
       <div className="mt-5"><Signature store={store} accent={accent} onEdit={doc.onEdit} /></div>
     </Paper>
   );
@@ -98,7 +98,7 @@ function ThermalReceipt({ doc, width, fontSize }) {
       {(invoice.notes || doc.onEdit) && <div className="invoice-optional">Note: <InlineField value={invoice.notes} onChange={doc.onEdit ? (value) => doc.onEdit('invoice', 'notes', value) : undefined} label="Invoice notes" optional placeholder="Note" /></div>}
       {dash}
       <div className="text-center">
-        {options.showPaymentDetails !== false && <UpiQrCode store={store} amount={totals.balanceDue} invoiceNumber={invoice.invoiceNumber} />}
+        {options.showPaymentDetails !== false && <UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={invoice.invoiceNumber} />}
         {options.showPaymentDetails !== false && store.upiId && <div className="font-bold">UPI: {store.upiId}</div>}
         <div className="font-semibold">Thank you! Visit again.</div>
         <div className="text-gray-500" style={{ fontSize: fontSize - 2 }}>Powered by MEDIVEU ERP</div>
@@ -128,7 +128,7 @@ export function KiranaTemplate({ doc }) {
         {savings > 0 && <div className="mb-2 text-center text-xs font-bold text-emerald-800">You saved ₹{fmt(savings)} vs MRP</div>}
         <TotalsBox totals={totals} taxMode={options.taxMode} accent={accent} onEdit={doc.onEdit} />
       </div>
-      {options.showPaymentDetails !== false && <div className="mt-3 flex justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.balanceDue} invoiceNumber={invoice.invoiceNumber} /></div>}
+      {options.showPaymentDetails !== false && <div className="mt-3 flex justify-between gap-3 text-[9px]"><BankAndTerms store={store} compact onEdit={doc.onEdit} /><UpiQrCode store={store} amount={totals.grandTotal} invoiceNumber={invoice.invoiceNumber} /></div>}
       <div className="mt-3 text-center text-xs font-semibold text-emerald-900">Thank you for shopping with us</div>
     </Paper>
   );

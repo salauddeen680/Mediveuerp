@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
-import { collection, onSnapshot, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, query, where, serverTimestamp } from 'firebase/firestore';
+import { formatMoney, formatDate, toNumber } from '../lib/format';
 import { Users, Plus, FileText, Search } from 'lucide-react';
 
 // 🔥 YAHAN HUMNE NAYI FILE KO LINK KIYA HAI 🔥
 import CustomerLedger from './CustomerLedger';
+import CustomerProfile from './CustomerProfile';
 import { readableFirebaseError } from '../lib/firebaseError';
 
 export default function Customers({ user, canEdit = true, showToast }) {
@@ -17,6 +19,7 @@ export default function Customers({ user, canEdit = true, showToast }) {
   
   // 🔥 LINKING STATE: Jab ye set hoga, tab Khata khulega 🔥
   const [selectedCustomerForLedger, setSelectedCustomerForLedger] = useState(null);
+  const [selectedCustomerProfile, setSelectedCustomerProfile] = useState(null);
 
   // Naya Customer add karne ke states
   const [showAddModal, setShowAddModal] = useState(false);
@@ -68,6 +71,8 @@ export default function Customers({ user, canEdit = true, showToast }) {
       />
     );
   }
+
+  if (selectedCustomerProfile) return <CustomerProfile user={user} customer={selectedCustomerProfile} onBack={() => setSelectedCustomerProfile(null)} onLedger={() => { setSelectedCustomerForLedger(selectedCustomerProfile); setSelectedCustomerProfile(null); }} />;
 
   // SEARCH FILTER
   const filteredCustomers = customers.filter(c => 
@@ -128,10 +133,10 @@ export default function Customers({ user, canEdit = true, showToast }) {
                     <td className="p-4 font-bold uppercase">{cust.gstin || '-'}</td>
                     <td className="p-4 text-center">
                       {user.role !== 'worker' ? <button
-                        onClick={() => setSelectedCustomerForLedger(cust)}
+                        onClick={() => setSelectedCustomerProfile(cust)}
                         className="flex items-center justify-center w-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 py-2 rounded border border-emerald-500/20 font-bold transition-colors"
                       >
-                        <FileText size={16} className="mr-2"/> View Ledger (Khata)
+                        <FileText size={16} className="mr-2"/> View 360° Profile
                       </button> : <span className="text-xs text-slate-500">Billing access</span>}
                     </td>
                   </tr>

@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen } from 'lucide-react';
+import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen, ClipboardCheck, Wallet, Store } from 'lucide-react';
 import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../../lib/androidUpdates';
 import { BrandMark, Spinner, cn } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
@@ -24,6 +24,7 @@ const SettingsView = lazy(() => import('../SettingsView'));
 const ReferralCenter = lazy(() => import('../ReferralCenter'));
 const TeamAccess = lazy(() => import('../TeamAccess'));
 const ProOperations = lazy(() => import('../ProOperations'));
+const PhaseThree = lazy(() => import('../PhaseThree'));
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: Home },
@@ -37,6 +38,11 @@ const NAV = [
   { id: 'returns', label: 'Returns', icon: Receipt },
   { id: 'expenses', label: 'Expenses', icon: IndianRupee },
   { id: 'cashbook', label: 'Daily Cashbook', icon: BookOpen },
+  { id: 'deliveries', label: 'Deliveries', icon: Truck },
+  { id: 'onlineOrders', label: 'Online Orders', icon: Store },
+  { id: 'attendance', label: 'Attendance', icon: ClipboardCheck },
+  { id: 'payroll', label: 'Payroll', icon: Wallet },
+  { id: 'crm', label: 'Customer Reminders', icon: Users },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'team', label: 'Staff / Team Management', icon: Users },
   { id: 'plans', label: 'Upgrade Plan', icon: Crown },
@@ -204,10 +210,15 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
       case 'suppliers': return <Suppliers user={user} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
       case 'supplierLedger': return <SupplierLedger user={user} supplier={activeSupplier} onBack={() => go('suppliers')} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} />;
       case 'purchaseEntry': return <PurchaseEntry user={user} storeType={userData?.storeType} preSelectedSupplier={activeSupplier} onNavigate={go} showToast={showToast} canEdit={role === 'owner' || permissions.canAddOrImportStock === true} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} canManageKhata={role === 'owner' || permissions.canManageKhata === true} />;
+      case 'deliveries':
+      case 'onlineOrders':
+      case 'attendance':
+      case 'payroll':
+      case 'crm': return <PhaseThree section={path} activeStoreId={activeStoreId} role={role} user={user} inventory={safeData.inventory} bills={safeData.bills} customers={safeData.customers} showToast={showToast} />;
       case 'expenses':
       case 'cashbook':
       case 'returns':
-      case 'quotations': return <ProOperations initialSection={path} navigate={go} user={{ ...user, storeId: activeStoreId || user.storeId, role }} data={safeData} showToast={showToast} />;
+      case 'quotations': return <ProOperations initialSection={path} navigate={go} user={{ ...user, storeId: activeStoreId || user.storeId, role }} settings={userData?.settings || {}} data={safeData} showToast={showToast} />;
       case 'reports': return <Reports data={{ ...safeData, medicines: safeData.inventory }} storeId={user?.storeId} userId={user?.uid} role={role} canViewReportsAndGst={role === 'owner' || role === 'accountant' || permissions.canViewReportsAndGst === true} staff={data.members || []} onOpenBill={(bill) => go('billing', bill)} />;
       case 'plans': return <SubscriptionPlans user={user} userData={userData} showToast={showToast} navigate={(v, p) => (v === 'public' ? navigate(v, p) : go(p === 'pos' ? 'billing' : p || 'dashboard'))} />;
       case 'referrals': return <ReferralCenter user={user} userData={userData} showToast={showToast} />;

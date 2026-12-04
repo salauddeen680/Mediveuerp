@@ -11,6 +11,7 @@ import InvoicePreview from '../invoice-templates/InvoicePreview';
 import { getTemplate, ACCENTS } from '../invoice-templates';
 import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, documentLabel } from '../../lib/invoice';
 import { stockChanges, validateLines } from '../../lib/billRevision';
+import { calculateLoyaltyPoints } from '../../lib/phase3';
 import { formatMoney, todayISO, toNumber } from '../../lib/format';
 import { isPlanBlocked } from '../../lib/plan';
 import { downloadPdf, printInvoice, shareInvoice } from './exportInvoice';
@@ -71,6 +72,8 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [extraDiscount, setExtraDiscount] = useState('');
   const [additionalCharge, setAdditionalCharge] = useState('');
   const [amountReceived, setAmountReceived] = useState('');
+  const [redeemPoints, setRedeemPoints] = useState('');
+  const [homeDelivery, setHomeDelivery] = useState(false);
   const [showPaymentDetails, setShowPaymentDetails] = useState(true);
   const [billEvents, setBillEvents] = useState([]);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -138,6 +141,8 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setAccent(editBill.options?.accent || ACCENTS[0]);
     setTaxMode(editBill.options?.taxMode || 'intra');
     setExtraDiscount(editBill.options?.extraDiscount || '');
+    setRedeemPoints(editBill.options?.loyaltyPointsRedeemed || '');
+    setHomeDelivery(Boolean(editBill.deliveryId));
     setAdditionalCharge(editBill.options?.additionalCharge || '');
     setAmountReceived(editBill.options?.amountReceived || '');
     setShowPaymentDetails(editBill.options?.showPaymentDetails !== false);
@@ -166,15 +171,20 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setInvoice((prev) => ({ ...prev, invoiceNumber: nextInvoiceNumber(bills, prefix) }));
   }, [bills, prefix, savedId]);
 
+  const selectedCustomer = useMemo(() => customers.find((entry) => entry.name?.trim().toLowerCase() === String(buyer.name || '').trim().toLowerCase() || (buyer.phone && String(entry.phone || '').replace(/\D/g, '') === String(buyer.phone).replace(/\D/g, ''))), [customers, buyer.name, buyer.phone]);
+  const loyaltyConfig = userData?.settings?.loyalty || {};
+  const pointsAvailable = Math.max(0, Number(selectedCustomer?.loyaltyPoints || 0) + (savedBill?.customerId === selectedCustomer?.id ? Number(savedBill?.options?.loyaltyPointsRedeemed || 0) : 0));
+  const pointsRedeemed = Math.min(pointsAvailable, Math.max(0, Math.floor(toNumber(redeemPoints))));
+  const redemptionValue = pointsRedeemed * Math.max(0, Number(loyaltyConfig.rupeesPerPoint ?? 1));
   const totals = useMemo(() => {
-    const computed = calcTotals(items, { taxMode, extraDiscount });
+    const computed = calcTotals(items, { taxMode, extraDiscount: toNumber(extraDiscount) + redemptionValue });
     const charge = toNumber(additionalCharge);
     const due = Math.max(0, Math.round(computed.grandTotal + charge));
     const received = String(amountReceived).trim() === '' && invoice.paymentMode !== 'Credit'
       ? due
       : Math.min(due, Math.max(0, toNumber(amountReceived)));
     return { ...computed, additionalCharge: charge, amountReceived: received, grandTotal: due, balanceDue: Math.max(0, due - received) };
-  }, [items, taxMode, extraDiscount, additionalCharge, amountReceived, invoice.paymentMode]);
+  }, [items, taxMode, extraDiscount, redemptionValue, additionalCharge, amountReceived, invoice.paymentMode]);
   const template = getTemplate(templateId);
 
   const editInvoiceDocument = (section, key, value) => {
@@ -331,6 +341,8 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     setStoreOverrides({});
     setItems([emptyItem()]);
     setExtraDiscount('');
+    setRedeemPoints('');
+    setHomeDelivery(false);
     setAdditionalCharge('');
     setAmountReceived('');
     setShowPaymentDetails(true);
@@ -395,6 +407,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       ? storeDocument(user.storeId, 'bills', savedId)
       : doc(storeCollection(user.storeId, 'bills'));
     const buyerName = String(buyer.name || '').trim();
+    if (homeDelivery && (!String(buyer.address || '').trim() || String(buyer.phone || '').replace(/\D/g, '').length < 10)) {
+      showToast('Home delivery needs a customer address and mobile number.', 'error');
+      return null;
+    }
     const canManageKhata = role === 'owner' || permissions.canManageKhata === true;
     const normalizedPhone = String(buyer.phone || '').replace(/\D/g, '');
     const customer = canManageKhata && buyerName && buyerName.toLowerCase() !== 'cash'
@@ -407,11 +423,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     if (canManageKhata && buyerName && buyerName.toLowerCase() !== 'cash' && !customerId) {
       const customerRef = doc(storeCollection(user.storeId, 'customers'));
       customerId = customerRef.id;
-      batch.set(customerRef, { ...buyer, name: buyerName, createdAt: serverTimestamp() });
+      batch.set(customerRef, { ...buyer, name: buyerName, loyaltyPoints: 0, createdAt: serverTimestamp() });
     }
 
     const isCredit = invoice.paymentMode === 'Credit';
     const paidAmount = totals.amountReceived;
+    const oldRedeemed = Number(existing?.options?.loyaltyPointsRedeemed || 0);
+    const loyaltyEarned = totals.balanceDue <= 0 && totals.grandTotal > 0 && !['estimate', 'proforma', 'delivery-challan'].includes(invoice.docType)
+      ? calculateLoyaltyPoints(paidAmount, Number(loyaltyConfig.pointsPerHundred ?? 1)) : 0;
     const shouldPostLedger = Boolean(canManageKhata && customerId && !['estimate', 'proforma', 'delivery-challan'].includes(invoice.docType));
     let ledgerTxnId = existing?.ledgerTxnId || '';
     let paymentTxnId = existing?.paymentTxnId || '';
@@ -475,10 +494,26 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       }
     }
 
-    if (!existing) billPayload.createdAt = serverTimestamp();
-    billPayload.ledgerTxnId = ledgerTxnId;
-    billPayload.paymentTxnId = paymentTxnId;
-    batch.set(billRef, billPayload, { merge: Boolean(existing) });
+    const oldEarned = Number(existing?.loyaltyPointsEarned || 0);
+    const oldCustomerId = existing?.customerId || '';
+    if (oldCustomerId && oldCustomerId === customerId) {
+      const delta = loyaltyEarned - pointsRedeemed - oldEarned + oldRedeemed;
+      if (delta) batch.set(storeDocument(user.storeId, 'customers', customerId), { loyaltyPoints: increment(delta) }, { merge: true });
+    } else {
+      if (oldCustomerId) batch.set(storeDocument(user.storeId, 'customers', oldCustomerId), { loyaltyPoints: increment(oldRedeemed - oldEarned) }, { merge: true });
+      if (customerId && (loyaltyEarned || pointsRedeemed)) batch.set(storeDocument(user.storeId, 'customers', customerId), { loyaltyPoints: increment(loyaltyEarned - pointsRedeemed) }, { merge: true });
+    }
+  billPayload.loyaltyPointsEarned = loyaltyEarned;
+  billPayload.options = { ...billPayload.options, loyaltyPointsRedeemed: pointsRedeemed };
+  if (homeDelivery) {
+    const deliveryRef = existing?.deliveryId ? storeDocument(user.storeId, 'deliveries', existing.deliveryId) : doc(storeCollection(user.storeId, 'deliveries'));
+    billPayload.deliveryId = deliveryRef.id;
+    batch.set(deliveryRef, { source: 'bill', billId: billRef.id, customerName: buyerName || 'Customer', customerPhone: String(buyer.phone || '').trim(), address: String(buyer.address || '').trim(), amount: totals.grandTotal, paymentMode: invoice.paymentMode === 'UPI' ? 'UPI' : 'Cash', updatedAt: serverTimestamp(), ...(!existing?.deliveryId ? { status: 'Pending', createdAt: serverTimestamp() } : {}) }, { merge: true });
+  }
+  if (!existing) billPayload.createdAt = serverTimestamp();
+  billPayload.ledgerTxnId = ledgerTxnId;
+  billPayload.paymentTxnId = paymentTxnId;
+  batch.set(billRef, billPayload, { merge: Boolean(existing) });
 
     for (const [id, delta] of stockChanges(existing, billPayload, inventory)) {
       const stockItem = inventory.find((entry) => entry.id === id);
@@ -523,7 +558,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       showToast(existing ? 'Invoice updated' : 'Invoice saved');
     }
     return billRef.id;
-  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides, showPaymentDetails, b2bMode]);
+  }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides, showPaymentDetails, b2bMode, pointsRedeemed, loyaltyConfig, homeDelivery]);
 
   const handleSaveDraft = async () => {
     if (!user || locked || !canWrite) return;
@@ -757,7 +792,9 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           {canWrite && <Button onClick={handleSave} disabled={savingSale}><Save size={16} /> {savingSale ? 'Saving…' : 'Complete Sale'}</Button>}
         </div>
 
-        {b2bMode && <section className="mb-3 grid gap-3 rounded-xl border border-brand-sky/20 bg-brand-sky/[0.06] p-4 sm:grid-cols-2 lg:grid-cols-3 no-print" aria-label="Optional B2B buyer details">
+        <section className="mb-3 rounded-xl border border-white/10 bg-ink-900/70 p-4 no-print"><label className="flex items-center gap-3 text-sm font-semibold text-white"><input type="checkbox" checked={homeDelivery} onChange={(event) => setHomeDelivery(event.target.checked)} disabled={!canWrite} /> Arrange home delivery for this bill</label>  {homeDelivery && <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs text-slate-400">Customer mobile<input type="tel" inputMode="tel" value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} className="field" required /></label><label className="grid gap-1 text-xs text-slate-400 sm:col-span-2">Delivery address<textarea value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} className="field min-h-20" required /></label><p className="text-xs text-slate-400">This delivery will appear in the Deliveries queue after the bill is saved.</p></div>}</section>
+  {selectedCustomer && <section className="mb-3 flex flex-col gap-3 rounded-xl border border-brand-green/20 bg-brand-green/[0.05] p-4 sm:flex-row sm:items-end sm:justify-between no-print" aria-label="Customer loyalty points"><div><p className="font-semibold text-white">{selectedCustomer.name} · {pointsAvailable} loyalty points</p><p className="text-xs text-slate-400">Earn {loyaltyConfig.pointsPerHundred ?? 1} point(s) per ₹100 on fully paid bills.</p></div><label className="grid gap-1 text-xs text-slate-400">Redeem points<input type="number" min="0" max={pointsAvailable} step="1" value={redeemPoints} onChange={(event) => setRedeemPoints(event.target.value)} className="field w-40" />{pointsRedeemed > 0 && <span>Discount {formatMoney(redemptionValue)}</span>}</label></section>}
+  {b2bMode && <section className="mb-3 grid gap-3 rounded-xl border border-brand-sky/20 bg-brand-sky/[0.06] p-4 sm:grid-cols-2 lg:grid-cols-3 no-print" aria-label="Optional B2B buyer details">
           <label className="grid gap-1 text-xs text-slate-400">Buyer Business / Shop Name<input value={buyer.businessName || buyer.name} onChange={(event) => setBuyer((current) => ({ ...current, businessName: event.target.value, name: event.target.value }))} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
           <label className="grid gap-1 text-xs text-slate-400">Buyer GSTIN<input value={buyer.gstin} onChange={(event) => editInvoiceDocument('buyer', 'gstin', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
           <label className="grid gap-1 text-xs text-slate-400">Buyer DL No. (optional)<input value={buyer.dlNumber} onChange={(event) => editInvoiceDocument('buyer', 'dlNumber', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
