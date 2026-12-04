@@ -23,7 +23,7 @@ export const exportToCSV = (data, filename = 'GST_Report.csv') => {
   }
 
   const csvString = csvRows.join('\n');
-  const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob([`\uFEFF${csvString}`], { type: 'text/csv;charset=utf-8;' });
   
   // Auto Download Trigger
   const url = URL.createObjectURL(blob);

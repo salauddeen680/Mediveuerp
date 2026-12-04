@@ -18,6 +18,9 @@ const Card = ({ children, className = '' }) => (
 export default function Reports({ data, onOpenBill, storeId, userId, role = 'owner', canViewReportsAndGst = true }) {
   const [staffFilter, setStaffFilter] = useState('all');
   const [activityDate, setActivityDate] = useState('');
+  const [reportPeriod, setReportPeriod] = useState('thisMonth');
+  const [customStart, setCustomStart] = useState(`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01`);
+  const [customEnd, setCustomEnd] = useState(new Date().toISOString().slice(0, 10));
   const [staff, setStaff] = useState([]);
   useEffect(() => {
     if (role !== 'owner' || !storeId) {
@@ -85,6 +88,47 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
     const timeB = b.createdAt?.seconds || (typeof b.createdAt === 'number' ? b.createdAt / 1000 : 0);
     return timeB - timeA;
   });
+  const recordDate = (record) => {
+    const raw = record.invoiceDetails?.date || record.date || record.createdAt;
+    const date = raw?.toDate ? raw.toDate() : raw?.seconds ? new Date(raw.seconds * 1000) : new Date(raw || 0);
+    return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+  };
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const monthStart = `${todayKey.slice(0, 7)}-01`;
+  const lastMonthDate = new Date(); lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
+  const quarterStart = `${todayKey.slice(0, 4)}-${String(Math.floor(new Date().getMonth() / 3) * 3 + 1).padStart(2, '0')}-01`;
+  const rangeStart = reportPeriod === 'thisMonth' ? monthStart : reportPeriod === 'lastMonth' ? `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}-01` : reportPeriod === 'thisQuarter' ? quarterStart : customStart;
+  const rangeEnd = reportPeriod === 'thisMonth' ? todayKey : reportPeriod === 'lastMonth' ? new Date(lastMonthDate.getFullYear(), lastMonthDate.getMonth() + 1, 0).toISOString().slice(0, 10) : reportPeriod === 'thisQuarter' ? todayKey : customEnd;
+  const within = (record, start, end) => { const date = recordDate(record); return date && date >= start && date <= end; };
+  const inventoryById = new Map((data?.inventory || []).map((item) => [item.id, item]));
+  const profitFor = (start, end) => {
+    const rangeBills = allBills.filter((bill) => within(bill, start, end));
+    const rangeExpenses = (data?.expenses || []).filter((entry) => within(entry, start, end));
+    const grossSales = rangeBills.reduce((sum, bill) => sum + Number(bill.totals?.grandTotal ?? bill.total ?? 0), 0);
+    const estimatedItemProfit = rangeBills.reduce((sum, bill) => sum + (bill.items || bill.lineItems || []).reduce((lineSum, line) => {
+      const inventoryItem = inventoryById.get(line.inventoryId || line.productId || line.id) || {};
+      const qty = Number(line.qty ?? line.quantity ?? 0);
+      const sale = Number(line.taxableValue ?? line.amount ?? line.total ?? (qty * Number(line.rate ?? line.price ?? line.sellingPrice ?? 0)));
+      const cost = Number(line.purchasePrice ?? line.costPrice ?? line.purchaseRate ?? inventoryItem.purchasePrice ?? inventoryItem.costPrice ?? inventoryItem.purchaseRate ?? 0);
+      return lineSum + sale - cost * qty;
+    }, 0), 0);
+    const totalExpenses = rangeExpenses.reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+    return { grossSales, estimatedItemProfit, totalExpenses, trueNetProfit: estimatedItemProfit - totalExpenses };
+  };
+  const todayProfit = profitFor(todayKey, todayKey);
+  const monthProfit = profitFor(monthStart, todayKey);
+  const customProfit = profitFor(rangeStart, rangeEnd);
+  const gstRangeBills = allBills.filter((bill) => within(bill, rangeStart, rangeEnd));
+  const hsnSummary = gstRangeBills.flatMap((bill) => bill.items || bill.lineItems || []).reduce((summary, line) => {
+    const slab = Number(line.gstPercent ?? line.taxRate ?? 0);
+    const qty = Number(line.qty ?? line.quantity ?? 0);
+    const taxable = Number(line.taxableValue ?? line.amount ?? (qty * Number(line.rate ?? line.price ?? 0)));
+    const key = `${line.hsn || 'Unspecified'} · ${slab}%`;
+    summary[key] = (summary[key] || 0) + taxable;
+    return summary;
+  }, {});
+  const exportExpenses = () => exportToCSV((data?.expenses || []).filter((entry) => within(entry, rangeStart, rangeEnd)).map((entry) => ({ Date: recordDate(entry), Category: entry.category || '', Amount: entry.amount || 0, Mode: entry.mode || '', Note: entry.note || '' })), 'Expenses.csv');
+  const exportStock = () => exportToCSV((data?.inventory || []).map((item) => ({ Item: item.name || '', SKU: item.sku || '', Quantity: item.qty ?? item.stock ?? 0, 'Unit Cost': item.purchasePrice ?? item.costPrice ?? item.purchaseRate ?? 0, Valuation: Number(item.qty ?? item.stock ?? 0) * Number(item.purchasePrice ?? item.costPrice ?? item.purchaseRate ?? 0) })), 'Stock-Valuation.csv');
 
   // 🔥 CUSTOM SALES REPORT EXPORTER 🔥
   const handleDownloadBasicSales = () => {
@@ -117,7 +161,7 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
           <h1 className="text-2xl font-black text-white">Financial Reports</h1>
           <p className="text-slate-400 text-sm mt-1 font-semibold">Track your revenue and generate GST reports</p>
         </div>
-        <div className="flex gap-3 w-full md:w-auto">
+        <div className="flex flex-wrap gap-3 w-full md:w-auto">
           <button 
             onClick={handleDownloadBasicSales}
             className="flex-1 md:flex-none flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg font-bold transition-all shadow-md"
@@ -125,11 +169,13 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
             <FileSpreadsheet size={18} className="mr-2" /> Sales Report
           </button>
           <button 
-            onClick={() => exportGSTR1(sortedBills)}
+            onClick={() => exportGSTR1(gstRangeBills)}
             className="flex-1 md:flex-none flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-lg font-bold transition-all shadow-md"
           >
             <Download size={18} className="mr-2" /> GST (GSTR-1) Report
           </button>
+          <button onClick={exportExpenses} className="flex-1 md:flex-none rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-bold text-white">Expenses CSV</button>
+          <button onClick={exportStock} className="flex-1 md:flex-none rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-bold text-white">Stock CSV</button>
         </div>
       </div>
       
@@ -138,6 +184,16 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
         <div><label htmlFor="staff-activity-date" className="mb-1 block text-xs font-bold text-slate-400">Collection date</label><input id="staff-activity-date" type="date" value={activityDate} onChange={(event) => setActivityDate(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white" /></div>
         <p className="text-xs text-slate-400">Showing {billsArray.length} completed sale{billsArray.length === 1 ? '' : 's'} · Total collections ₹{totalSales.toFixed(2)}</p>
       </section>}
+
+      <section className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-700 bg-slate-800/60 p-4" aria-label="GST report date range">
+        <div><label htmlFor="report-period" className="mb-1 block text-xs font-bold text-slate-400">Report period</label><select id="report-period" value={reportPeriod} onChange={(event) => setReportPeriod(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white"><option value="thisMonth">This month</option><option value="lastMonth">Last month</option><option value="thisQuarter">This quarter</option><option value="custom">Custom range</option></select></div>
+        {reportPeriod === 'custom' && <><div><label htmlFor="report-start" className="mb-1 block text-xs font-bold text-slate-400">Start date</label><input id="report-start" type="date" value={customStart} onChange={(event) => setCustomStart(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white" /></div><div><label htmlFor="report-end" className="mb-1 block text-xs font-bold text-slate-400">End date</label><input id="report-end" type="date" value={customEnd} onChange={(event) => setCustomEnd(event.target.value)} className="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white" /></div></>}
+        <p className="text-xs text-slate-400">GST, HSN and exports: {rangeStart} to {rangeEnd}</p>
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-3" aria-label="True net profit summaries">
+        {[['Today', todayProfit], ['This Month', monthProfit], ['Selected Range', customProfit]].map(([label, summary]) => <Card key={label}><h3 className="text-sm font-bold uppercase tracking-wide text-slate-400">{label} · True Net Profit</h3><p className="mt-2 text-2xl font-black text-emerald-300">₹{summary.trueNetProfit.toFixed(2)}</p><dl className="mt-3 grid grid-cols-2 gap-2 text-xs"><dt className="text-slate-400">Gross sales</dt><dd className="text-right text-white">₹{summary.grossSales.toFixed(2)}</dd><dt className="text-slate-400">Estimated item profit</dt><dd className="text-right text-white">₹{summary.estimatedItemProfit.toFixed(2)}</dd><dt className="text-slate-400">Expenses</dt><dd className="text-right text-white">₹{summary.totalExpenses.toFixed(2)}</dd></dl></Card>)}
+      </section>
 
       {/* TOP SECTION: Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -162,6 +218,12 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
           {Object.entries(documentSummary).map(([type, count]) => <span key={type} className="rounded-full border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-200">{documentLabel(type)} · {count}</span>)}
           {!Object.keys(documentSummary).length && <span className="text-xs text-slate-500">No completed documents</span>}
         </div>
+      </Card>
+
+      <Card>
+        <h2 className="text-lg font-bold text-white">HSN & tax slab summary</h2>
+        <p className="mt-1 text-xs text-slate-400">Taxable values grouped by HSN and the rate stored on invoice items for the selected date range.</p>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b border-slate-700 text-left text-xs text-slate-400"><th className="p-2">HSN · Tax Slab</th><th className="p-2 text-right">Taxable Value</th></tr></thead><tbody>{Object.entries(hsnSummary).map(([label, value]) => <tr key={label} className="border-b border-slate-800"><td className="p-2 text-white">{label}</td><td className="p-2 text-right text-white">₹{Number(value).toFixed(2)}</td></tr>)}{!Object.keys(hsnSummary).length && <tr><td colSpan={2} className="p-3 text-center text-slate-500">No HSN data for this period.</td></tr>}</tbody></table></div>
       </Card>
 
       {/* BOTTOM SECTION: Invoice List */}
