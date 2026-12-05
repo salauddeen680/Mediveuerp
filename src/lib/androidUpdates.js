@@ -62,14 +62,28 @@ export async function checkAndroidUpdate({ manual = false } = {}) {
     return state;
   })().catch((error) => {
     const offline = !navigator.onLine || error instanceof TypeError;
-    publish({ checking: false, error: manual && offline ? 'Unable to check for updates. Please check your internet connection.' : '' });
+    publish({ checking: false, error: manual ? (offline ? 'Unable to check for updates. Please check your internet connection.' : 'Could not check for updates. Please try again.') : '' });
     return state;
   }).finally(() => { checkPromise = undefined; });
   return checkPromise;
 }
 
 export function dismissAndroidUpdate() { if (!state.forceUpdate) publish({ open: false }); }
-export async function openAndroidUpdate() { if (state.available && state.apkUrl) await Browser.open({ url: state.apkUrl }); }
+export async function openAndroidUpdate() {
+  if (!state.available || !state.apkUrl) throw new Error('No Android update is currently available.');
+  try {
+    await Browser.open({ url: state.apkUrl });
+  } catch (error) {
+    console.warn('[Android updates] Native browser could not open download.', error);
+    try {
+      const opened = window.open(state.apkUrl, '_system', 'noopener,noreferrer');
+      if (opened) return;
+    } catch (fallbackError) {
+      console.warn('[Android updates] WebView download fallback failed.', fallbackError);
+    }
+    throw new Error('Could not open the APK download. Use the secure link below or copy it.');
+  }
+}
 export function initializeAndroidUpdates() {
   if (!nativeAndroid()) return undefined;
   void App.getInfo().then((info) => {

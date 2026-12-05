@@ -1,11 +1,13 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
+import { Browser } from '@capacitor/browser';
+import { compareSemver } from './androidReleaseMetadata';
 import { version as bundledWebVersion } from '../../package.json';
 
 export const UPDATE_MANIFEST_URL = 'https://www.mediveu.site/app-version.json';
 export const APK_URL = 'https://www.mediveu.site/mediveu.apk';
-const INITIAL_VERSION = '1.0.37';
+const INITIAL_VERSION = bundledWebVersion;
 const REMIND_LATER_PREFIX = 'mediveu-update-remind-';
 const REMIND_LATER_MS = 24 * 60 * 60 * 1000;
 let updateState = { checking: false, downloading: false, downloadProgress: 0, currentVersion: INITIAL_VERSION, status: 'idle', otaReady: false, apkUpdate: false };
@@ -29,18 +31,7 @@ export function getUpdateState() {
 }
 
 export function isNewerVersion(latest, current) {
-  const parse = (version) => {
-    if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) return null;
-    const parts = version.split('.').map(Number);
-    return parts.every(Number.isSafeInteger) ? parts : null;
-  };
-  const latestParts = parse(latest);
-  const currentParts = parse(current);
-  if (!latestParts || !currentParts) return false;
-  for (let index = 0; index < 3; index += 1) {
-    if (latestParts[index] !== currentParts[index]) return latestParts[index] > currentParts[index];
-  }
-  return false;
+  return compareSemver(latest, current) === 1;
 }
 
 function isRemindedForVersion(version) {
@@ -139,14 +130,26 @@ export async function applyOtaUpdate() {
 }
 
 export async function openApkUpdate() {
-  if (!updateState.apkUpdate || !manifestCache?.apkUpdate) return;
-  const downloadLink = document.createElement('a');
-  downloadLink.href = APK_URL;
-  downloadLink.download = 'mediveu.apk';
-  downloadLink.rel = 'noopener';
-  document.body.append(downloadLink);
-  downloadLink.click();
-  downloadLink.remove();
+  if (!updateState.apkUpdate || !manifestCache?.apkUpdate) return false;
+  publish({ error: '', status: 'opening-download' });
+  try {
+    await Browser.open({ url: APK_URL });
+    publish({ status: 'download-opened', error: '' });
+    return true;
+  } catch (error) {
+    console.warn('[Updates] Native browser could not open APK download.', error);
+    try {
+      const opened = window.open(APK_URL, '_system', 'noopener,noreferrer');
+      if (opened) {
+        publish({ status: 'download-opened', error: '' });
+        return true;
+      }
+    } catch (fallbackError) {
+      console.warn('[Updates] WebView fallback could not open APK download.', fallbackError);
+    }
+    publish({ status: 'error', error: 'Could not open the APK download. Use the secure download link below or copy it.' });
+    return false;
+  }
 }
 
 export function initializeOtaUpdates() {

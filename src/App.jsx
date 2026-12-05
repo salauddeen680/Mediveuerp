@@ -17,7 +17,8 @@ import { isPlanBlocked } from './lib/plan';
 import { resolveStoreEntitlement } from './lib/entitlement';
 import { permissionsFor } from './lib/permissions';
 import { apiUrl, parseApiResponse } from './lib/api';
-import { Toast, Spinner, BrandMark } from './components/ui';
+import { Toast } from './components/ui';
+import MediveuFusionLoader from './components/MediveuFusionLoader';
 import PublicSite from './components/public/PublicSite';
 import OnlineStore from './components/public/OnlineStore';
 import StoreSetupError from './components/StoreSetupError';
@@ -57,12 +58,7 @@ function clearStoreSelectionCache() {
 }
 
 function FullScreenLoader() {
-  return (
-    <div className="min-h-dvh flex flex-col items-center justify-center gap-6 bg-ink-950">
-      <BrandMark size="lg" />
-      <Spinner label="Loading your store..." />
-    </div>
-  );
+  return <MediveuFusionLoader showSkip={false} label="Loading your store" />;
 }
 
 function AuthenticatedApp() {

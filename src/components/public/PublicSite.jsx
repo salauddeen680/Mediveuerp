@@ -1,20 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
-import { Receipt, Package, WifiOff, Smartphone, LayoutTemplate, BarChart3, ShieldCheck, Users, Check, ArrowRight, Menu, X, Phone, Mail, Download, LockKeyhole, Sparkles } from 'lucide-react';
+import { Receipt, Package, Smartphone, BarChart3, ShieldCheck, Users, Check, ArrowRight, Menu, X, Phone, Mail, Download, LockKeyhole, Sparkles } from 'lucide-react';
 import { auth } from '../../firebase';
 import { persistentStore, sessionStore } from '../../lib/sessionStore';
 import { markFreshLogin } from '../../lib/loginSplash';
 import { BrandMark, Button, Card, Field, cn } from '../ui';
 import LegalDocuments from '../LegalDocuments';
 
-const FEATURES = [
-  { icon: Receipt, title: 'Fast GST Billing', text: 'Keyboard-first billing (F2 save, F4 print) with barcode scan, CGST/SGST/IGST and auto amount in words.' },
-  { icon: LayoutTemplate, title: '15 Distinct Bill Templates', text: 'Pharma, GST, Tally, Kirana, Electronics, Garments, quotation, challan, A4, A5 and thermal receipt designs.' },
-  { icon: Package, title: 'Batch & Expiry Stock', text: 'Track batch, expiry, MRP and quantity. Stock auto-reduces on sale and increases on purchase.' },
-  { icon: WifiOff, title: 'Works Offline', text: 'Keep billing without internet. Everything syncs automatically when you are back online.' },
-  { icon: Users, title: 'Party Ledger (Khata)', text: 'Customer and supplier ledgers with credit, payments and outstanding balances.' },
-  { icon: BarChart3, title: 'Reports & Alerts', text: 'Sales reports, low-stock and near-expiry alerts, Excel export and one-click backup.' },
+const FEATURE_SECTIONS = [
+  { icon: Receipt, title: 'GST billing & fast POS', features: ['GST invoices with CGST, SGST and IGST; UPI QR and shop signature on bills', '58mm/80mm thermal receipts, direct Bluetooth printing and A4 invoices', 'Camera and USB barcode scanning; hold and park bills; F2/F8 desktop shortcuts', 'Offline-first billing queue with automatic sync after reconnection'] },
+  { icon: Package, title: 'Medical & pharmacy pro', features: ['Multi-batch stock and expiry tracking with FEFO workflows', 'Loose tablet and strip-to-tablet billing', 'Salt/composition substitute finder', 'Schedule H/H1 drug register with doctor and patient capture', 'IndexedDB-backed medicine master catalogue with 2.5–3.5 lakh medicine records'] },
+  { icon: BarChart3, title: 'CA-ready accounting', features: ['Profit & Loss and Balance Sheet reports', 'Party-wise ledgers with PDF export and WhatsApp sharing', 'GSTR-1, HSN summary and GSTR-3B summary', 'Cashbook, expenses, quotations and credit/debit returns'] },
+  { icon: Users, title: 'Growth & operations suite', features: ['Multi-shop switcher and staff roles with permissions (RBAC)', 'Customer khata and WhatsApp payment reminders', 'One-tap daily closing report sharing on WhatsApp', 'Online storefront and delivery tracking', 'Staff attendance and payroll', 'One-click bulk Excel/CSV import'] },
+];
+
+const BUSINESS_TYPES = [
+  { name: 'Medical & Pharmacy', detail: 'Batch, expiry, FEFO, medicine substitutions and regulated drug-register workflows.' },
+  { name: 'Kirana & Grocery', detail: 'Quick barcode checkout, GST invoices, stock control and customer khata for daily retail.' },
+  { name: 'Electronics & Mobile', detail: 'Track device IMEI/serial details, warranty information, purchases and sales.' },
+  { name: 'Garments & Footwear', detail: 'Organize products by size and color variants, with stock and billing in one place.' },
+  { name: 'Hardware, Cosmetics & Wholesale', detail: 'Flexible product catalogues, party ledgers, quotations and bulk purchase workflows.' },
+];
+
+const FAQS = [
+  { question: 'Can I create GST bills with Mediveu ERP?', answer: 'Yes. Mediveu ERP creates GST invoices with CGST, SGST and IGST, supports UPI QR and shop signatures, and prints on thermal or A4 printers.' },
+  { question: 'Does the pharmacy software support Schedule H and H1 drug registers?', answer: 'Yes. Pharmacy workflows include a Schedule H/H1 drug register with doctor and patient capture, plus batch, expiry and FEFO stock tracking.' },
+  { question: 'Can I connect a Bluetooth thermal printer?', answer: 'Mediveu ERP supports 58mm and 80mm thermal receipts and direct Bluetooth printing on compatible Android devices, as well as A4 invoices.' },
+  { question: 'Does billing work without an internet connection?', answer: 'Billing can continue offline with an offline-first queue. Pending bills sync when the connection returns; cloud features need an internet connection.' },
+  { question: 'Can I manage multiple stores and staff access?', answer: 'Yes. Multi-shop switching and role-based staff permissions help teams work in the correct store with appropriate access.' },
+  { question: 'Is an Android APK available?', answer: 'Yes. An Android app is available alongside the web app, with updates and cloud sync for supported store workflows.' },
 ];
 
 const PLANS = [
@@ -69,6 +84,8 @@ function Home({ setTab }) {
         </div>
       </section>
       <FeaturesGrid />
+      <Comparison />
+      <Faq />
       <Pricing setTab={setTab} />
     </>
   );
@@ -137,16 +154,23 @@ function InstallAppCard() {
 }
 
 function FeaturesGrid() {
+  const [business, setBusiness] = useState(BUSINESS_TYPES[0].name);
+  const selectedBusiness = BUSINESS_TYPES.find((item) => item.name === business) || BUSINESS_TYPES[0];
   return (
-    <section className="max-w-6xl mx-auto px-4 py-16">
-      <h2 className="text-3xl md:text-4xl font-extrabold text-white text-center text-balance">Everything your store needs</h2>
-      <p className="text-slate-400 text-center mt-3 max-w-xl mx-auto">Built for Indian pharmacies, distributors and retail counters.</p>
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-10">
-        {FEATURES.map(({ icon: Icon, title, text }) => (
-          <Card key={title} className="p-6">
-            <span className="w-11 h-11 rounded-xl bg-brand-gradient text-white flex items-center justify-center shadow-glow"><Icon size={20} /></span>
-            <h3 className="mt-4 font-bold text-white">{title}</h3>
-            <p className="mt-1.5 text-sm text-slate-400 leading-relaxed">{text}</p>
+    <section id="features" className="max-w-6xl mx-auto px-4 py-16 scroll-mt-24">
+      <h2 className="text-3xl md:text-4xl font-extrabold text-white text-center text-balance">Explore all Mediveu ERP features</h2>
+      <p className="text-slate-400 text-center mt-3 max-w-2xl mx-auto">A single workspace for billing, stock, accounting and everyday operations across Indian retail businesses.</p>
+      <div className="mt-8" aria-label="Choose your business type">
+        <div className="flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Business types">
+          {BUSINESS_TYPES.map((item) => <button key={item.name} type="button" role="tab" aria-selected={business === item.name} onClick={() => setBusiness(item.name)} className={cn('min-h-11 shrink-0 rounded-full border px-4 text-sm font-semibold transition', business === item.name ? 'border-brand-sky bg-brand-sky/15 text-white' : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]')}>{item.name}</button>)}
+        </div>
+        <p className="mt-2 min-h-6 text-sm text-slate-400" role="tabpanel">{selectedBusiness.detail}</p>
+      </div>
+      <div className="mt-8 grid gap-4 md:grid-cols-2">
+        {FEATURE_SECTIONS.map(({ icon: Icon, title, features }) => (
+          <Card key={title} className="p-5 sm:p-6">
+            <div className="flex items-center gap-3"><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-gradient text-white"><Icon size={20} /></span><h3 className="font-bold text-white">{title}</h3></div>
+            <ul className="mt-4 space-y-2.5 text-sm leading-relaxed text-slate-300">{features.map((feature) => <li key={feature} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-brand-green" /><span>{feature}</span></li>)}</ul>
           </Card>
         ))}
       </div>
@@ -155,9 +179,30 @@ function FeaturesGrid() {
   );
 }
 
+function Comparison() {
+  const rows = [
+    ['Mobile APK + web cloud sync', 'Often desktop-first'],
+    ['Offline billing queue with later sync', 'Varies by product'],
+    ['Works with supported printers and scanners', 'May require specific hardware'],
+    ['Pharmacy, grocery, electronics, garments and wholesale workflows', 'Often focused on one trade'],
+  ];
+  return <section className="mx-auto max-w-6xl px-4 py-12" aria-labelledby="comparison-title">
+    <h2 id="comparison-title" className="text-center text-3xl font-extrabold text-white text-balance">A practical alternative to traditional desktop billing tools</h2>
+    <p className="mx-auto mt-3 max-w-2xl text-center text-slate-400">Compare capabilities and confirm fit for your shop before starting.</p>
+    <div className="mt-8 overflow-x-auto rounded-2xl border border-white/10"><table className="w-full min-w-[540px] border-collapse text-left text-sm"><thead className="bg-white/[0.04] text-slate-200"><tr><th scope="col" className="p-4">Capability</th><th scope="col" className="p-4">Mediveu ERP</th><th scope="col" className="p-4">Traditional desktop tools</th></tr></thead><tbody>{rows.map(([ours, other]) => <tr key={ours} className="border-t border-white/10"><th scope="row" className="p-4 font-medium text-slate-300">{ours}</th><td className="p-4 text-brand-green">Included</td><td className="p-4 text-slate-400">{other}</td></tr>)}</tbody></table></div>
+  </section>;
+}
+
+function Faq() {
+  return <section id="faq" className="mx-auto max-w-4xl px-4 py-12 scroll-mt-24" aria-labelledby="faq-title">
+    <h2 id="faq-title" className="text-center text-3xl font-extrabold text-white">Frequently asked questions</h2>
+    <div className="mt-7 divide-y divide-white/10 rounded-2xl border border-white/10 px-5">{FAQS.map(({ question, answer }) => <details key={question} className="group py-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-white marker:text-brand-sky">{question}</summary><p className="pb-2 text-sm leading-relaxed text-slate-300">{answer}</p></details>)}</div>
+  </section>;
+}
+
 function Pricing({ setTab }) {
   return (
-    <section className="max-w-6xl mx-auto px-4 py-16">
+    <section id="pricing" className="max-w-6xl mx-auto px-4 py-16 scroll-mt-24">
       <h2 className="text-3xl md:text-4xl font-extrabold text-white text-center">Simple, transparent pricing</h2>
       <div className="grid md:grid-cols-3 gap-4 mt-10">
         {PLANS.map((p) => (
@@ -177,7 +222,7 @@ function Pricing({ setTab }) {
 
 function Contact() {
   return (
-    <section className="max-w-3xl mx-auto px-4 py-20 text-center">
+    <section id="contact" className="max-w-3xl mx-auto px-4 py-20 text-center scroll-mt-24">
       <h2 className="text-3xl font-extrabold text-white">Contact MEDIVEU ERP</h2>
       <p className="text-slate-400 mt-3">Need help with setup, plans or migration? We are here.</p>
       <div className="grid sm:grid-cols-2 gap-4 mt-8">
@@ -373,10 +418,14 @@ export default function PublicSite({ showToast, tab, setTab }) {
             ))}
           </nav>
           <div className="hidden md:flex items-center gap-2">
-            <Button variant="ghost" onClick={() => goTab('login')}>Login</Button>
-            <Button onClick={() => goTab('register')}>Free Trial</Button>
+            <Button variant="ghost" onClick={() => goTab('login')}>Sign in</Button>
+            <Button onClick={() => goTab('register')}>Start free</Button>
           </div>
-          <button className="md:hidden p-2 text-slate-300" onClick={() => setMenu((m) => !m)} aria-label="Toggle menu" aria-expanded={menu}>{menu ? <X /> : <Menu />}</button>
+          <div className="flex items-center gap-1 md:hidden">
+            <button type="button" onClick={() => goTab('login')} className="min-h-10 rounded-lg px-2 text-xs font-semibold text-slate-200">Sign in</button>
+            <button type="button" onClick={() => goTab('register')} className="min-h-10 whitespace-nowrap rounded-lg bg-brand-gradient px-2.5 text-xs font-bold text-white">Start free</button>
+            <button className="grid min-h-10 min-w-10 place-items-center rounded-lg text-slate-300" onClick={() => setMenu((m) => !m)} aria-label="Toggle menu" aria-expanded={menu}>{menu ? <X /> : <Menu />}</button>
+          </div>
         </div>
         {menu && (
           <div className="md:hidden border-t border-white/[0.07] px-4 py-3 space-y-1 bg-ink-900">

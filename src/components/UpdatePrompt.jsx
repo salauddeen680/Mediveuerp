@@ -39,7 +39,7 @@ export function ApkUpdateModal() {
           <div className="mb-2 flex justify-between text-xs text-slate-300"><span>Downloading update...</span><span>{state.downloadProgress}%</span></div>
           <progress className="h-2 w-full accent-brand-sky" max="100" value={state.downloadProgress} aria-label={`Downloading update: ${state.downloadProgress}%`} />
         </div>}
-        {state.error && <p className="mt-4 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-300" role="alert">{state.error}</p>}
+        {state.error && <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-300" role="alert"><p>{state.error}</p>{state.apkUpdate && <div className="mt-3 flex flex-wrap gap-2"><a className="inline-flex min-h-10 items-center rounded-lg border border-red-300/25 px-3 text-sm text-red-100 underline" href="https://www.mediveu.site/mediveu.apk" target="_blank" rel="noopener noreferrer">Open APK download</a><button type="button" className="min-h-10 rounded-lg border border-red-300/25 px-3 text-sm text-red-100" onClick={() => void navigator.clipboard?.writeText('https://www.mediveu.site/mediveu.apk')}>Copy download link</button></div>}</div>}
         <Button className="mt-5 w-full" disabled={state.downloading} onClick={() => void applyUpdate()}>
           {state.downloading ? <><RefreshCw size={15} className="animate-spin" /> Downloading {state.downloadProgress}%</> : state.error ? 'Retry' : 'Update App'}
         </Button>
@@ -52,7 +52,7 @@ export function ApkUpdateModal() {
 export function UpdateActions() {
   const [state, setState] = useState(getUpdateState());
   useEffect(() => subscribeToUpdates(setState), []);
-  const status = state.checking ? 'Checking for updates…' : state.status === 'error' ? state.error : state.otaReady || state.apkUpdate ? 'An update is ready to install.' : state.status === 'current' ? 'You’re up to date.' : 'Check for the latest version.';
+  const status = state.checking ? 'Checking for updates…' : state.status === 'error' ? state.error : state.otaReady || state.apkUpdate ? 'Update available. Open the update prompt to download it.' : state.status === 'current' ? `You are on the latest version v${state.currentVersion}.` : 'Check for the latest version.';
   return (
     <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div><p className="text-sm font-semibold text-white">App version {state.currentVersion}</p><p className="mt-1 text-xs text-slate-400" role="status" aria-live="polite">{status}</p></div>
