@@ -143,7 +143,11 @@ function AuthenticatedApp() {
   }, [siteView]);
 
   useEffect(() => {
-    const preview = () => { setLoginSplashElapsed(false); setShowLoginSplash(true); };
+    const preview = () => {
+      if (!isCinematicLoginEnabled(persistentStore)) return;
+      setLoginSplashElapsed(false);
+      setShowLoginSplash(true);
+    };
     window.addEventListener('mediveu:preview-login-splash', preview);
     return () => window.removeEventListener('mediveu:preview-login-splash', preview);
   }, []);

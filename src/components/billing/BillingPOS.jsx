@@ -31,7 +31,7 @@ const SAMPLE_ITEMS = [
   { ...emptyItem(), description: 'ORS SACHET ORANGE', hsn: '2106', batch: 'OR774', expiry: '03/27', mrp: 22, qty: 20, rate: 16, gstPercent: 5 },
 ];
 
-export default function BillingPOS({ user, userData, editBill, onOpenBill, onClearEdit, showToast, bills, inventory, customers, navigate }) {
+export default function BillingPOS({ user, userData, editBill, onOpenBill, onClearEdit, showToast, bills, inventory, customers, navigate, keyboardOpen = false }) {
   const general = userData?.settings?.general || {};
   const invoiceSettings = userData?.settings?.invoice || {};
   const prefix = invoiceSettings.prefix || 'INV';
@@ -89,35 +89,9 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState('');
   const [savingSale, setSavingSale] = useState(false);
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const saveInFlightRef = useRef(false);
   const paperRef = useRef(null);
   const numberTouched = useRef(false);
-
-  const centerFieldInScroller = (field) => {
-    const scroller = field.closest('#main-scroll');
-    if (!scroller) return;
-    const fieldRect = field.getBoundingClientRect();
-    const scrollerRect = scroller.getBoundingClientRect();
-    const fieldCenterInScroller = fieldRect.top - scrollerRect.top + fieldRect.height / 2;
-    const top = scroller.scrollTop + fieldCenterInScroller - scroller.clientHeight / 2;
-    scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-  };
-  const handleEditorFocus = (event) => {
-    const field = event.target;
-    if (!field.matches?.('input, textarea, select, [contenteditable="true"]')) return;
-    setKeyboardOpen(true);
-    window.setTimeout(() => {
-      if (document.activeElement === field) centerFieldInScroller(field);
-    }, 280);
-  };
-  const handleEditorBlur = (event) => {
-    const editor = event.currentTarget;
-    window.setTimeout(() => {
-      const active = document.activeElement;
-      setKeyboardOpen(Boolean(editor.contains(active) && active.matches?.('input, textarea, select, [contenteditable="true"]')));
-    }, 180);
-  };
 
   useEffect(() => {
     const onHardwareBack = (event) => {
@@ -828,10 +802,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }
 
   return (
-    <div className={cn('pb-28', keyboardOpen && 'billing-keyboard-open')} onFocusCapture={handleEditorFocus} onBlurCapture={handleEditorBlur}>
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4 no-print">
+    <div className={cn('billing-pos space-y-3 pb-4', keyboardOpen && 'billing-keyboard-open')}>
+      <div className="mb-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between no-print">
         <div>
-          <h1 className="text-xl md:text-2xl font-bold text-white flex items-center gap-2">
+          <h1 className="flex items-center gap-2 text-lg font-bold text-white md:text-2xl">
             {savedId ? 'Edit Invoice' : 'New Invoice'}
             <span className="text-xs font-semibold text-slate-400 border border-white/10 rounded-md px-2 py-0.5">{invoice.invoiceNumber}</span>
           </h1>
@@ -885,7 +859,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         </ol>
       </details>}
 
-      <div className="min-w-0 pb-28">
+        <div className="min-w-0">
         <div className="mb-3 no-print"><Sections storeId={user?.storeId} sections={sections} error={sectionsError} value={sectionFilter} onChange={setSectionFilter} canManage={false} showToast={showToast} /></div>
         <div className="mb-3 flex flex-wrap items-center gap-2 no-print">
           <FastProductSearch inventory={sectionInventory} retailMode={userData?.storeType !== 'pharmacy'} onAddToBill={addSearchItemToBill} />
@@ -918,16 +892,16 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
 
         {substitutes.length > 0 && <section className="mb-3 rounded-xl border border-sky-400/20 bg-sky-400/5 p-3 no-print" aria-label="In-stock salt substitutes"><p className="text-sm font-semibold text-white">Same-composition alternatives in stock</p><div className="mt-2 flex flex-wrap gap-2">{substitutes.map((item) => <button type="button" key={item.id} onClick={() => selectSubstitute(item)} className="rounded-lg border border-slate-600 px-3 py-2 text-left text-xs text-slate-200">{item.name} · {item.qty} in stock</button>)}</div></section>}
 
-        <section className="mb-3 rounded-xl border border-white/10 bg-ink-900/70 p-4 no-print"><label className="flex items-center gap-3 text-sm font-semibold text-white"><input type="checkbox" checked={homeDelivery} onChange={(event) => setHomeDelivery(event.target.checked)} disabled={!canWrite} /> Arrange home delivery for this bill</label>  {homeDelivery && <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs text-slate-400">Customer mobile<input type="tel" inputMode="tel" value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} className="field" required /></label><label className="grid gap-1 text-xs text-slate-400 sm:col-span-2">Delivery address<textarea value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} className="field min-h-20" required /></label><p className="text-xs text-slate-400">This delivery will appear in the Deliveries queue after the bill is saved.</p></div>}</section>
-  {requiresDrugDetails && <section className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/5 p-4 no-print" aria-label="Prescription details"><p className="mb-3 text-sm font-semibold text-amber-100">Schedule H / H1 medicine in this bill · capture prescription details</p><div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1 text-xs text-slate-400">Doctor name<input value={buyer.doctorName} onChange={(event) => editInvoiceDocument('buyer', 'doctorName', event.target.value)} className="field" placeholder="Prescribing doctor" /></label><label className="grid gap-1 text-xs text-slate-400">Patient name<input value={buyer.patientName} onChange={(event) => editInvoiceDocument('buyer', 'patientName', event.target.value)} className="field" placeholder="Patient name" /></label><label className="grid gap-1 text-xs text-slate-400">Patient age<input inputMode="numeric" value={buyer.patientAge} onChange={(event) => editInvoiceDocument('buyer', 'patientAge', event.target.value)} className="field" placeholder="Age" /></label></div></section>}
-  {selectedCustomer && <section className="mb-3 flex flex-col gap-3 rounded-xl border border-brand-green/20 bg-brand-green/[0.05] p-4 sm:flex-row sm:items-end sm:justify-between no-print" aria-label="Customer loyalty points"><div><p className="font-semibold text-white">{selectedCustomer.name} · {pointsAvailable} loyalty points</p><p className="text-xs text-slate-400">Earn {loyaltyConfig.pointsPerHundred ?? 1} point(s) per ₹100 on fully paid bills.</p></div><label className="grid gap-1 text-xs text-slate-400">Redeem points<input type="number" min="0" max={pointsAvailable} step="1" value={redeemPoints} onChange={(event) => setRedeemPoints(event.target.value)} className="field w-40" />{pointsRedeemed > 0 && <span>Discount {formatMoney(redemptionValue)}</span>}</label></section>}
+        <section className="mb-3 rounded-xl border border-white/10 bg-ink-900/70 p-4 no-print"><label className="flex items-center gap-3 text-sm font-semibold text-white"><input type="checkbox" checked={homeDelivery} onChange={(event) => setHomeDelivery(event.target.checked)} disabled={!canWrite} /> Arrange home delivery for this bill</label>  {homeDelivery && <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs text-slate-400">Customer mobile<input type="tel" inputMode="tel" autoComplete="off" value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} className="field text-base" required /></label><label className="grid gap-1 text-xs text-slate-400 sm:col-span-2">Delivery address<textarea autoComplete="off" value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} className="field min-h-20 text-base" required /></label><p className="text-xs text-slate-400">This delivery will appear in the Deliveries queue after the bill is saved.</p></div>}</section>
+  {requiresDrugDetails && <section className="mb-3 rounded-xl border border-amber-400/30 bg-amber-400/5 p-4 no-print" aria-label="Prescription details"><p className="mb-3 text-sm font-semibold text-amber-100">Schedule H / H1 medicine in this bill · capture prescription details</p><div className="grid gap-3 sm:grid-cols-3"><label className="grid gap-1 text-xs text-slate-400">Doctor name<input autoComplete="off" value={buyer.doctorName} onChange={(event) => editInvoiceDocument('buyer', 'doctorName', event.target.value)} className="field text-base" placeholder="Prescribing doctor" /></label><label className="grid gap-1 text-xs text-slate-400">Patient name<input autoComplete="off" value={buyer.patientName} onChange={(event) => editInvoiceDocument('buyer', 'patientName', event.target.value)} className="field text-base" placeholder="Patient name" /></label><label className="grid gap-1 text-xs text-slate-400">Patient age<input type="number" inputMode="numeric" autoComplete="off" value={buyer.patientAge} onChange={(event) => editInvoiceDocument('buyer', 'patientAge', event.target.value)} className="field text-base" placeholder="Age" /></label></div></section>}
+  {selectedCustomer && <section className="mb-3 flex flex-col gap-3 rounded-xl border border-brand-green/20 bg-brand-green/[0.05] p-4 sm:flex-row sm:items-end sm:justify-between no-print" aria-label="Customer loyalty points"><div><p className="font-semibold text-white">{selectedCustomer.name} · {pointsAvailable} loyalty points</p><p className="text-xs text-slate-400">Earn {loyaltyConfig.pointsPerHundred ?? 1} point(s) per ₹100 on fully paid bills.</p></div><label className="grid gap-1 text-xs text-slate-400">Redeem points<input type="number" inputMode="numeric" autoComplete="off" min="0" max={pointsAvailable} step="1" value={redeemPoints} onChange={(event) => setRedeemPoints(event.target.value)} className="field w-40 text-base" />{pointsRedeemed > 0 && <span>Discount {formatMoney(redemptionValue)}</span>}</label></section>}
   {b2bMode && <section className="mb-3 grid gap-3 rounded-xl border border-brand-sky/20 bg-brand-sky/[0.06] p-4 sm:grid-cols-2 lg:grid-cols-3 no-print" aria-label="Optional B2B buyer details">
-          <label className="grid gap-1 text-xs text-slate-400">Buyer Business / Shop Name<input value={buyer.businessName || buyer.name} onChange={(event) => setBuyer((current) => ({ ...current, businessName: event.target.value, name: event.target.value }))} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
-          <label className="grid gap-1 text-xs text-slate-400">Buyer GSTIN<input value={buyer.gstin} onChange={(event) => editInvoiceDocument('buyer', 'gstin', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
-          <label className="grid gap-1 text-xs text-slate-400">Buyer DL No. (optional)<input value={buyer.dlNumber} onChange={(event) => editInvoiceDocument('buyer', 'dlNumber', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
-          <label className="grid gap-1 text-xs text-slate-400">Buyer Phone<input value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
-          <label className="grid gap-1 text-xs text-slate-400 sm:col-span-2">Buyer Address<input value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
-          <label className="grid gap-1 text-xs text-slate-400">Place of Supply<input value={invoice.placeOfSupply} onChange={(event) => editInvoiceDocument('invoice', 'placeOfSupply', event.target.value)} className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-sm text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Buyer Business / Shop Name<input value={buyer.businessName || buyer.name} onChange={(event) => setBuyer((current) => ({ ...current, businessName: event.target.value, name: event.target.value }))} autoComplete="off" className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-base text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Buyer GSTIN<input value={buyer.gstin} onChange={(event) => editInvoiceDocument('buyer', 'gstin', event.target.value)} autoComplete="off" className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-base text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Buyer DL No. (optional)<input value={buyer.dlNumber} onChange={(event) => editInvoiceDocument('buyer', 'dlNumber', event.target.value)} autoComplete="off" className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-base text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Buyer Phone<input type="tel" inputMode="tel" value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} autoComplete="off" className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-base text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400 sm:col-span-2">Buyer Address<input value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} autoComplete="off" className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-base text-white" /></label>
+          <label className="grid gap-1 text-xs text-slate-400">Place of Supply<input value={invoice.placeOfSupply} onChange={(event) => editInvoiceDocument('invoice', 'placeOfSupply', event.target.value)} autoComplete="off" className="rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-base text-white" /></label>
         </section>}
         {voiceOpen && <div className="mb-3 no-print"><VoiceBillingAssistant inventory={inventory} onApply={applyVoiceDraft} /></div>}
 
@@ -941,8 +915,8 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         </div>
       </div>
 
-      {canWrite && <div className="billing-mobile-actions fixed left-0 right-0 z-30 px-4 pb-2 no-print xl:hidden">
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-ink-850/95 backdrop-blur border border-white/10 px-4 py-3 shadow-2xl">
+      {canWrite && <div className="billing-mobile-actions no-print xl:hidden">
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-ink-900/80 px-4 py-3">
           <div>
             <div className="text-[10px] uppercase text-slate-400">Total</div>
             <div className="text-lg font-extrabold text-white tabular">{formatMoney(totals.grandTotal)}</div>
