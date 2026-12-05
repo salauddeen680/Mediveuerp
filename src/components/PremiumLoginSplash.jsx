@@ -1,133 +1,197 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, SkipForward } from 'lucide-react';
-import { loginSplashDuration } from '../lib/loginSplash.js';
+import { Check } from 'lucide-react';
+import './PremiumLoginSplash.css';
 
-const STAGES = ['VERIFYING STORE VAULT', 'SYNCING GST & STOCK', 'COUNTER READY'];
+const STAGES = [
+  'INITIALIZING STORE VAULT',
+  'SYNCING GST & LIVE STOCK',
+  'PREPARING COUNTER',
+];
+const FRAME_MS = 16.667;
+const ANIMATION_DURATION = 2630;
+const ACCESS_GRANTED_AT = 1850;
+const DOORS_OPEN_AT = 1990;
 
-function ParticleVortex({ reducedMotion }) {
+function createParticle(width, height) {
+  return {
+    angle: Math.random() * Math.PI * 2,
+    radius: 0.22 + Math.random() * 0.5,
+    speed: 0.006 + Math.random() * 0.009,
+    size: 0.8 + Math.random() * 1.4,
+    alpha: 0.25 + Math.random() * 0.65,
+    width,
+    height,
+  };
+}
+
+export default function PremiumLoginSplash({ onComplete, onSkip }) {
   const canvasRef = useRef(null);
+  const progressBarRef = useRef(null);
+  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [progress, setProgress] = useState(0);
+  const [stage, setStage] = useState(0);
+  const [granted, setGranted] = useState(false);
+  const [doorsOpen, setDoorsOpen] = useState(false);
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const updateMotionPreference = () => setReducedMotion(media.matches);
+    media.addEventListener?.('change', updateMotionPreference);
+    return () => media.removeEventListener?.('change', updateMotionPreference);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext('2d', { alpha: true });
-    if (!canvas || !context || reducedMotion) return undefined;
+    const context = !reducedMotion ? canvas?.getContext('2d', { alpha: true }) : null;
     let raf = 0;
-    const particles = [];
-    const resize = () => {
+    let lastTs = 0;
+    let elapsed = 0;
+    let previousStage = -1;
+    let lastProgress = -1;
+    let grantedAccess = false;
+    let doorsHaveOpened = false;
+    let burst = 0;
+    let particles = [];
+
+    const resizeCanvas = () => {
+      if (!canvas || !context) return;
       const bounds = canvas.getBoundingClientRect();
       const ratio = Math.min(window.devicePixelRatio || 1, 1.75);
       canvas.width = Math.round(bounds.width * ratio);
       canvas.height = Math.round(bounds.height * ratio);
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
-      const count = Math.min(window.innerWidth < 640 ? 48 : 70, Math.max(24, Math.round(bounds.width / 8)));
-      particles.length = 0;
-      for (let i = 0; i < count; i += 1) particles.push({ angle: Math.random() * Math.PI * 2, radius: .18 + Math.random() * .48, speed: .00045 + Math.random() * .0008, size: 1 + Math.random() * 1.6, alpha: .3 + Math.random() * .6 });
+      const count = window.innerWidth <= 640 ? 48 : 70;
+      particles = Array.from({ length: count }, () => createParticle(bounds.width, bounds.height));
     };
-    const draw = (time) => {
+
+    const renderParticles = (dt) => {
+      if (!canvas || !context) return;
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
-      const cx = width / 2;
-      const cy = height / 2;
+      const centerX = width / 2;
+      const centerY = height / 2;
       context.clearRect(0, 0, width, height);
-      particles.forEach((particle) => {
-        particle.angle += particle.speed * 16;
-        particle.radius = Math.max(.025, particle.radius - .00032);
-        const radius = particle.radius * Math.min(width, height) * .68;
-        const x = cx + Math.cos(particle.angle + time * .00012) * radius;
-        const y = cy + Math.sin(particle.angle + time * .00012) * radius * .62;
-        context.globalAlpha = particle.alpha;
-        context.fillStyle = '#77e4df';
+
+      for (const particle of particles) {
+        particle.angle += particle.speed * dt;
+        particle.radius = Math.max(0.025, particle.radius - 0.00046 * dt);
+        const radius = particle.radius * Math.min(width, height) * 0.72;
+        const x = centerX + Math.cos(particle.angle) * radius;
+        const y = centerY + Math.sin(particle.angle) * radius * 0.62;
+        const burstDistance = burst > 0 ? (1 - burst) * Math.min(width, height) * 0.35 : 0;
+        const burstX = burstDistance * Math.cos(particle.angle);
+        const burstY = burstDistance * Math.sin(particle.angle);
+        context.globalAlpha = particle.alpha * (burst > 0 ? 1 - burst * 0.62 : 1);
+        context.fillStyle = '#73ddd3';
         context.beginPath();
-        context.arc(x, y, particle.size, 0, Math.PI * 2);
+        context.arc(x + burstX, y + burstY, particle.size, 0, Math.PI * 2);
         context.fill();
-        if (particle.radius <= .026) particle.radius = .28 + Math.random() * .42;
-      });
+        if (particle.radius <= 0.026) {
+          particle.radius = 0.3 + Math.random() * 0.42;
+          particle.angle = Math.random() * Math.PI * 2;
+        }
+      }
       context.globalAlpha = 1;
-      raf = window.requestAnimationFrame(draw);
+      burst = Math.max(0, burst - 0.018 * dt);
     };
-    resize();
-    raf = window.requestAnimationFrame(draw);
-    window.addEventListener('resize', resize);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener('resize', resize);
-      context.clearRect(0, 0, canvas.width, canvas.height);
-    };
-  }, [reducedMotion]);
 
-  return <canvas ref={canvasRef} className="login-splash-particles" aria-hidden="true" />;
-}
+    if (canvas && context) {
+      resizeCanvas();
+      window.addEventListener('resize', resizeCanvas);
+    }
 
-export default function PremiumLoginSplash({ onComplete, onSkip }) {
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const [progress, setProgress] = useState(0);
-  const progressBarRef = useRef(null);
-  const [stage, setStage] = useState(0);
-  const [granted, setGranted] = useState(false);
-  const [animationFinished, setAnimationFinished] = useState(false);
-
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const updateMotion = () => setReducedMotion(media.matches);
-    media.addEventListener?.('change', updateMotion);
-    const start = performance.now();
-    let raf = 0;
-    let lastProgressUpdate = -100;
-    let previousStage = -1;
-    let hasGrantedAccess = false;
-    const tick = (time) => {
-      const elapsed = time - start;
-      const duration = loginSplashDuration(reducedMotion);
+    const tick = (now) => {
+      const dt = lastTs ? Math.min(Math.max((now - lastTs) / FRAME_MS, 0), 2.5) : 1;
+      lastTs = now;
+      elapsed += dt * FRAME_MS;
+      const duration = reducedMotion ? 450 : ANIMATION_DURATION;
       const ratio = Math.min(1, elapsed / duration);
       const percent = Math.round((1 - (1 - ratio) ** 3) * 100);
+
       if (progressBarRef.current) progressBarRef.current.style.transform = `scaleX(${percent / 100})`;
-      if (elapsed - lastProgressUpdate >= 120 || percent === 100) {
+      if (percent !== lastProgress) {
         setProgress(percent);
-        lastProgressUpdate = elapsed;
+        lastProgress = percent;
       }
-      const nextStage = reducedMotion ? 0 : elapsed < 800 ? 0 : elapsed < 1400 ? 1 : 2;
-      if (nextStage !== previousStage) { setStage(nextStage); previousStage = nextStage; }
-      if (!reducedMotion && elapsed >= 2000 && !hasGrantedAccess) { setGranted(true); hasGrantedAccess = true; }
+
+      const nextStage = reducedMotion ? 2 : elapsed < 800 ? 0 : elapsed < 1450 ? 1 : 2;
+      if (nextStage !== previousStage) {
+        setStage(nextStage);
+        previousStage = nextStage;
+      }
+
+      if (!reducedMotion && elapsed >= ACCESS_GRANTED_AT && !grantedAccess) {
+        grantedAccess = true;
+        burst = 1;
+        setGranted(true);
+      }
+      if (!reducedMotion && elapsed >= DOORS_OPEN_AT && !doorsHaveOpened) {
+        doorsHaveOpened = true;
+        setDoorsOpen(true);
+      }
+
+      renderParticles(dt);
       if (elapsed >= duration) {
-        setAnimationFinished(true);
+        if (percent !== 100) {
+          setProgress(100);
+          if (progressBarRef.current) progressBarRef.current.style.transform = 'scaleX(1)';
+        }
+        window.cancelAnimationFrame(raf);
         onComplete?.();
         return;
       }
       raf = window.requestAnimationFrame(tick);
     };
+
     raf = window.requestAnimationFrame(tick);
     return () => {
       window.cancelAnimationFrame(raf);
-      media.removeEventListener?.('change', updateMotion);
+      if (canvas && context) {
+        window.removeEventListener('resize', resizeCanvas);
+        context.clearRect(0, 0, canvas.width, canvas.height);
+      }
     };
   }, [onComplete, reducedMotion]);
 
-  return <div className={`login-splash ${granted ? 'is-granted' : ''} ${reducedMotion ? 'is-reduced' : ''}`} role="status" aria-live="polite" aria-label={granted ? 'Access granted' : STAGES[stage]}>
-    {!animationFinished && <ParticleVortex reducedMotion={reducedMotion} />}
-    <div className="login-splash-vault" aria-hidden="true">
-      <div className="login-vault-door login-vault-door-left" />
-      <div className="login-vault-door login-vault-door-right" />
-      <div className="login-vault-core">
-        <div className="login-hud-ring login-hud-ring-outer" />
-        <div className="login-hud-ring login-hud-ring-inner" />
-        <svg className="login-splash-mark" viewBox="0 0 100 100" role="img" aria-label="Mediveu">
-          <defs><linearGradient id="mediveu-mark-gradient" x1="0" x2="1" y1="1" y2="0"><stop offset="0" stopColor="#55b9f6" /><stop offset="1" stopColor="#61d8cf" /></linearGradient></defs>
-          <path className="login-mark-path" d="M19 71V30l15 24 16-28 16 28 15-24v41" fill="none" stroke="url(#mediveu-mark-gradient)" strokeLinecap="round" strokeLinejoin="round" strokeWidth="7" />
-        </svg>
-        <span className="login-vault-tile">MEDIVEU VAULT</span>
-        <span className="login-vault-layer login-vault-layer-stock">LIVE STOCK</span>
-        <span className="login-vault-layer login-vault-layer-ledger">GST LEDGER</span>
-        <span className="login-energy-orbs" aria-hidden="true"><i /><i /><i /><i /></span>
-        <span className="login-shockwave login-shockwave-one" />
-        <span className="login-shockwave login-shockwave-two" />
-        <span className="login-vault-scan" />
+  const overlayClass = [
+    'ml-overlay',
+    granted && 'ml-unlocked',
+    doorsOpen && 'ml-doors-open',
+    reducedMotion && 'ml-reduced-motion',
+  ].filter(Boolean).join(' ');
+
+  return (
+    <div className={overlayClass} role="status" aria-live="polite" aria-label={granted ? 'Access granted' : STAGES[stage]}>
+      <canvas ref={canvasRef} className="ml-particles" aria-hidden="true" />
+      <div className="ml-aura" aria-hidden="true" />
+      <div className="ml-vault-scene" aria-hidden="true">
+        <div className="ml-ring-outer" />
+        <div className="ml-ring-inner" />
+        <div className="ml-stack">
+          <div className="ml-p-layer ml-p-ledger">GST LEDGER</div>
+          <div className="ml-p-layer ml-p-stock">LIVE STOCK</div>
+          <div className="ml-p-layer ml-p-top">
+            <img src="/logo.webp" className="ml-logo-img" alt="" />
+            <span className="ml-sheen" />
+            <span className="ml-laser" />
+          </div>
+        </div>
+        <div className="ml-orbs" aria-hidden="true"><i className="ml-orb" /><i className="ml-orb" /><i className="ml-orb" /><i className="ml-orb" /></div>
+        <div className="ml-shockwave ml-shockwave-one" />
+        <div className="ml-shockwave ml-shockwave-two" />
+        <div className="ml-doors" aria-hidden="true">
+          <span className="ml-door ml-door-left" />
+          <span className="ml-door ml-door-right" />
+        </div>
       </div>
+      <div className="ml-copy">
+        <p className="ml-status">{granted ? <><Check size={15} aria-hidden="true" /> ACCESS GRANTED</> : STAGES[stage]}</p>
+        <div className="ml-progress" role="progressbar" aria-label="Preparing store workspace" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+          <span ref={progressBarRef} />
+        </div>
+        <span className="ml-percent">{progress}%</span>
+      </div>
+      <button type="button" className="ml-skip" onClick={onSkip}>Skip ›</button>
     </div>
-    <div className="login-splash-copy">
-      <p className="login-splash-status">{granted ? <><Check size={15} /> ACCESS GRANTED</> : STAGES[stage]}</p>
-      <div className="login-splash-progress" role="progressbar" aria-label="Preparing store workspace" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span ref={progressBarRef} /></div>
-      <span className="login-splash-percent">{progress}%</span>
-    </div>
-    <button type="button" className="login-splash-skip" onClick={onSkip}><SkipForward size={14} /> Skip</button>
-  </div>;
+  );
 }

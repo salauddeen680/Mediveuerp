@@ -160,7 +160,8 @@ export function ProductSearch({ inventory, barcodeInventory = inventory, onPick,
             onChange={(e) => { setTerm(e.target.value); setActive(0); setScanNotice(''); }}
             onKeyDown={onKeyDown}
             placeholder={`Search ${itemLabel} or scan barcode, press Enter`}
-            className="field py-3 pl-10 pr-3"
+            className="field py-3 pl-10 pr-3 text-base"
+            inputMode="search"
             autoComplete="off"
             role="combobox"
             aria-expanded={Boolean(term)}
@@ -225,7 +226,7 @@ const DETAIL_FIELDS = [
 function ItemRow({ item, index, onChange, onRemove, retailMode }) {
   const line = calcLine(item);
   const set = (key) => (event) => onChange(index, key, event.target.value);
-  const small = 'min-w-0 w-full rounded-md border border-white/10 bg-ink-950 px-2.5 py-2 text-sm text-white outline-none focus:border-brand-sky focus:ring-2 focus:ring-brand-sky/20';
+  const small = 'min-w-0 w-full rounded-md border border-white/10 bg-ink-950 px-2.5 py-2 text-base text-white outline-none focus:border-brand-sky focus:ring-2 focus:ring-brand-sky/20';
   const label = 'mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500';
   const itemLabel = retailMode ? 'Product' : 'Medicine';
   return (
@@ -235,22 +236,22 @@ function ItemRow({ item, index, onChange, onRemove, retailMode }) {
         <div className="min-w-0 flex-1 space-y-2.5">
           <div>
             <label className="sr-only" htmlFor={`desc-${item.id}`}>{itemLabel} Name</label>
-            <input id={`desc-${item.id}`} value={item.description} onChange={set('description')} placeholder={`${itemLabel} name`} className={`${small} font-semibold`} />
+            <input id={`desc-${item.id}`} value={item.description} onChange={set('description')} placeholder={`${itemLabel} name`} autoComplete="off" className={`${small} font-semibold`} />
           </div>
           {!retailMode && <div className="grid min-w-0 grid-cols-2 gap-2">
             <div className="min-w-0">
               <label className={label} htmlFor={`salt-${item.id}`}>Salt / Composition</label>
-              <input id={`salt-${item.id}`} value={item.salt || ''} onChange={set('salt')} placeholder="Composition" className={small} />
+              <input id={`salt-${item.id}`} value={item.salt || ''} onChange={set('salt')} placeholder="Composition" autoComplete="off" className={small} />
             </div>
             <div className="min-w-0">
               <label className={label} htmlFor={`manufacturer-${item.id}`}>Manufacturer / Company</label>
-              <input id={`manufacturer-${item.id}`} value={item.manufacturer || ''} onChange={set('manufacturer')} placeholder="Company" className={small} />
+              <input id={`manufacturer-${item.id}`} value={item.manufacturer || ''} onChange={set('manufacturer')} placeholder="Company" autoComplete="off" className={small} />
             </div>
           </div>}
           <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="min-w-0">
               <label className={label} htmlFor={`packType-${item.id}`}>{retailMode ? 'Sale unit' : 'Pack Type'}</label>
-              <select id={`packType-${item.id}`} value={retailMode ? 'Unit' : item.packType || 'Strip'} onChange={set('packType')} className={small}>
+              <select id={`packType-${item.id}`} value={retailMode ? 'Unit' : item.packType || 'Strip'} onChange={set('packType')} autoComplete="off" className={small}>
                 {retailMode ? <><option value="Unit">Unit</option><option value="Pack">Pack</option></> : <><option>Strip</option><option>Loose Tablets</option></>}
               </select>
             </div>
@@ -258,11 +259,11 @@ function ItemRow({ item, index, onChange, onRemove, retailMode }) {
               <>
                 <div className="min-w-0">
                   <label className={label} htmlFor={`packSize-${item.id}`}>Tablets / Strip</label>
-                  <input id={`packSize-${item.id}`} type="number" min="1" inputMode="numeric" value={item.packSize || ''} onChange={set('packSize')} className={small} />
+                  <input id={`packSize-${item.id}`} type="number" min="1" inputMode="numeric" value={item.packSize || ''} onChange={set('packSize')} autoComplete="off" className={small} />
                 </div>
                 <div className="min-w-0">
                   <label className={label} htmlFor={`packRate-${item.id}`}>Strip Rate (₹)</label>
-                  <input id={`packRate-${item.id}`} type="number" min="0" step="0.01" inputMode="decimal" value={item.packRate || ''} onChange={set('packRate')} className={small} />
+                  <input id={`packRate-${item.id}`} type="number" min="0" step="0.01" inputMode="decimal" value={item.packRate || ''} onChange={set('packRate')} autoComplete="off" className={small} />
                 </div>
                 <div className="min-w-0">
                   <label className={label} htmlFor={`rate-${item.id}`}>Rate / Tablet</label>
@@ -272,18 +273,18 @@ function ItemRow({ item, index, onChange, onRemove, retailMode }) {
             ) : (
               <div className="min-w-0">
                 <label className={label} htmlFor={`rate-${item.id}`}>{retailMode ? 'Rate / Unit (₹)' : 'Rate / Strip (₹)'}</label>
-                <input id={`rate-${item.id}`} type="number" min="0" step="0.01" inputMode="decimal" value={item.rate || ''} onChange={set('rate')} className={small} />
+                <input id={`rate-${item.id}`} type="number" min="0" step="0.01" inputMode="decimal" value={item.rate || ''} onChange={set('rate')} autoComplete="off" className={small} />
               </div>
             )}
             {NUM_FIELDS.map((field) => (
               <div key={field.key} className="min-w-0">
                 <label className={label} htmlFor={`${field.key}-${item.id}`}>{field.label}</label>
                 {field.select ? (
-                  <select id={`${field.key}-${item.id}`} value={item[field.key]} onChange={set(field.key)} className={small}>
+                  <select id={`${field.key}-${item.id}`} value={item[field.key]} onChange={set(field.key)} autoComplete="off" className={small}>
                     {field.select.map((value) => <option key={value} value={value}>{value}%</option>)}
                   </select>
                 ) : (
-                  <input id={`${field.key}-${item.id}`} type="number" min="0" inputMode="decimal" value={item[field.key]} onChange={set(field.key)} className={small} />
+                  <input id={`${field.key}-${item.id}`} type="number" min="0" inputMode={field.key === 'qty' || field.key === 'free' ? 'numeric' : 'decimal'} autoComplete="off" value={item[field.key]} onChange={set(field.key)} className={`${small} text-base`} />
                 )}
               </div>
             ))}
@@ -294,7 +295,7 @@ function ItemRow({ item, index, onChange, onRemove, retailMode }) {
               {DETAIL_FIELDS.map((field) => (
                 <div key={field.key} className="min-w-0">
                   <label htmlFor={`${field.key}-${item.id}`} className={label}>{field.label}</label>
-                  <input id={`${field.key}-${item.id}`} type={field.type || 'text'} inputMode={field.type === 'number' ? 'decimal' : undefined} value={item[field.key] || ''} onChange={set(field.key)} placeholder={field.placeholder} className={small} />
+                  <input id={`${field.key}-${item.id}`} type={field.type || 'text'} inputMode={field.type === 'number' ? 'decimal' : undefined} autoComplete="off" value={item[field.key] || ''} onChange={set(field.key)} placeholder={field.placeholder} className={`${small} text-base`} />
                 </div>
               ))}
             </div>
