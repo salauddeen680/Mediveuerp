@@ -286,7 +286,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
       )}
 
       <div className="flex min-h-[100svh] min-w-0 flex-1 flex-col">
-        <header className="tenant-header shrink-0 flex w-full items-center justify-between gap-3 px-3 sm:px-4 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
+        <header className="tenant-header shrink-0 flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 sm:flex-nowrap sm:px-4 sm:py-0 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <button type="button" onClick={toggleNavigation} className="p-2 -ml-2 rounded-lg text-slate-300 hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky" aria-label="Toggle navigation menu" aria-expanded={wideViewport ? desktopSidebarOpen : drawer}>
               <Menu size={22} aria-hidden="true" />
@@ -297,10 +297,10 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
               <div className="text-xs text-slate-500 truncate">{storeName}</div>
             </div>
           </div>
-          <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
+          <div className="ml-auto flex w-full min-w-0 items-center justify-between gap-1.5 sm:w-auto sm:justify-end sm:gap-2">
             {primaryOwner ? <StoreSwitcher user={user} activeStoreId={user.storeId} onSwitchStore={onSwitchStore} showToast={showToast} /> : <span className="max-w-32 truncate text-sm text-slate-300" title={storeName}>{storeName}</span>}
             {nativeApp && showViewToggle && (
-              <div className="view-mode-toggle view-mode-toggle-tenant no-print">
+              <div className="view-mode-toggle view-mode-toggle-tenant no-print hidden sm:flex">
                 <button className="view-mode-toggle-action" type="button" onClick={onSwitchSiteView}
                   aria-label={`Switch to ${siteView === 'mobile' ? 'Desktop Site View' : 'Mobile View'}`} title={`Switch to ${siteView === 'mobile' ? 'Desktop Site View' : 'Mobile View'}`}>
                   <ViewIcon size={16} aria-hidden="true" />
@@ -312,11 +312,11 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
             <GlobalQuickSearch data={safeData} go={go} />
             <span className={cn('inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-full border sm:gap-1.5 sm:px-2.5 sm:text-xs',
               online ? 'text-brand-green border-brand-green/30 bg-brand-green/10' : 'text-amber-300 border-amber-400/30 bg-amber-400/10')} role="status" aria-live="polite" aria-label={online ? 'Online and synced' : 'Offline mode; changes sync when online'}>
-              {online ? <Wifi size={13} /> : <WifiOff size={13} />} {online ? <><span className="hidden sm:inline">Online · Synced</span><span className="sm:hidden">Synced</span></> : 'Offline Mode'}
+              {online ? <Wifi size={13} /> : <WifiOff size={13} />} <span className="hidden sm:inline">{online ? 'Online · Synced' : 'Offline Mode'}</span>
             </span>
             <Suspense fallback={null}><OfflineQueueStatus storeId={activeStoreId || user.storeId} /></Suspense>
             <span className="hidden sm:inline-flex rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-slate-300">{ROLE_LABELS[role] || ROLE_LABELS.worker}</span>
-            {role === 'owner' && <button onClick={() => go('plans')} className={cn('max-w-[5.25rem] truncate whitespace-nowrap text-xs font-semibold px-2 py-1 rounded-full border sm:max-w-none sm:px-2.5',
+            {role === 'owner' && <button onClick={() => go('plans')} className={cn('hidden max-w-[5.25rem] truncate whitespace-nowrap text-xs font-semibold px-2 py-1 rounded-full border sm:inline-flex sm:max-w-none sm:px-2.5',
               isUrgent || timeLeft.isExpired ? 'text-red-300 border-red-500/40 bg-red-500/10' : 'text-slate-300 border-white/10 bg-white/[0.04]')}>
               {timeLeft.isExpired ? 'Plan expired' : `${plan.replace('7 Days Free Trial', 'Trial')} · ${timeLeft.days}d`}
             </button>}

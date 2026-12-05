@@ -179,9 +179,9 @@
 @media (hover: hover) and (pointer: fine) {
   .view-mode-toggle:not(.view-mode-toggle-public):not(.view-mode-toggle-tenant) { right: max(1.25rem, var(--safe-area-inset-right, env(safe-area-inset-right, 0px))); bottom: max(1.25rem, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
 }
-@keyframes auth-rise { from { opacity: 0; transform: translateY(14px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
-@keyframes auth-screen-enter { from { opacity: 0; transform: translateY(12px) scale(.992); filter: blur(5px); } to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); } }
-@keyframes auth-copy-enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes auth-rise { from { opacity: 1; transform: translateY(6px) scale(.995); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes auth-screen-enter { from { opacity: 1; transform: translateY(6px) scale(.998); filter: none; } to { opacity: 1; transform: translateY(0) scale(1); filter: none; } }
+@keyframes auth-copy-enter { from { opacity: 1; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes auth-orbit { from { transform: translate3d(0, 0, 0) rotate(-8deg); } to { transform: translate3d(10px, -14px, 0) rotate(8deg); } }
 @keyframes auth-glow-drift { from { transform: translate3d(0, 0, 0) scale(.92); } to { transform: translate3d(6vw, -3vh, 0) scale(1.08); } }
 @media (max-width: 760px) {
