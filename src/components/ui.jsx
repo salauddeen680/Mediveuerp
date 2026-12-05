@@ -1,4 +1,6 @@
 import React, { useEffect } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { X, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
 import logo from '../logo.webp';
 
@@ -60,19 +62,36 @@ export function Badge({ tone = 'neutral', children, className = '' }) {
 export function Modal({ isOpen, onClose, title, children, size = 'md', dismissible = true }) {
   useEffect(() => {
     if (!isOpen) return undefined;
-    const onKey = (e) => e.key === 'Escape' && dismissible && onClose?.();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (event) => event.key === 'Escape' && dismissible && onClose?.();
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    let backButton;
+    let disposed = false;
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener('backButton', () => {
+        if (dismissible) onClose?.();
+      }).then((listener) => {
+        if (disposed) void listener.remove();
+        else backButton = listener;
+      }).catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKey);
+      void backButton?.remove();
+    };
   }, [isOpen, onClose, dismissible]);
 
   if (!isOpen) return null;
   const sizes = { sm: 'max-w-md', md: 'max-w-2xl', lg: 'max-w-4xl', xl: 'max-w-6xl' };
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm sm:p-4" onMouseDown={(e) => dismissible && e.target === e.currentTarget && onClose?.()}>
-      <div role="dialog" aria-modal="true" aria-label={title} className={cn('bg-ink-900 border border-white/10 w-full rounded-t-2xl sm:rounded-2xl max-h-[92vh] overflow-y-auto shadow-2xl', sizes[size])}>
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/70 p-2 backdrop-blur-sm sm:p-4" onMouseDown={(e) => dismissible && e.target === e.currentTarget && onClose?.()}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={cn('bg-ink-900 border border-white/10 w-full rounded-t-2xl sm:rounded-2xl max-h-[88dvh] overflow-y-auto overscroll-contain shadow-2xl', sizes[size])}>
         <div className="flex justify-between items-center px-5 py-4 border-b border-white/10 sticky top-0 bg-ink-900 z-10">
           <h2 className="text-lg font-semibold text-white">{title}</h2>
-          {dismissible && <button onClick={onClose} className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-white/5" aria-label="Close">
+          {dismissible && <button onClick={onClose} className="grid min-h-10 min-w-10 place-items-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-white" aria-label="Close">
             <X size={20} />
           </button>}
         </div>

@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           if (( GITHUB_RUN_ATTEMPT > 99 )); then exit 1; fi
           code=$((217819300 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
-          name="1.0.$((38 + GITHUB_RUN_NUMBER))"
+          name="$(node -p "require('./package.json').version")"
           echo "APP_VERSION_CODE=$code" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$name" >> "$GITHUB_ENV"
           echo "VITE_APP_VERSION_CODE=$code" >> "$GITHUB_ENV"

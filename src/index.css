@@ -4,7 +4,7 @@
 
 :root {
   color-scheme: dark;
-  --app-bg: #050a13;
+  --app-bg: #030712;
   --app-surface: #0b1421;
   --app-surface-raised: #101d2d;
   --app-border: rgba(177, 208, 230, 0.13);
@@ -20,9 +20,14 @@
     -webkit-tap-highlight-color: transparent;
     min-height: 100%;
   }
+  html, body, #root {
+    background-color: #030712;
+    min-height: 100%;
+  }
   body {
-    @apply bg-ink-950 text-slate-200 font-sans antialiased;
+    @apply text-slate-200 font-sans antialiased;
     min-height: 100svh;
+    overflow-x: clip;
   }
   #root { min-height: 100svh; }
   input, select, textarea {
