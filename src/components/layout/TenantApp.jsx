@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen, ClipboardCheck, Wallet, Store, Search, Plus } from 'lucide-react';
 import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../../lib/androidUpdates';
@@ -65,13 +65,26 @@ function useOnline() {
 
 function useVirtualKeyboardOpen() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const focusViewportHeight = useRef(0);
   useEffect(() => {
     const viewport = window.visualViewport;
     let blurTimer = 0;
+    const visibleHeight = () => Math.min(window.innerHeight, viewport?.height ?? window.innerHeight);
+    const measureBaseline = () => Math.max(window.innerHeight, viewport?.height ?? 0);
     const sync = () => {
       const focused = document.activeElement instanceof HTMLElement
         && document.activeElement.matches('input, textarea, select');
-      setKeyboardOpen(Boolean(focused && viewport && viewport.height < window.innerHeight - 140));
+      if (!focused) {
+        focusViewportHeight.current = measureBaseline();
+        setKeyboardOpen(false);
+        return;
+      }
+      if (!focusViewportHeight.current) focusViewportHeight.current = measureBaseline();
+      setKeyboardOpen(focusViewportHeight.current - visibleHeight() > 140);
+    };
+    const onFocusIn = () => {
+      focusViewportHeight.current = measureBaseline();
+      sync();
     };
     const onFocusOut = () => {
       window.clearTimeout(blurTimer);
@@ -80,7 +93,7 @@ function useVirtualKeyboardOpen() {
     viewport?.addEventListener('resize', sync);
     viewport?.addEventListener('scroll', sync);
     window.addEventListener('resize', sync);
-    document.addEventListener('focusin', sync);
+    document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     sync();
     return () => {
@@ -88,7 +101,7 @@ function useVirtualKeyboardOpen() {
       viewport?.removeEventListener('resize', sync);
       viewport?.removeEventListener('scroll', sync);
       window.removeEventListener('resize', sync);
-      document.removeEventListener('focusin', sync);
+      document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
     };
   }, []);
