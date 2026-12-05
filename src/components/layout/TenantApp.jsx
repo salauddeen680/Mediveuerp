@@ -63,6 +63,38 @@ function useOnline() {
   return online;
 }
 
+function useVirtualKeyboardOpen() {
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    let blurTimer = 0;
+    const sync = () => {
+      const focused = document.activeElement instanceof HTMLElement
+        && document.activeElement.matches('input, textarea, select');
+      setKeyboardOpen(Boolean(focused && viewport && viewport.height < window.innerHeight - 140));
+    };
+    const onFocusOut = () => {
+      window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(sync, 180);
+    };
+    viewport?.addEventListener('resize', sync);
+    viewport?.addEventListener('scroll', sync);
+    window.addEventListener('resize', sync);
+    document.addEventListener('focusin', sync);
+    document.addEventListener('focusout', onFocusOut);
+    sync();
+    return () => {
+      window.clearTimeout(blurTimer);
+      viewport?.removeEventListener('resize', sync);
+      viewport?.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+      document.removeEventListener('focusin', sync);
+      document.removeEventListener('focusout', onFocusOut);
+    };
+  }, []);
+  return keyboardOpen;
+}
+
 function NavList({ path, go, onLogout, role, permissions, updateState, onCheckUpdate, nativeAndroid }) {
   const visibleNav = NAV.filter(({ id }) => canAccessView(role, id, permissions));
   return (
@@ -111,6 +143,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
   const nativeApp = Capacitor.isNativePlatform();
   const nativeAndroid = nativeApp && Capacitor.getPlatform() === 'android';
   const [updateState, setUpdateState] = useState(getAndroidUpdateState());
+  const keyboardOpen = useVirtualKeyboardOpen();
   const previewLoginAnimation = () => window.dispatchEvent(new CustomEvent('mediveu:preview-login-splash'));
   useEffect(() => nativeAndroid ? subscribeAndroidUpdates(setUpdateState) : undefined, [nativeAndroid]);
   const onCheckUpdate = async () => {
@@ -120,19 +153,6 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
     if (result.error) showToast(result.error, 'error');
     else if (!result.available) showToast(`You’re on the latest version (v${result.currentVersion})`);
   };
-
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    const syncViewportHeight = () => document.documentElement.style.setProperty('--app-visual-height', `${Math.round(viewport?.height || window.innerHeight)}px`);
-    syncViewportHeight();
-    viewport?.addEventListener('resize', syncViewportHeight);
-    window.addEventListener('resize', syncViewportHeight);
-    return () => {
-      viewport?.removeEventListener('resize', syncViewportHeight);
-      window.removeEventListener('resize', syncViewportHeight);
-      document.documentElement.style.removeProperty('--app-visual-height');
-    };
-  }, []);
 
   useEffect(() => onSnapshot(doc(db, 'admin', 'broadcast'), (snapshot) => {
     const data = snapshot.data();
@@ -160,7 +180,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
     if (id === 'purchaseEntry' || id === 'supplierLedger') setActiveSupplier(extra || null);
     setPath(id);
     setDrawer(false);
-    document.getElementById('main-scroll')?.scrollTo(0, 0);
+    window.scrollTo(0, 0);
   };
 
   const storeName = userData?.settings?.general?.storeName || userData?.name || 'My Store';
@@ -206,7 +226,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
 
   const page = (() => {
     switch (canAccessView(role, path, permissions) ? path : 'dashboard') {
-      case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onOpenBill={setEditBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} />;
+      case 'billing': return <BillingPOS user={user} userData={userData} editBill={editBill} onOpenBill={setEditBill} onClearEdit={() => setEditBill(null)} showToast={showToast} bills={safeData.bills} inventory={safeData.inventory} customers={safeData.customers} navigate={go} keyboardOpen={keyboardOpen} />;
       case 'inventory': return <Inventory user={user} storeType={userData?.storeType} showToast={showToast} canEdit={canEditInventory(role, permissions)} canDeleteOrAdjust={role === 'owner' || permissions.canDeleteOrAdjustStock === true} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true} initialBarcode={inventoryBarcode} />;
       case 'customers': return <Customers user={user} showToast={showToast} canEdit={role === 'owner' || permissions.canManageKhata === true} canManageBills={canManageBills(role, permissions)} />;
       case 'khata': return <Khata user={user} storeName={storeName} canEdit={role === 'owner' || permissions.canManageKhata === true} showToast={showToast} />;
@@ -234,7 +254,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
   })();
 
   return (
-    <div className={cn('flex overflow-hidden bg-ink-950', wideViewport && desktopSidebarOpen && 'desktop-sidebar-open')} style={{ height: 'var(--app-visual-height, 100dvh)' }}>
+    <div className={cn('flex min-h-[100svh] w-full bg-ink-950', keyboardOpen && 'virtual-keyboard-open', wideViewport && desktopSidebarOpen && 'desktop-sidebar-open')}>
       <aside id="primary-sidebar" className={cn('hidden w-64 shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/70 no-print', desktopSidebarOpen && 'lg:flex')}>
         <div className="sidebar-header min-h-16 px-4 flex items-center justify-between border-b border-white/[0.07]"><BrandMark size="sm" /><button type="button" onClick={() => setDesktopSidebarOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Close menu"><X size={18} /></button></div>
         <NavList path={path} go={go} onLogout={onLogout} role={role} permissions={permissions} updateState={updateState} onCheckUpdate={onCheckUpdate} nativeAndroid={nativeAndroid} />
@@ -265,8 +285,8 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
         </div>
       )}
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="tenant-header shrink-0 flex w-full items-center justify-between gap-3 px-3 sm:px-4 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
+      <div className="flex min-h-[100svh] min-w-0 flex-1 flex-col">
+        <header className="tenant-header shrink-0 flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 sm:flex-nowrap sm:px-4 sm:py-0 md:px-6 border-b border-white/[0.07] bg-ink-950/80 backdrop-blur no-print">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <button type="button" onClick={toggleNavigation} className="p-2 -ml-2 rounded-lg text-slate-300 hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky" aria-label="Toggle navigation menu" aria-expanded={wideViewport ? desktopSidebarOpen : drawer}>
               <Menu size={22} aria-hidden="true" />
@@ -277,10 +297,10 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
               <div className="text-xs text-slate-500 truncate">{storeName}</div>
             </div>
           </div>
-          <div className="ml-auto flex min-w-0 items-center justify-end gap-2">
+          <div className="ml-auto flex w-full min-w-0 items-center justify-between gap-1.5 sm:w-auto sm:justify-end sm:gap-2">
             {primaryOwner ? <StoreSwitcher user={user} activeStoreId={user.storeId} onSwitchStore={onSwitchStore} showToast={showToast} /> : <span className="max-w-32 truncate text-sm text-slate-300" title={storeName}>{storeName}</span>}
             {nativeApp && showViewToggle && (
-              <div className="view-mode-toggle view-mode-toggle-tenant no-print">
+              <div className="view-mode-toggle view-mode-toggle-tenant no-print hidden sm:flex">
                 <button className="view-mode-toggle-action" type="button" onClick={onSwitchSiteView}
                   aria-label={`Switch to ${siteView === 'mobile' ? 'Desktop Site View' : 'Mobile View'}`} title={`Switch to ${siteView === 'mobile' ? 'Desktop Site View' : 'Mobile View'}`}>
                   <ViewIcon size={16} aria-hidden="true" />
@@ -292,11 +312,11 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
             <GlobalQuickSearch data={safeData} go={go} />
             <span className={cn('inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-full border sm:gap-1.5 sm:px-2.5 sm:text-xs',
               online ? 'text-brand-green border-brand-green/30 bg-brand-green/10' : 'text-amber-300 border-amber-400/30 bg-amber-400/10')} role="status" aria-live="polite" aria-label={online ? 'Online and synced' : 'Offline mode; changes sync when online'}>
-              {online ? <Wifi size={13} /> : <WifiOff size={13} />} {online ? <><span className="hidden sm:inline">Online · Synced</span><span className="sm:hidden">Synced</span></> : 'Offline Mode'}
+              {online ? <Wifi size={13} /> : <WifiOff size={13} />} <span className="hidden sm:inline">{online ? 'Online · Synced' : 'Offline Mode'}</span>
             </span>
             <Suspense fallback={null}><OfflineQueueStatus storeId={activeStoreId || user.storeId} /></Suspense>
             <span className="hidden sm:inline-flex rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-slate-300">{ROLE_LABELS[role] || ROLE_LABELS.worker}</span>
-            {role === 'owner' && <button onClick={() => go('plans')} className={cn('max-w-[5.25rem] truncate whitespace-nowrap text-xs font-semibold px-2 py-1 rounded-full border sm:max-w-none sm:px-2.5',
+            {role === 'owner' && <button onClick={() => go('plans')} className={cn('hidden max-w-[5.25rem] truncate whitespace-nowrap text-xs font-semibold px-2 py-1 rounded-full border sm:inline-flex sm:max-w-none sm:px-2.5',
               isUrgent || timeLeft.isExpired ? 'text-red-300 border-red-500/40 bg-red-500/10' : 'text-slate-300 border-white/10 bg-white/[0.04]')}>
               {timeLeft.isExpired ? 'Plan expired' : `${plan.replace('7 Days Free Trial', 'Trial')} · ${timeLeft.days}d`}
             </button>}
@@ -314,7 +334,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
             <button type="button" aria-label="Dismiss announcement" onClick={() => setDismissedBroadcast(broadcast.updatedAt?.toMillis?.() || 'dismissed')} className="absolute right-3 top-3 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"><X size={16}/></button>
           </section>
         )}
-        <main id="main-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-24 md:p-6 md:pb-6">
+        <main id="main-scroll" className="min-w-0 flex-1 p-4 pb-24 md:p-6 md:pb-6">
           <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>
         </main>
       </div>

@@ -6,7 +6,7 @@ import { toNumber } from '../../lib/format';
 const BarcodeScanner = lazy(() => import('../BarcodeScanner'));
 
 const editValue = (line, field, value, type = 'text') => line._onEdit
-  ? <input className="invoice-editable invoice-table-input" type={type} value={value ?? ''} onChange={(event) => line._onEdit(field, event.target.value)} aria-label={`${line.description || 'Item'} ${field}`} />
+  ? <input className="invoice-editable invoice-table-input text-base" type={type} inputMode={['qty', 'free'].includes(field) ? 'numeric' : ['rate', 'disPercent', 'gstPercent', 'mrp', 'packSize', 'packRate'].includes(field) ? 'decimal' : undefined} autoComplete="off" value={value ?? ''} onChange={(event) => line._onEdit(field, event.target.value)} aria-label={`${line.description || 'Item'} ${field}`} />
   : value;
 
 export function InvoiceItemName({ line }) {
@@ -22,7 +22,8 @@ export function InvoiceItemName({ line }) {
   return (
     <div className="relative min-w-0">
       {line._onEdit ? <input
-        className="invoice-editable invoice-table-input font-semibold"
+        className="invoice-editable invoice-table-input text-base font-semibold"
+        inputMode="search"
         value={line.description || ''}
         onChange={(event) => { line._onEdit('description', event.target.value); setActiveIndex(0); }}
         onFocus={() => setFocused(true)}

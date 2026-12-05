@@ -14,13 +14,15 @@ export const fmt = formatINR;
 export const words = amountInWords;
 export const dt = (v) => formatDate(v, { day: '2-digit', month: '2-digit', year: 'numeric' });
 
-export function InlineField({ value, onChange, label, type = 'text', optional = false, className = '', placeholder = '' }) {
+export function InlineField({ value, onChange, label, type = 'text', inputMode, optional = false, className = '', placeholder = '' }) {
   if (!onChange) return value || null;
   return (
     <span className={`invoice-edit-field ${optional ? 'invoice-optional' : ''} ${className}`}>
       <input
-        className="invoice-editable"
+        className="invoice-editable text-base"
         type={type}
+        inputMode={inputMode || (type === 'tel' ? 'tel' : type === 'number' ? 'decimal' : undefined)}
+        autoComplete="off"
         value={value ?? ''}
         onChange={(event) => onChange(event.target.value)}
         aria-label={label}
@@ -32,7 +34,7 @@ export function InlineField({ value, onChange, label, type = 'text', optional = 
 
 export function InlineSelect({ value, options, onChange, label, className = '' }) {
   if (!onChange) return value || null;
-  return <select className={`invoice-editable ${className}`} value={value || ''} onChange={(event) => onChange(event.target.value)} aria-label={label}>{options.map(({ value: optionValue, label: optionLabel }) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select>;
+  return <select className={`invoice-editable text-base ${className}`} autoComplete="off" value={value || ''} onChange={(event) => onChange(event.target.value)} aria-label={label}>{options.map(({ value: optionValue, label: optionLabel }) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select>;
 }
 
 export function Paper({ width, children, className = '', style }) {
@@ -63,7 +65,7 @@ export function BuyerBlock({ buyer, title = 'Bill To', accent, onEdit }) {
       <div className="text-[10px] font-bold uppercase tracking-wider mb-1" style={{ color: accent }}>{title}</div>
       <div className="text-[13px] font-bold text-gray-900"><InlineField value={buyer.name || 'Cash Customer'} onChange={edit('name')} label="Customer name" /></div>
       {(buyer.address || onEdit) && <div className="text-gray-600 whitespace-pre-line"><InlineField value={buyer.address} onChange={edit('address')} label="Customer address" optional placeholder="Address" /></div>}
-      {(buyer.phone || onEdit) && <div className="text-gray-600 invoice-optional">{buyer.phone ? 'Ph: ' : ''}<InlineField value={buyer.phone} onChange={edit('phone')} label="Customer phone" optional placeholder="Phone" /></div>}
+      {(buyer.phone || onEdit) && <div className="text-gray-600 invoice-optional">{buyer.phone ? 'Ph: ' : ''}<InlineField value={buyer.phone} onChange={edit('phone')} label="Customer phone" type="tel" inputMode="tel" optional placeholder="Phone" /></div>}
       {(buyer.doctorName || (onEdit && buyer._medical)) && <div className="text-gray-600 invoice-optional">{buyer.doctorName ? 'Doctor: ' : ''}<InlineField value={buyer.doctorName} onChange={edit('doctorName')} label="Doctor name" optional placeholder="Doctor" /></div>}
       {buyer._medical && (buyer.patientAge || buyer.patientGender || onEdit) && <div className="text-gray-600 invoice-optional">{buyer.patientAge || buyer.patientGender ? 'Patient: ' : ''}<InlineField value={buyer.patientAge} onChange={edit('patientAge')} label="Patient age" optional placeholder="Age" />{buyer.patientAge && buyer.patientGender ? ' / ' : ''}<InlineField value={buyer.patientGender} onChange={edit('patientGender')} label="Patient gender" optional placeholder="Gender" /></div>}
       {(buyer.gstin || onEdit) && <div className="text-gray-800 font-semibold invoice-optional">{buyer.gstin ? 'GSTIN: ' : ''}<InlineField value={buyer.gstin} onChange={edit('gstin')} label="Customer GSTIN" optional placeholder="GSTIN" /></div>}

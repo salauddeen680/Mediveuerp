@@ -70,6 +70,16 @@ export async function syncOfflineBills(storeId, persistBill, findExisting) {
   return results;
 }
 
+export async function removeOfflineBill(storeId, offlineId) {
+  if (!storeId || !offlineId) throw new Error('A store and offline bill ID are required.');
+  const database = await openDatabase();
+  try {
+    const transaction = database.transaction(STORE_NAME, 'readwrite');
+    transaction.objectStore(STORE_NAME).delete(offlineBillKey(storeId, offlineId));
+    await new Promise((resolve, reject) => { transaction.oncomplete = resolve; transaction.onerror = () => reject(transaction.error); transaction.onabort = () => reject(transaction.error); });
+  } finally { database.close(); }
+}
+
 export async function clearOfflineBills(storeId) {
   if (!storeId) throw new Error('An active store is required.');
   const records = await listOfflineBills(storeId);
