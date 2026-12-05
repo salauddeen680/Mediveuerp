@@ -9,7 +9,8 @@ def appVersionCode = Integer.parseInt(versionValue.toString())
 if (appVersionCode <= 217824901 || appVersionCode > 2100000000 || (runNumber && Integer.parseInt(runAttempt) > 99)) {
     throw new GradleException('Invalid app version code; it must exceed the previously published code and fit Android limits.')
 }
-def appVersionName = project.findProperty('appVersionName') ?: signingEnvironment['APP_VERSION_NAME'] ?: "1.0.${38 + (runNumber ? Integer.parseInt(runNumber) : 0)}"
+def packageManifest = new groovy.json.JsonSlurper().parse(file('../../package.json'))
+def appVersionName = project.findProperty('appVersionName') ?: signingEnvironment['APP_VERSION_NAME'] ?: packageManifest.version
 if (!(appVersionName ==~ /1\.0\.\d+/)) {
     throw new GradleException('Invalid app version name; use 1.0.<release number>.')
 }

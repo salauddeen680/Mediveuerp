@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseReleaseTag } from './androidReleaseMetadata.js';
+import { compareSemver, parseReleaseTag } from './androidReleaseMetadata.js';
+
+test('semantic versions compare numeric segments rather than string order', () => {
+  assert.equal(compareSemver('1.0.104', '1.0.103'), 1);
+  assert.equal(compareSemver('1.0.103', '1.0.104'), -1);
+  assert.equal(compareSemver('1.0.104', '1.0.104'), 0);
+  assert.equal(compareSemver('1.1', '1.0.104'), 1);
+  assert.equal(compareSemver('invalid', '1.0.104'), null);
+});
 
 test('release tags support legacy version formats', () => {
   for (const tag of ['v1.0.38', '38', 'release-38', 'android-build38']) {

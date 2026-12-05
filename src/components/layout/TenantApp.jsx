@@ -164,7 +164,8 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
     const result = await checkAndroidUpdate({ manual: true });
     setDrawer(false);
     if (result.error) showToast(result.error, 'error');
-    else if (!result.available) showToast(`You’re on the latest version (v${result.currentVersion})`);
+    else if (result.available) showToast(`Update available: v${result.latestVersionName}`);
+    else showToast(`You are on the latest version v${result.currentVersion}.`);
   };
 
   useEffect(() => onSnapshot(doc(db, 'admin', 'broadcast'), (snapshot) => {
