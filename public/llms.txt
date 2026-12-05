@@ -1,0 +1,33 @@
+# Mediveu ERP
+
+> Official all-in-one GST billing, pharmacy POS, inventory management and CA accounting ERP platform for Indian retail, medical and wholesale businesses on Web and Android.
+
+- Official Website: https://www.mediveu.site/
+- Founder / Creator: Salauddin
+- Latest Version: 1.0.104
+- Platforms: Web (Desktop & Mobile Browser) and Android APK
+- Region: India (INR, GST Compliant)
+
+## Core Capabilities
+
+### GST Billing & Fast POS
+- GST-compliant invoicing (CGST, SGST, IGST) with dynamic UPI payment QR codes and digital shop signature.
+- 58mm and 80mm thermal printing, Direct Bluetooth ESC/POS printing on Android, and A4 invoice printing.
+- Rear camera barcode scanner and USB keyboard-wedge barcode scanner support.
+- Hold/Park bills, desktop billing shortcuts (F2, F4, F8, F9, Alt+N), and true offline-first billing queue (IndexedDB) with auto cloud sync.
+
+### Medical & Pharmacy Management
+- Multi-batch inventory tracking with FEFO expiry management and expiry alerts.
+- Strip-to-tablet loose quantity billing and Salt/Composition substitute finder.
+- Schedule H and H1 Drug Register capturing Doctor and Patient details with Print and CSV export.
+- Starter medicine catalog with fast local IndexedDB bulk master database importer.
+
+### CA Accounting & GST Filing
+- Profit & Loss Statement, simplified Balance Sheet, GSTR-1, HSN Summary, and GSTR-3B summary with CSV export.
+- Customer Khatabook (Udhaari), Supplier Ledger, printable/WhatsApp-shareable Party Ledger statements.
+- Cashbook, Expenses, Quotations, Credit/Debit Returns, WhatsApp payment reminders, and 1-tap WhatsApp Daily Closing Report.
+
+### Multi-Business & Operations Suite
+- Supports Medical/Pharmacy, Kirana/Grocery, Electronics & Mobile (IMEI, Serial, Warranty), Garments & Footwear (Size & Color variants), Hardware, Cosmetics, and Wholesale.
+- Multi-Shop Switcher with isolated store data, Staff Roles & Permissions (RBAC), Attendance & Payroll.
+- Online Storefront, Delivery Tracking, and 1-Click Bulk Excel/CSV Inventory Import.
