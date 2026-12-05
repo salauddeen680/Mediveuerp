@@ -218,7 +218,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {['owner', 'manager', 'accountant'].includes(userData?.role) && <DailyClosingReport activeStoreId={userData?.storeId} storeName={storeName || userData?.name} data={data} />}
-          <Button onClick={() => go('billing')}>{userData?.role === 'accountant' || userData?.permissions?.canCreateBill === false ? <><FileText size={16} /> View billing</> : <><Plus size={16} /> New Bill</>}</Button>
+          <Button className={userData?.role === 'accountant' || userData?.permissions?.canCreateBill === false ? '' : 'hidden sm:inline-flex'} onClick={() => go('billing')}>{userData?.role === 'accountant' || userData?.permissions?.canCreateBill === false ? <><FileText size={16} /> View billing</> : <><Plus size={16} /> New Bill</>}</Button>
         </div>
       </div>
 
@@ -272,7 +272,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4"><div><h2 className="font-bold text-white">Sales, profit &amp; expense trend</h2><p className="mt-1 text-xs text-slate-400">Estimated net profit uses recorded product costs and expenses.</p></div><div className="flex gap-2"><Button variant={chartRange === 7 ? 'primary' : 'secondary'} onClick={() => setChartRange(7)}>7 days</Button><Button variant={chartRange === 30 ? 'primary' : 'secondary'} onClick={() => setChartRange(30)}>30 days</Button></div></div>
           <div className="mb-3 flex flex-wrap gap-4 text-xs text-slate-300"><span>Sales {formatMoney(chartDays.reduce((sum, day) => sum + day.v, 0))}</span><span>Net profit {formatMoney(chartDays.reduce((sum, day) => sum + day.profit, 0))}</span><span>Expenses {formatMoney(chartDays.reduce((sum, day) => sum + day.expense, 0))}</span></div>
           <div className="flex h-44 items-end gap-1 sm:gap-2" role="img" aria-label={`Grouped bars of sales, net profit and expenses for the last ${chartRange} days`}>
-            {chartDays.map((day, index) => <div key={day.t} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"><div className="flex h-[85%] w-full items-end justify-center gap-0.5">{[[day.v, 'bg-brand-sky'], [Math.max(0, day.profit), 'bg-brand-green'], [day.expense, 'bg-amber-400']].map(([value, color], key) => <div key={key} title={`${formatMoney(value)}`} className={`min-h-[2px] w-1/3 rounded-t-sm ${color}`} style={{ height: `${Math.max(2, value / maxChartValue * 100)}%` }} />)}</div><span className="text-[9px] text-slate-400">{chartRange === 7 || index % 5 === 0 ? new Date(day.t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''}</span></div>)}
+            {chartDays.map((day, index) => <div key={day.t} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"><div className="flex h-[85%] w-full items-end justify-center gap-0.5">{[[day.v, 'bg-brand-sky'], [Math.max(0, day.profit), 'bg-brand-green'], [day.expense, 'bg-amber-400']].map(([value, color], key) => <div key={key} title={`${formatMoney(value)}`} className={`min-h-[2px] w-1/3 rounded-t-sm ${color}`} style={{ height: `${Math.max(2, value / maxChartValue * 100)}%` }} />)}</div><span className="min-h-4 whitespace-nowrap text-[9px] tabular-nums text-slate-400">{chartRange === 7 || index % 5 === 0 ? new Date(day.t).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : ''}</span></div>)}
           </div>
         </Card>}
 

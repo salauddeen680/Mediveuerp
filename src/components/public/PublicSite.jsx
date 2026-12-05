@@ -233,8 +233,9 @@ function Login({ setTab, showToast }) {
     } catch (err) {
       sessionStore.removeItem('mediveu-fresh-login-pending');
       showToast(authError(err), 'error');
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   return (
