@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://mediveu.site/sitemap.xml
+Sitemap: https://www.mediveu.site/sitemap.xml
