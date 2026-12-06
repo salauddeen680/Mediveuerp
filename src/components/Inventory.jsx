@@ -15,6 +15,7 @@ import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
 import { lockBodyScroll } from './ui';
 
 const BarcodeScanner = lazy(() => import('./BarcodeScanner'));
+const SmartPackScannerModal = lazy(() => import('./SmartPackScannerModal'));
 const InventoryUpgrades = lazy(() => import('./InventoryUpgrades'));
 
 function barcodeValues(rawValue) {
@@ -59,6 +60,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   
   // Modals & Form States
   const [showModal, setShowModal] = useState(false);
+  const [packScannerOpen, setPackScannerOpen] = useState(false);
   const [editItemId, setEditItemId] = useState(null);
   const [formData, setFormData] = useState(() => emptyInventoryForm());
   const [saving, setSaving] = useState(false);
@@ -505,6 +507,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
                   <Suspense fallback={<span className="text-xs text-slate-500">Loading scanner…</span>}><BarcodeScanner buttonLabel="Scan Barcode" onScan={handleScanBarcode} /></Suspense>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setPackScannerOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300/30 bg-emerald-300/10 px-3 py-2 text-xs font-bold text-emerald-200"><ScanLine size={14} /> Scan Pack to Auto-Fill</button>
                   <button type="button" disabled={scanBusy} onClick={() => scanMedicineLabel(CameraSource.CAMERA)} className="inline-flex items-center gap-1.5 rounded-lg border border-brand-sky/30 bg-brand-sky/10 px-3 py-2 text-xs font-bold text-brand-sky disabled:opacity-50">{scanBusy ? <Loader2 size={14} className="animate-spin" /> : <ScanLine size={14} />} Scan Pack / Label (AI Auto-Fill)</button>
                   <button type="button" disabled={scanBusy} onClick={() => scanMedicineLabel(CameraSource.PHOTOS)} className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-bold text-slate-300 disabled:opacity-50">Choose label photo</button>
                 </div>
@@ -617,6 +620,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
           </div>
         </div>
       )}
+      {packScannerOpen && <Suspense fallback={null}><SmartPackScannerModal onComplete={(scan) => { applyScannedLabel({ name: scan.name, mrp: scan.mrp, batchNo: scan.batchNo, expiryDate: scan.expiryDate, composition: scan.saltComposition, packSize: scan.packSize }); setPackScannerOpen(false); }} onSkip={(scan) => { if (scan.name || scan.mrp != null || scan.batchNo || scan.expiryDate) applyScannedLabel({ name: scan.name, mrp: scan.mrp, batchNo: scan.batchNo, expiryDate: scan.expiryDate, composition: scan.saltComposition, packSize: scan.packSize }); setPackScannerOpen(false); }} onClose={() => setPackScannerOpen(false)} /> </Suspense>}
       {showBarcodeLabels && <BarcodeLabels items={items} onClose={() => setShowBarcodeLabels(false)} />}
 
     </div>
