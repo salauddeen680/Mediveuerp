@@ -6,6 +6,7 @@ import { Download, FileSpreadsheet } from 'lucide-react';
 // 🔥 YAHAN EXPORT ENGINE KO LINK KIYA HAI 🔥
 import { exportGSTR1, exportToCSV } from '../utils/excelExport';
 import { documentLabel } from '../lib/invoice';
+import { toNumber } from '../lib/format';
 import B2BBillShare from './billing/B2BBillShare';
 
 const CAReports = React.lazy(() => import('./reports/CAReports.jsx'));
@@ -79,13 +80,13 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
   // Total Revenue Calculation (Safe way)
   const totalSales = billsArray.reduce((sum, b) => {
     const amount = b?.totals?.grandTotal ?? b?.total ?? 0;
-    return sum + Number(amount || 0);
+    return sum + toNumber(amount);
   }, 0);
   const gstSummary = billsArray.reduce((summary, bill) => {
-    summary.taxable += Number(bill.totals?.taxableValue || 0);
-    summary.cgst += Number(bill.totals?.cgst || 0);
-    summary.sgst += Number(bill.totals?.sgst || 0);
-    summary.igst += Number(bill.totals?.igst || 0);
+    summary.taxable += toNumber(bill.totals?.taxableValue);
+    summary.cgst += toNumber(bill.totals?.cgst);
+    summary.sgst += toNumber(bill.totals?.sgst);
+    summary.igst += toNumber(bill.totals?.igst);
     return summary;
   }, { taxable: 0, cgst: 0, sgst: 0, igst: 0 });
   gstSummary.totalTax = gstSummary.cgst + gstSummary.sgst + gstSummary.igst;
@@ -117,15 +118,15 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
   const profitFor = (start, end) => {
     const rangeBills = allBills.filter((bill) => within(bill, start, end));
     const rangeExpenses = (data?.expenses || []).filter((entry) => within(entry, start, end));
-    const grossSales = rangeBills.reduce((sum, bill) => sum + Number(bill.totals?.grandTotal ?? bill.total ?? 0), 0);
+    const grossSales = rangeBills.reduce((sum, bill) => sum + toNumber(bill.totals?.grandTotal ?? bill.total), 0);
     const estimatedItemProfit = rangeBills.reduce((sum, bill) => sum + (bill.items || bill.lineItems || []).reduce((lineSum, line) => {
       const inventoryItem = inventoryById.get(line.inventoryId || line.productId || line.id) || {};
-      const qty = Number(line.qty ?? line.quantity ?? 0);
-      const sale = Number(line.taxableValue ?? line.amount ?? line.total ?? (qty * Number(line.rate ?? line.price ?? line.sellingPrice ?? 0)));
-      const cost = Number(line.purchasePrice ?? line.costPrice ?? line.purchaseRate ?? inventoryItem.purchasePrice ?? inventoryItem.costPrice ?? inventoryItem.purchaseRate ?? 0);
+      const qty = toNumber(line.qty ?? line.quantity);
+      const sale = toNumber(line.taxableValue ?? line.amount ?? line.total ?? (qty * toNumber(line.rate ?? line.price ?? line.sellingPrice)));
+      const cost = toNumber(line.purchasePrice ?? line.costPrice ?? line.purchaseRate ?? inventoryItem.purchasePrice ?? inventoryItem.costPrice ?? inventoryItem.purchaseRate);
       return lineSum + sale - cost * qty;
     }, 0), 0);
-    const totalExpenses = rangeExpenses.reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+    const totalExpenses = rangeExpenses.reduce((sum, entry) => sum + toNumber(entry.amount), 0);
     return { grossSales, estimatedItemProfit, totalExpenses, trueNetProfit: estimatedItemProfit - totalExpenses };
   };
   const todayProfit = profitFor(todayKey, todayKey);
@@ -133,9 +134,9 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
   const customProfit = profitFor(rangeStart, rangeEnd);
   const gstRangeBills = allBills.filter((bill) => within(bill, rangeStart, rangeEnd));
   const hsnSummary = gstRangeBills.flatMap((bill) => bill.items || bill.lineItems || []).reduce((summary, line) => {
-    const slab = Number(line.gstPercent ?? line.taxRate ?? 0);
-    const qty = Number(line.qty ?? line.quantity ?? 0);
-    const taxable = Number(line.taxableValue ?? line.amount ?? (qty * Number(line.rate ?? line.price ?? 0)));
+    const slab = toNumber(line.gstPercent ?? line.taxRate);
+    const qty = toNumber(line.qty ?? line.quantity);
+    const taxable = toNumber(line.taxableValue ?? line.amount ?? (qty * toNumber(line.rate ?? line.price)));
     const key = `${line.hsn || 'Unspecified'} · ${slab}%`;
     summary[key] = (summary[key] || 0) + taxable;
     return summary;
@@ -156,9 +157,9 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
         'Invoice Number': bill.invoiceDetails?.invoiceNumber || `INV-${i+1}`,
         'Customer Name': bill.buyerDetails?.name || 'Unknown',
         'Customer GST': bill.buyerDetails?.gstin || 'N/A',
-        'Taxable Amount': (bill.totals?.taxableValue || 0).toFixed(2),
-        'Total GST': (bill.totals?.gstTotal ?? ((bill.totals?.cgst || 0) + (bill.totals?.sgst || 0) + (bill.totals?.igst || 0))).toFixed(2),
-        'Grand Total': (bill.totals?.grandTotal || 0).toFixed(2)
+        'Taxable Amount': toNumber(bill.totals?.taxableValue).toFixed(2),
+        'Total GST': toNumber(bill.totals?.gstTotal ?? (toNumber(bill.totals?.cgst) + toNumber(bill.totals?.sgst) + toNumber(bill.totals?.igst))).toFixed(2),
+        'Grand Total': toNumber(bill.totals?.grandTotal).toFixed(2)
       };
     });
 
@@ -166,7 +167,7 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 font-sans">
+    <div className="mx-auto min-w-0 max-w-7xl space-y-6 font-sans">
       
       {/* HEADER SECTION WITH ACTION BUTTONS */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg">
@@ -208,14 +209,14 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
       {showCAReports && <React.Suspense fallback={<div className="rounded-xl border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400">Loading CA reports…</div>}><CAReports data={{ ...(data || {}), purchases, payroll }} storeId={storeId} startDate={rangeStart} endDate={rangeEnd} /></React.Suspense>}
 
       <section className="grid grid-cols-1 gap-4 md:grid-cols-3" aria-label="True net profit summaries">
-        {[['Today', todayProfit], ['This Month', monthProfit], ['Selected Range', customProfit]].map(([label, summary]) => <Card key={label}><h3 className="text-sm font-bold uppercase tracking-wide text-slate-400">{label} · True Net Profit</h3><p className="mt-2 text-2xl font-black text-emerald-300">₹{summary.trueNetProfit.toFixed(2)}</p><dl className="mt-3 grid grid-cols-2 gap-2 text-xs"><dt className="text-slate-400">Gross sales</dt><dd className="text-right text-white">₹{summary.grossSales.toFixed(2)}</dd><dt className="text-slate-400">Estimated item profit</dt><dd className="text-right text-white">₹{summary.estimatedItemProfit.toFixed(2)}</dd><dt className="text-slate-400">Expenses</dt><dd className="text-right text-white">₹{summary.totalExpenses.toFixed(2)}</dd></dl></Card>)}
+        {[['Today', todayProfit], ['This Month', monthProfit], ['Selected Range', customProfit]].map(([label, summary]) => <Card key={label}><h3 className="text-sm font-bold uppercase tracking-wide text-slate-400">{label} · True Net Profit</h3><p className="mt-2 break-words text-xl font-black text-emerald-300 sm:text-2xl">₹{summary.trueNetProfit.toFixed(2)}</p><dl className="mt-3 grid grid-cols-2 gap-2 text-xs"><dt className="text-slate-400">Gross sales</dt><dd className="text-right text-white">₹{summary.grossSales.toFixed(2)}</dd><dt className="text-slate-400">Estimated item profit</dt><dd className="text-right text-white">₹{summary.estimatedItemProfit.toFixed(2)}</dd><dt className="text-slate-400">Expenses</dt><dd className="text-right text-white">₹{summary.totalExpenses.toFixed(2)}</dd></dl></Card>)}
       </section>
 
       {/* TOP SECTION: Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card className="border-t-4 border-t-emerald-500 bg-emerald-500/5">
           <h3 className="text-slate-400 text-sm font-bold uppercase tracking-wider">Total Revenue</h3>
-          <div className="text-4xl font-black text-emerald-400 mt-2">₹{totalSales.toFixed(2)}</div>
+          <div className="mt-2 break-words text-2xl font-black text-emerald-400 sm:text-4xl">₹{totalSales.toFixed(2)}</div>
         </Card>
         <Card className="border-t-4 border-t-blue-500 bg-blue-500/5">
           <h3 className="text-slate-400 text-sm font-bold uppercase tracking-wider">Total Invoices Generated</h3>
@@ -227,7 +228,7 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
         <h2 className="text-lg font-bold text-white">GST summary · completed documents only</h2>
         <p className="mt-1 text-xs text-slate-400">Estimates, proforma invoices, and drafts are excluded from revenue and tax totals.</p>
         <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          {[['Taxable Value', gstSummary.taxable], ['CGST', gstSummary.cgst], ['SGST', gstSummary.sgst], ['IGST', gstSummary.igst], ['Total Tax', gstSummary.totalTax], ['Grand Total', totalSales]].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-700 bg-slate-900/70 p-3"><p className="text-xs font-semibold text-slate-400">{label}</p><p className="mt-1 text-base font-black tabular text-white">₹{Number(value).toFixed(2)}</p></div>)}
+          {[['Taxable Value', gstSummary.taxable], ['CGST', gstSummary.cgst], ['SGST', gstSummary.sgst], ['IGST', gstSummary.igst], ['Total Tax', gstSummary.totalTax], ['Grand Total', totalSales]].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-700 bg-slate-900/70 p-3"><p className="text-xs font-semibold text-slate-400">{label}</p><p className="mt-1 text-base font-black tabular text-white">₹{toNumber(value).toFixed(2)}</p></div>)}
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2" aria-label="Invoice document type summary">
           <span className="text-xs font-bold uppercase tracking-wide text-slate-400">Document types</span>
@@ -239,7 +240,7 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
       <Card>
         <h2 className="text-lg font-bold text-white">HSN & tax slab summary</h2>
         <p className="mt-1 text-xs text-slate-400">Taxable values grouped by HSN and the rate stored on invoice items for the selected date range.</p>
-        <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b border-slate-700 text-left text-xs text-slate-400"><th className="p-2">HSN · Tax Slab</th><th className="p-2 text-right">Taxable Value</th></tr></thead><tbody>{Object.entries(hsnSummary).map(([label, value]) => <tr key={label} className="border-b border-slate-800"><td className="p-2 text-white">{label}</td><td className="p-2 text-right text-white">₹{Number(value).toFixed(2)}</td></tr>)}{!Object.keys(hsnSummary).length && <tr><td colSpan={2} className="p-3 text-center text-slate-500">No HSN data for this period.</td></tr>}</tbody></table></div>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b border-slate-700 text-left text-xs text-slate-400"><th className="p-2">HSN · Tax Slab</th><th className="p-2 text-right">Taxable Value</th></tr></thead><tbody>{Object.entries(hsnSummary).map(([label, value]) => <tr key={label} className="border-b border-slate-800"><td className="p-2 text-white">{label}</td><td className="p-2 text-right text-white">₹{toNumber(value).toFixed(2)}</td></tr>)}{!Object.keys(hsnSummary).length && <tr><td colSpan={2} className="p-3 text-center text-slate-500">No HSN data for this period.</td></tr>}</tbody></table></div>
       </Card>
 
       {/* BOTTOM SECTION: Invoice List */}
@@ -291,7 +292,7 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
                       <td className="p-4 text-blue-400 font-bold">{invNo}</td>
                       <td className="p-4 text-white font-bold uppercase">{partyName}</td>
                       {role === 'owner' && <><td className="p-4 text-slate-300">{creatorLabel}</td><td className="p-4 text-slate-300">{editorLabel}</td></>}
-                      <td className="p-4 font-black text-emerald-400">₹{Number(amount).toFixed(2)}</td>
+                      <td className="p-4 font-black text-emerald-400">₹{toNumber(amount).toFixed(2)}</td>
                       <td className="p-4 text-center">
                         <div className="flex flex-wrap justify-center gap-2">
                           <button

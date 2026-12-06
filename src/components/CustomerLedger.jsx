@@ -4,6 +4,7 @@ import { storeCollection } from '../lib/storeAccess';
 import { collection, addDoc, query, where, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { ArrowLeft, Plus, IndianRupee, FileText, Download } from 'lucide-react';
 import { readableFirebaseError } from '../lib/firebaseError';
+import { lockBodyScroll } from './ui';
 
 export default function CustomerLedger({ user, customer, onBack, canEdit = true, showToast }) {
   const [transactions, setTransactions] = useState([]);
@@ -16,6 +17,12 @@ export default function CustomerLedger({ user, customer, onBack, canEdit = true,
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
   const [paymentMode, setPaymentMode] = useState('Cash');
+
+  useEffect(() => {
+    if (!showPaymentModal) return undefined;
+    const releaseScrollLock = lockBodyScroll();
+    return releaseScrollLock;
+  }, [showPaymentModal]);
 
   // Firebase se customer ke saare transactions (Bills aur Payments) auto-fetch karna
   useEffect(() => {
@@ -159,8 +166,8 @@ export default function CustomerLedger({ user, customer, onBack, canEdit = true,
 
       {/* 3. RECEIVE PAYMENT MODAL */}
       {canEdit && showPaymentModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-slate-800 border border-slate-600 rounded-xl w-full max-w-md shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto overscroll-contain bg-black/60 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="max-h-[88dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-xl border border-slate-600 bg-slate-800 shadow-2xl">
             <div className="p-5 border-b border-slate-700 flex justify-between items-center bg-slate-900">
               <h3 className="text-xl font-bold text-white flex items-center">
                 <IndianRupee size={20} className="mr-2 text-emerald-400"/> Receive Payment

@@ -1,10 +1,10 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { collection, doc, increment, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, PencilLine, Keyboard, Mic, FileText, Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
+import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, PencilLine, Keyboard, Mic, FileText, Maximize2, ZoomIn, ZoomOut, X, ScanLine } from 'lucide-react';
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
-import { Button, Card, cn } from '../ui';
+import { Button, Card, cn, lockBodyScroll } from '../ui';
 import { fromInventory, ProductSearch } from './ItemsEditor';
 import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
@@ -22,6 +22,9 @@ import Sections, { useSections } from '../Sections';
 import B2BBillShare from './B2BBillShare';
 import { isFirebaseUid } from '../../lib/staffIdentity';
 import { applyBillBatchChanges, findSaltSubstitutes } from '../../lib/medicalInventory.js';
+import { matchPackScan } from '../../utils/packScanMatcher.js';
+
+const SmartPackScannerModal = lazy(() => import('../SmartPackScannerModal'));
 
 const blankBuyer = () => ({ name: '', patientName: '', phone: '', doctorName: '', patientAge: '', patientGender: '', address: '', gstin: '', dlNumber: '', stateName: '' });
 
@@ -47,6 +50,13 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
   const [substitutes, setSubstitutes] = useState([]);
   const savedBill = bills.find((bill) => bill.id === savedId) || editBill;
+  useEffect(() => {
+    let active = true;
+    import('../../data/masterCatalog/index.js').then(({ loadStarterCatalog }) => loadStarterCatalog(userData?.storeType || 'pharmacy'))
+      .then((catalog) => { if (active) setMasterCatalog(Array.isArray(catalog) ? catalog : []); })
+      .catch(() => { if (active) setMasterCatalog([]); });
+    return () => { active = false; };
+  }, [userData?.storeType]);
   const myBills = useMemo(() => bills
     .filter((bill) => bill.createdBy === user?.uid)
     .sort((a, b) => (b.createdAt?.toMillis?.() || b.createdAt?.seconds || 0) - (a.createdAt?.toMillis?.() || a.createdAt?.seconds || 0))
@@ -87,6 +97,10 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [previewZoom, setPreviewZoom] = useState(1);
   const [shareData, setShareData] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [packScannerOpen, setPackScannerOpen] = useState(false);
+  const [scannedPack, setScannedPack] = useState(null);
+  const [packDraft, setPackDraft] = useState(null);
+  const [masterCatalog, setMasterCatalog] = useState([]);
   const [busy, setBusy] = useState('');
   const [savingSale, setSavingSale] = useState(false);
   const saveInFlightRef = useRef(false);
@@ -108,11 +122,19 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }, [previewModalOpen, pickerOpen, shareData, voiceOpen]);
 
   useEffect(() => {
-    if (!previewModalOpen) return undefined;
-    const closeOnEscape = (event) => { if (event.key === 'Escape') setPreviewModalOpen(false); };
+    if (!previewModalOpen && !showShortcutHelp) return undefined;
+    const releaseScrollLock = lockBodyScroll();
+    const closeOnEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      setPreviewModalOpen(false);
+      setShowShortcutHelp(false);
+    };
     window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [previewModalOpen]);
+    return () => {
+      releaseScrollLock();
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [previewModalOpen, showShortcutHelp]);
 
   useEffect(() => {
     if (!editBill) return;
@@ -190,6 +212,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     return { ...computed, additionalCharge: charge, amountReceived: received, grandTotal: due, balanceDue: Math.max(0, due - received) };
   }, [items, taxMode, extraDiscount, redemptionValue, additionalCharge, amountReceived, invoice.paymentMode]);
   const template = getTemplate(templateId);
+  const packMatches = useMemo(() => scannedPack ? matchPackScan(packDraft || scannedPack, inventory, masterCatalog) : null, [scannedPack, packDraft, inventory, masterCatalog]);
 
   const editInvoiceDocument = (section, key, value) => {
     if (section === 'invoice') {
@@ -265,6 +288,56 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     });
     showToast(`${stockItem.name} added from stock`);
   }, [inventory, showToast, userData?.storeType]);
+
+  const applyScannedPackToBill = (scan, sourceItem, quantity = 1) => {
+    const selected = { ...fromInventory(sourceItem, userData?.storeType !== 'pharmacy'), qty: quantity };
+    if (scan.mrp != null) selected.mrp = scan.mrp;
+    if (scan.batchNo) selected.batch = scan.batchNo;
+    if (scan.expiryDate) selected.expiry = scan.expiryDate.slice(0, 7);
+    setItems((current) => {
+      const existingIndex = sourceItem?.id ? current.findIndex((item) => item.inventoryId === sourceItem.id) : -1;
+      if (existingIndex >= 0) return current.map((item, index) => index === existingIndex ? { ...item, ...selected, qty: toNumber(item.qty) + quantity } : item);
+      const blankIndex = current.findIndex((item) => !String(item.description || '').trim() && !toNumber(item.rate));
+      return blankIndex >= 0 ? current.map((item, index) => index === blankIndex ? selected : item) : [...current, selected];
+    });
+    setScannedPack(null); setPackDraft(null);
+    showToast?.(`${sourceItem?.name || scan.name || 'Pack item'} added to bill.`);
+  };
+
+  const addQuickPackToBill = () => {
+    if (!packDraft) return;
+    const qty = Math.max(1, Math.min(9999, Math.floor(Number(packDraft.qty) || 1)));
+    const line = { ...emptyItem(), description: String(packDraft.name || 'Scanned item').trim(), salt: packDraft.saltComposition || '', packSize: packDraft.packSize || '', mrp: packDraft.mrp ?? '', rate: packDraft.mrp ?? '', batch: packDraft.batchNo || '', expiry: packDraft.expiryDate ? packDraft.expiryDate.slice(0, 7) : '', qty };
+    setItems((current) => {
+      const blankIndex = current.findIndex((item) => !String(item.description || '').trim() && !toNumber(item.rate));
+      return blankIndex >= 0 ? current.map((item, index) => index === blankIndex ? line : item) : [...current, line];
+    });
+    setScannedPack(null); setPackDraft(null);
+    showToast?.('Scanned item added as a quick bill line.');
+  };
+
+  const savePackItemAndBill = async () => {
+    if (!packDraft || !String(packDraft.name || '').trim() || !user?.storeId) return;
+    const qty = Math.max(1, Math.min(9999, Math.floor(Number(packDraft.qty) || 1)));
+    const mrp = Number.isFinite(Number(packDraft.mrp)) ? Number(packDraft.mrp) : 0;
+    const itemRef = doc(storeCollection(user.storeId, 'inventory'));
+    const inventoryItem = {
+      name: String(packDraft.name).trim(), barcode: '', sku: '', category: '', unit: userData?.storeType === 'pharmacy' ? 'strip' : 'piece',
+      manufacturer: '', packSize: packDraft.packSize || '', unitsPerPack: 0, composition: packDraft.saltComposition || '',
+      batchNo: packDraft.batchNo || '', expiryDate: packDraft.expiryDate || '', qty, minStock: 10,
+      batches: packDraft.batchNo ? [{ batchNo: packDraft.batchNo, expiryDate: packDraft.expiryDate || '', qty, mrp, purchasePrice: mrp }] : [],
+      rate: mrp, sellingPrice: mrp, mrp, gstPercent: 12, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    };
+    try {
+      const batch = writeBatch(db);
+      batch.set(itemRef, inventoryItem);
+      await batch.commit();
+      applyScannedPackToBill(packDraft, { ...inventoryItem, id: itemRef.id }, qty);
+      showToast?.('Item saved to inventory and added to the bill.');
+    } catch (error) {
+      showToast?.(error?.message || 'The scanned item could not be saved.', 'error');
+    }
+  };
 
   const docData = useMemo(() => ({
     store: { ...general, ...storeOverrides },
@@ -802,7 +875,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }
 
   return (
-    <div className={cn('billing-pos space-y-3 pb-4', keyboardOpen && 'billing-keyboard-open')}>
+    <div className={cn('billing-pos min-w-0 space-y-3 pb-4', keyboardOpen && 'billing-keyboard-open')}>
       <div className="mb-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between no-print">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-bold text-white md:text-2xl">
@@ -847,7 +920,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       </Card>}
 
       {showHeldBills && <Card className="mb-4 p-4"><div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold text-white">Parked bills · this device</h2><p className="text-xs text-slate-400">Held data is separated by active store and stays on this device.</p></div><Button variant="secondary" onClick={() => setShowHeldBills(false)}>Close</Button></div>{heldBills.length ? <ul className="mt-3 divide-y divide-white/10">{heldBills.map((held) => <li key={held.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold text-white">{held.invoice?.invoiceNumber || 'Unnumbered bill'} · {held.buyer?.name || 'Cash Customer'}</p><p className="text-xs text-slate-400">{held.items?.length || 0} item lines · {new Date(held.heldAt).toLocaleString()}</p></div><div className="flex gap-2"><Button onClick={() => void resumeHeldBill(held)}>Resume</Button><Button variant="secondary" onClick={() => void discardHeldBill(held)}>Discard</Button></div></li>)}</ul> : <p className="py-4 text-sm text-slate-400">No held bills for this store.</p>}</Card>}
-      {showShortcutHelp && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="pos-shortcuts-title"><section className="w-full max-w-sm rounded-xl border border-slate-600 bg-slate-900 p-5"><div className="flex items-center justify-between"><h2 id="pos-shortcuts-title" className="font-bold text-white">POS keyboard shortcuts</h2><button type="button" onClick={() => setShowShortcutHelp(false)} className="rounded-md px-2 py-1 text-slate-300" aria-label="Close shortcuts">×</button></div><dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 text-sm"><dt className="font-mono text-sky-200">F2</dt><dd className="text-slate-300">Focus item search</dd><dt className="font-mono text-sky-200">F4</dt><dd className="text-slate-300">Focus customer name</dd><dt className="font-mono text-sky-200">F8</dt><dd className="text-slate-300">Save and print bill</dd><dt className="font-mono text-sky-200">F9</dt><dd className="text-slate-300">Hold current bill</dd><dt className="font-mono text-sky-200">Alt+N</dt><dd className="text-slate-300">Quick add custom item</dd><dt className="font-mono text-sky-200">Esc</dt><dd className="text-slate-300">Close open POS panel</dd></dl></section></div>}
+      {showShortcutHelp && <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto overscroll-contain bg-black/70 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] sm:p-4" role="dialog" aria-modal="true" aria-labelledby="pos-shortcuts-title"><section className="max-h-[88dvh] w-full max-w-sm overflow-y-auto overscroll-contain rounded-xl border border-slate-600 bg-slate-900 p-5"><div className="flex items-center justify-between"><h2 id="pos-shortcuts-title" className="font-bold text-white">POS keyboard shortcuts</h2><button type="button" onClick={() => setShowShortcutHelp(false)} className="rounded-md px-2 py-1 text-slate-300" aria-label="Close shortcuts">×</button></div><dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 text-sm"><dt className="font-mono text-sky-200">F2</dt><dd className="text-slate-300">Focus item search</dd><dt className="font-mono text-sky-200">F4</dt><dd className="text-slate-300">Focus customer name</dd><dt className="font-mono text-sky-200">F8</dt><dd className="text-slate-300">Save and print bill</dd><dt className="font-mono text-sky-200">F9</dt><dd className="text-slate-300">Hold current bill</dd><dt className="font-mono text-sky-200">Alt+N</dt><dd className="text-slate-300">Quick add custom item</dd><dt className="font-mono text-sky-200">Esc</dt><dd className="text-slate-300">Close open POS panel</dd></dl></section></div>}
       {savedId && billEvents.length > 0 && <details className="mb-4 rounded-xl border border-white/10 bg-ink-900/60 px-4 py-3">
         <summary className="cursor-pointer text-sm font-semibold text-slate-200">Invoice change history <span className="text-slate-500">({billEvents.length})</span></summary>
         <ol className="mt-3 space-y-2 border-l border-white/10 pl-4">
@@ -863,6 +936,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         <div className="mb-3 no-print"><Sections storeId={user?.storeId} sections={sections} error={sectionsError} value={sectionFilter} onChange={setSectionFilter} canManage={false} showToast={showToast} /></div>
         <div className="mb-3 flex flex-wrap items-center gap-2 no-print">
           <FastProductSearch inventory={sectionInventory} retailMode={userData?.storeType !== 'pharmacy'} onAddToBill={addSearchItemToBill} />
+          {canWrite && <button type="button" onClick={() => setPackScannerOpen(true)} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-emerald-300/25 bg-emerald-300/10 px-2.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-300/15" aria-label="Pack Scan"><ScanLine size={15} /> Pack Scan</button>}
           <ProductSearch inventory={sectionInventory} barcodeInventory={inventory} retailMode={userData?.storeType !== 'pharmacy'} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true}
             onPick={(nextItem) => setItems((current) => {
               if (nextItem.inventoryId) {
@@ -890,6 +964,15 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           {canWrite && <Button onClick={handleSave} disabled={savingSale}><Save size={16} /> {savingSale ? 'Saving…' : 'Complete Sale'}</Button>}
         </div>
 
+        {scannedPack && packDraft && <section className="mb-3 rounded-xl border border-emerald-300/25 bg-emerald-300/[0.06] p-4 no-print" aria-label="Scanned pack match and confirmation">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-bold text-white">Pack scan · verify details</h2><p className="mt-1 text-xs text-slate-400">Scanned values are editable. Check faded print before adding.</p></div><button type="button" onClick={() => { setScannedPack(null); setPackDraft(null); }} className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-white/10" aria-label="Dismiss pack scan">Dismiss</button></div>
+          {packMatches?.matches?.length > 0 ? <div className="mt-3 grid gap-2">{packMatches.matches.map(({ item, score }) => <article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-ink-950/60 p-3"><div className="min-w-0"><p className="truncate text-sm font-semibold text-white">{item.name} <span className="text-xs font-normal text-slate-400">· {Math.round(score * 100)}% match</span></p><p className="mt-1 text-xs text-slate-400">Stock {item.qty ?? 0} · Price {formatMoney(item.sellingPrice || item.rate || 0)} · MRP ₹{Number(item.mrp || 0)}{item.batchNo ? ` · Batch ${item.batchNo}` : ''}</p></div><Button type="button" size="sm" onClick={() => applyScannedPackToBill(packMatches.scan, item)}>Add to Bill</Button></article>)}</div> : <>
+            {packMatches?.catalogMatches?.length > 0 && <div className="mt-3"><p className="text-xs font-semibold text-sky-200">Master catalog suggestions</p><div className="mt-2 flex flex-wrap gap-2">{packMatches.catalogMatches.map(({ item }, index) => <button type="button" key={`${item.name || item.productName}-${index}`} onClick={() => setPackDraft((current) => ({ ...current, name: item.name || item.productName || current.name, saltComposition: item.composition || current.saltComposition, packSize: item.packSize || current.packSize, mrp: current.mrp ?? item.mrp }))} className="rounded-lg border border-sky-300/20 px-3 py-2 text-xs text-sky-100">Use {item.name || item.productName}</button>)}</div></div>}
+            <div className="mt-3 grid grid-cols-2 gap-2"><label className="col-span-2 grid gap-1 text-xs text-slate-400">Product name<input value={packDraft.name} onChange={(event) => setPackDraft((current) => ({ ...current, name: event.target.value }))} className="field text-sm" /></label><label className="grid gap-1 text-xs text-slate-400">MRP<input type="number" min="0" step="0.01" value={packDraft.mrp ?? ''} onChange={(event) => setPackDraft((current) => ({ ...current, mrp: event.target.value === '' ? null : Number(event.target.value) }))} className="field text-sm" /></label><label className="grid gap-1 text-xs text-slate-400">Quantity<input type="number" min="1" max="9999" step="1" value={packDraft.qty} onChange={(event) => setPackDraft((current) => ({ ...current, qty: event.target.value }))} className="field text-sm" /></label><label className="grid gap-1 text-xs text-slate-400">Batch number<input value={packDraft.batchNo} onChange={(event) => setPackDraft((current) => ({ ...current, batchNo: event.target.value }))} className="field text-sm" /></label><label className="grid gap-1 text-xs text-slate-400">Expiry date<input type="date" value={packDraft.expiryDate} onChange={(event) => setPackDraft((current) => ({ ...current, expiryDate: event.target.value }))} className="field text-sm" /></label><label className="col-span-2 grid gap-1 text-xs text-slate-400">Salt / composition<input value={packDraft.saltComposition} onChange={(event) => setPackDraft((current) => ({ ...current, saltComposition: event.target.value }))} className="field text-sm" /></label></div>
+            <div className="mt-3 flex flex-wrap gap-2"><Button type="button" onClick={() => void savePackItemAndBill()} disabled={!packDraft.name.trim()}>Add to Bill &amp; Save Item</Button><Button type="button" variant="secondary" onClick={addQuickPackToBill} disabled={!packDraft.name.trim()}>Add Quick Item to Bill Only</Button></div>
+          </>}
+        </section>}
+
         {substitutes.length > 0 && <section className="mb-3 rounded-xl border border-sky-400/20 bg-sky-400/5 p-3 no-print" aria-label="In-stock salt substitutes"><p className="text-sm font-semibold text-white">Same-composition alternatives in stock</p><div className="mt-2 flex flex-wrap gap-2">{substitutes.map((item) => <button type="button" key={item.id} onClick={() => selectSubstitute(item)} className="rounded-lg border border-slate-600 px-3 py-2 text-left text-xs text-slate-200">{item.name} · {item.qty} in stock</button>)}</div></section>}
 
         <section className="mb-3 rounded-xl border border-white/10 bg-ink-900/70 p-4 no-print"><label className="flex items-center gap-3 text-sm font-semibold text-white"><input type="checkbox" checked={homeDelivery} onChange={(event) => setHomeDelivery(event.target.checked)} disabled={!canWrite} /> Arrange home delivery for this bill</label>  {homeDelivery && <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs text-slate-400">Customer mobile<input type="tel" inputMode="tel" autoComplete="off" value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} className="field text-base" required /></label><label className="grid gap-1 text-xs text-slate-400 sm:col-span-2">Delivery address<textarea autoComplete="off" value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} className="field min-h-20 text-base" required /></label><p className="text-xs text-slate-400">This delivery will appear in the Deliveries queue after the bill is saved.</p></div>}</section>
@@ -909,7 +992,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           <div className="mb-3 flex justify-end no-print">
             <Button variant="secondary" onClick={() => { setPreviewZoom(1); setPreviewModalOpen(true); }}><Maximize2 size={16} /> Expand preview</Button>
           </div>
-          <div className="min-w-0 rounded-2xl bg-slate-300/90 p-3 sm:p-5">
+          <div className="min-w-0 overflow-x-auto rounded-2xl bg-slate-300/90 p-3 sm:p-5">
             <InvoicePreview ref={paperRef} doc={docData} templateId={templateId} />
           </div>
         </div>
@@ -945,6 +1028,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       <TemplatePicker isOpen={pickerOpen} onClose={() => setPickerOpen(false)} value={templateId} onChange={changeTemplate}
         accent={accent} onAccentChange={setAccent} sampleDoc={sampleDoc} />
       <ShareSheet file={shareData?.file} fileName={shareData?.fileName} text={shareData?.text} onClose={() => setShareData(null)} showToast={showToast} />
+      {packScannerOpen && <Suspense fallback={null}><SmartPackScannerModal onComplete={(scan) => { setScannedPack(scan); setPackDraft({ ...scan, qty: '1' }); setPackScannerOpen(false); }} onSkip={(scan) => { setScannedPack(scan); setPackDraft({ ...scan, qty: '1' }); setPackScannerOpen(false); }} onClose={() => setPackScannerOpen(false)} /></Suspense>}
     </div>
   );
 }

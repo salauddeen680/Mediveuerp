@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen, ClipboardCheck, Wallet, Store, Search, Plus } from 'lucide-react';
 import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../../lib/androidUpdates';
-import { BrandMark, Spinner, cn } from '../ui';
+import { BrandMark, Spinner, cn, lockBodyScroll } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase';
@@ -212,12 +212,11 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
 
   useEffect(() => {
     if (!drawer) return undefined;
-    const previousOverflow = document.body.style.overflow;
+    const releaseScrollLock = lockBodyScroll();
     const closeOnEscape = (event) => { if (event.key === 'Escape') setDrawer(false); };
-    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', closeOnEscape);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', closeOnEscape);
     };
   }, [drawer]);
@@ -348,7 +347,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
             <button type="button" aria-label="Dismiss announcement" onClick={() => setDismissedBroadcast(broadcast.updatedAt?.toMillis?.() || 'dismissed')} className="absolute right-3 top-3 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"><X size={16}/></button>
           </section>
         )}
-        <main id="main-scroll" className="min-w-0 flex-1 p-4 pb-24 md:p-6 md:pb-6">
+        <main id="main-scroll" className="min-w-0 flex-1 p-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:p-6 md:pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
           <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>
         </main>
       </div>

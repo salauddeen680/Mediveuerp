@@ -442,7 +442,7 @@ export default function PublicSite({ showToast, tab, setTab }) {
           {page}
         </div>
       </main>
-      <footer className="border-t border-white/[0.07] py-8">
+      <footer className="border-t border-white/[0.07] px-0 pt-8 pb-[max(2rem,env(safe-area-inset-bottom,0px))]">
         <div className="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-slate-500">
           <BrandMark size="sm" />
           <span>&copy; {new Date().getFullYear()} MEDIVEU ERP. All rights reserved.</span>

@@ -11,6 +11,7 @@ export async function generateGeminiJson({ apiKey, contents, schema, validate })
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({ contents, generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0 } }),
+        signal: AbortSignal.timeout(20_000),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {

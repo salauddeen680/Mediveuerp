@@ -11,6 +11,15 @@ const schema = {
   required: ['name', 'manufacturer', 'barcode', 'packSize', 'composition', 'mrp', 'batch', 'mfgDate', 'expiryDate', 'hsn'],
 };
 
+const packSchema = {
+  type: 'OBJECT',
+  properties: {
+    name: { type: 'STRING' }, mrp: { type: 'NUMBER' }, batchNo: { type: 'STRING' },
+    expiryDate: { type: 'STRING' }, saltComposition: { type: 'STRING' }, packSize: { type: 'STRING' }, confidence: { type: 'NUMBER' },
+  },
+  required: ['name', 'mrp', 'batchNo', 'expiryDate', 'saltComposition', 'packSize', 'confidence'],
+};
+
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
   if (req.method === 'GET' || (req.method === 'POST' && req.body?.action === 'barcode-lookup')) {
@@ -52,6 +61,36 @@ export default async function handler(req, res) {
   try {
     const uid = await authenticate(req);
     await requireStoreAccess(uid);
+    if (req.body?.action === 'scan_pack') {
+      if (!process.env.GEMINI_API_KEY) return respond(res, 503, { error: 'Pack scanning is not configured. Ask your administrator to enable medicine label scanning.' });
+      const { imageData, mimeType, step } = req.body || {};
+      if (!['mrp_box', 'name_box', 'full_pack'].includes(step)) return respond(res, 400, { error: 'Choose a valid pack-scan step and try again.' });
+      if (mimeType !== 'image/jpeg' || typeof imageData !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageData) || imageData.length > 160_000) return respond(res, 400, { error: 'The cropped JPEG could not be prepared. Try another photo.' });
+      const focus = step === 'mrp_box' ? 'Read only printed MRP, batch number and expiry date; leave all other fields blank.'
+        : step === 'name_box' ? 'Read the product or medicine name, salt/composition and pack size; leave MRP, batch and expiry blank.'
+          : 'Read the printed product name, MRP, batch number, expiry date, salt/composition and pack size from this pack.';
+      const parsed = await generateGeminiJson({
+        apiKey: process.env.GEMINI_API_KEY,
+        contents: [{ role: 'user', parts: [
+          { text: `Extract printed facts from this medicine/product pack. ${focus} Never guess. Return blank strings and 0 confidence for unreadable values. MRP must be a finite non-negative number or 0 when unreadable. Return dates as MM/YYYY when visible. JSON only.` },
+          { inlineData: { mimeType: 'image/jpeg', data: imageData } },
+        ] }],
+        schema: packSchema,
+      });
+      const safeMrp = (value) => {
+        if (value == null || value === '') return null;
+        const numeric = Number(String(value).replace(/[₹,\s]/g, ''));
+        return Number.isFinite(numeric) && numeric >= 0 && numeric <= 10_000_000 ? Math.round(numeric * 100) / 100 : null;
+      };
+      const safeText = (value, max) => String(value ?? '').replace(/[<>\u0000-\u001f]/g, '').trim().slice(0, max);
+      const confidenceValue = Number(parsed.confidence);
+      await recordStoreUsage(uid, 'labelScans');
+      return respond(res, 200, {
+        name: safeText(parsed.name, 160), mrp: safeMrp(parsed.mrp), batchNo: safeText(parsed.batchNo, 80),
+        expiryDate: safeText(parsed.expiryDate, 10), saltComposition: safeText(parsed.saltComposition, 300),
+        packSize: safeText(parsed.packSize, 80), confidence: Number.isFinite(confidenceValue) ? Math.min(1, Math.max(0, confidenceValue)) : 0,
+      });
+    }
     if (!process.env.GEMINI_API_KEY) return respond(res, 503, { error: 'Medicine label scanning is not configured. Ask your administrator to add GEMINI_API_KEY.' });
     const { fileData, mimeType } = req.body || {};
     if (typeof fileData !== 'string' || !fileData || fileData.length > 1_700_000) return respond(res, 400, { error: 'Choose a clear photo smaller than 1.2 MB.' });
@@ -74,7 +113,9 @@ export default async function handler(req, res) {
     });
   } catch (error) {
     if (error?.statusCode || String(error?.code || '').startsWith('auth/')) return handleError(res, error);
-    console.error('Medicine label scan failed.', { code: error?.code, message: error?.message });
+    console.error('Medicine label scan failed.', { code: error?.code, name: error?.name, message: error?.message });
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return respond(res, 504, { error: 'Pack scanning took too long. Check your connection and try again.' });
+    if (error instanceof TypeError) return respond(res, 503, { error: 'Pack scanning is unavailable offline. Reconnect and try again.' });
     return respond(res, 500, { error: 'The medicine label scan failed unexpectedly. Try again.' });
   }
 }
