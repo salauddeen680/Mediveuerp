@@ -1,10 +1,24 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { X, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
 import logo from '../logo.webp';
 
 export const cn = (...classes) => classes.filter(Boolean).join(' ');
+
+let bodyScrollLockCount = 0;
+
+export function lockBodyScroll() {
+  bodyScrollLockCount += 1;
+  document.body.style.overflow = 'hidden';
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    bodyScrollLockCount = Math.max(0, bodyScrollLockCount - 1);
+    if (bodyScrollLockCount === 0) document.body.style.overflow = '';
+  };
+}
 
 const VARIANTS = {
   primary: 'btn-primary',
@@ -60,17 +74,18 @@ export function Badge({ tone = 'neutral', children, className = '' }) {
 }
 
 export function Modal({ isOpen, onClose, title, children, size = 'md', dismissible = true }) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!isOpen) return undefined;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKey = (event) => event.key === 'Escape' && dismissible && onClose?.();
+    const releaseScrollLock = lockBodyScroll();
+    const onKey = (event) => event.key === 'Escape' && dismissible && onCloseRef.current?.();
     window.addEventListener('keydown', onKey);
     let backButton;
     let disposed = false;
     if (Capacitor.isNativePlatform()) {
       CapacitorApp.addListener('backButton', () => {
-        if (dismissible) onClose?.();
+        if (dismissible) onCloseRef.current?.();
       }).then((listener) => {
         if (disposed) void listener.remove();
         else backButton = listener;
@@ -78,7 +93,7 @@ export function Modal({ isOpen, onClose, title, children, size = 'md', dismissib
     }
     return () => {
       disposed = true;
-      document.body.style.overflow = previousOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKey);
       void backButton?.remove();
     };
@@ -87,7 +102,7 @@ export function Modal({ isOpen, onClose, title, children, size = 'md', dismissib
   if (!isOpen) return null;
   const sizes = { sm: 'max-w-md', md: 'max-w-2xl', lg: 'max-w-4xl', xl: 'max-w-6xl' };
   return (
-    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/70 p-2 backdrop-blur-sm sm:p-4" onMouseDown={(e) => dismissible && e.target === e.currentTarget && onClose?.()}>
+    <div className="fixed inset-0 z-[70] flex items-end justify-center overflow-y-auto overscroll-contain bg-black/70 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={(e) => dismissible && e.target === e.currentTarget && onClose?.()}>
       <div role="dialog" aria-modal="true" aria-label={title} className={cn('bg-ink-900 border border-white/10 w-full rounded-t-2xl sm:rounded-2xl max-h-[88dvh] overflow-y-auto overscroll-contain shadow-2xl', sizes[size])}>
         <div className="flex justify-between items-center px-5 py-4 border-b border-white/10 sticky top-0 bg-ink-900 z-10">
           <h2 className="text-lg font-semibold text-white">{title}</h2>

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarClock, PackageSearch, Plus, Search, X } from 'lucide-react';
-import { Button } from './ui';
+import { Button, lockBodyScroll } from './ui';
 
 const normalized = (value) => String(value || '').trim().toLowerCase();
 const stockStatus = (value) => Number(value) <= 0 ? 'out' : Number(value) <= 5 ? 'low' : 'available';
@@ -36,10 +36,9 @@ export default function FastProductSearch({ inventory = [], retailMode = false, 
 
   useEffect(() => {
     if (!open) return undefined;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = lockBodyScroll();
     requestAnimationFrame(() => inputRef.current?.focus());
-    return () => { document.body.style.overflow = previousOverflow; };
+    return releaseScrollLock;
   }, [open]);
 
   const results = useMemo(() => {
@@ -61,8 +60,8 @@ export default function FastProductSearch({ inventory = [], retailMode = false, 
     <Button type="button" variant="secondary" onClick={openSearch} aria-label={label} title={`${label} · F3 / Ctrl+K`}>
       <PackageSearch size={16} /> <span className="hidden sm:inline">{label}</span><span className="sm:hidden">Search</span><kbd className="hidden rounded border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-400 md:inline">F3</kbd>
     </Button>
-    {open && <div className="fixed inset-0 z-[115] flex items-start justify-center bg-black/70 p-2 pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="fast-search-title">
-      <section className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-ink-950 text-white shadow-2xl">
+    {open && <div className="fixed inset-0 z-[115] flex items-start justify-center overflow-y-auto overscroll-contain bg-black/70 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="fast-search-title">
+      <section className="flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-ink-950 text-white shadow-2xl">
         <header className="flex items-center justify-between border-b border-white/10 p-4">
           <div><h2 id="fast-search-title" className="font-bold">{label}</h2><p className="mt-0.5 text-xs text-slate-400">Search names, salt, brand, category, SKU, barcode, or batch.</p></div>
           <button type="button" onClick={() => setOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-white/10" aria-label="Close product search"><X size={18} /></button>

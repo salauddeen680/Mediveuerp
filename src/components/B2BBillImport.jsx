@@ -6,7 +6,7 @@ import { storeCollection, storeDocument } from '../lib/storeAccess';
 import { normalizeShareCode } from '../lib/b2bBills';
 import { readableFirebaseError } from '../lib/firebaseError';
 import ImportPurchaseBill from './ImportPurchaseBill';
-import { Button } from './ui';
+import { Button, lockBodyScroll } from './ui';
 
 const money = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
@@ -37,6 +37,12 @@ export default function B2BBillImport({ user, storeType = 'pharmacy', showToast,
   const [error, setError] = useState('');
   const fileRef = useRef(null);
   const autoOpened = useRef(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const releaseScrollLock = lockBodyScroll();
+    return releaseScrollLock;
+  }, [open]);
 
   useEffect(() => {
     if (linkCode && !autoOpened.current) {
@@ -210,8 +216,8 @@ export default function B2BBillImport({ user, storeType = 'pharmacy', showToast,
     <Button type="button" variant="secondary" onClick={() => { setOpen(true); setError(''); }} disabled={!canEdit}>
       <PackagePlus size={16} /> Import B2B Bill (Bill-to-Bill)
     </Button>
-    {open && <div className="fixed inset-0 z-[120] flex items-end justify-center bg-black/70 p-2 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="b2b-import-title">
-      <section className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-ink-950 text-white shadow-2xl">
+    {open && <div className="fixed inset-0 z-[120] flex items-end justify-center overflow-y-auto overscroll-contain bg-black/70 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="b2b-import-title">
+      <section className="flex max-h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-ink-950 text-white shadow-2xl">
         <header className="flex items-start justify-between gap-3 border-b border-white/10 p-4 sm:p-5">
           <div><p className="text-xs font-bold uppercase tracking-widest text-brand-sky">Receive stock</p><h2 id="b2b-import-title" className="mt-1 text-lg font-black">Import bill-to-bill</h2><p className="mt-1 text-xs text-slate-400">Review items before anything is added to your inventory.</p></div>
           <button type="button" onClick={() => setOpen(false)} aria-label="Close B2B import" className="rounded-lg p-2 text-slate-400 hover:bg-white/10"><X size={18} /></button>

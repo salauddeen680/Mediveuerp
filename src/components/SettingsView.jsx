@@ -194,7 +194,7 @@ export default function SettingsView({ user, userData, data, showToast, navigate
   const g = (k) => (ev) => setGeneral((p) => ({ ...p, [k]: ev.target.value }));
 
   return (
-    <form onSubmit={save} className="max-w-4xl mx-auto space-y-5">
+    <form onSubmit={save} className="mx-auto min-w-0 max-w-4xl space-y-5">
       <PageHeader title="Settings" subtitle="Store profile, invoice defaults and backup" actions={<Button type="submit"><Save size={16} /> Save</Button>} />
 
       <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">

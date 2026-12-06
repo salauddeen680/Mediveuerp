@@ -4,7 +4,7 @@ import { collection, doc, increment, onSnapshot, serverTimestamp, writeBatch } f
 import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, PencilLine, Keyboard, Mic, FileText, Maximize2, ZoomIn, ZoomOut, X } from 'lucide-react';
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
-import { Button, Card, cn } from '../ui';
+import { Button, Card, cn, lockBodyScroll } from '../ui';
 import { fromInventory, ProductSearch } from './ItemsEditor';
 import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
@@ -108,11 +108,19 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }, [previewModalOpen, pickerOpen, shareData, voiceOpen]);
 
   useEffect(() => {
-    if (!previewModalOpen) return undefined;
-    const closeOnEscape = (event) => { if (event.key === 'Escape') setPreviewModalOpen(false); };
+    if (!previewModalOpen && !showShortcutHelp) return undefined;
+    const releaseScrollLock = lockBodyScroll();
+    const closeOnEscape = (event) => {
+      if (event.key !== 'Escape') return;
+      setPreviewModalOpen(false);
+      setShowShortcutHelp(false);
+    };
     window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [previewModalOpen]);
+    return () => {
+      releaseScrollLock();
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [previewModalOpen, showShortcutHelp]);
 
   useEffect(() => {
     if (!editBill) return;
@@ -802,7 +810,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   }
 
   return (
-    <div className={cn('billing-pos space-y-3 pb-4', keyboardOpen && 'billing-keyboard-open')}>
+    <div className={cn('billing-pos min-w-0 space-y-3 pb-4', keyboardOpen && 'billing-keyboard-open')}>
       <div className="mb-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between no-print">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-bold text-white md:text-2xl">
@@ -847,7 +855,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       </Card>}
 
       {showHeldBills && <Card className="mb-4 p-4"><div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold text-white">Parked bills · this device</h2><p className="text-xs text-slate-400">Held data is separated by active store and stays on this device.</p></div><Button variant="secondary" onClick={() => setShowHeldBills(false)}>Close</Button></div>{heldBills.length ? <ul className="mt-3 divide-y divide-white/10">{heldBills.map((held) => <li key={held.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold text-white">{held.invoice?.invoiceNumber || 'Unnumbered bill'} · {held.buyer?.name || 'Cash Customer'}</p><p className="text-xs text-slate-400">{held.items?.length || 0} item lines · {new Date(held.heldAt).toLocaleString()}</p></div><div className="flex gap-2"><Button onClick={() => void resumeHeldBill(held)}>Resume</Button><Button variant="secondary" onClick={() => void discardHeldBill(held)}>Discard</Button></div></li>)}</ul> : <p className="py-4 text-sm text-slate-400">No held bills for this store.</p>}</Card>}
-      {showShortcutHelp && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="pos-shortcuts-title"><section className="w-full max-w-sm rounded-xl border border-slate-600 bg-slate-900 p-5"><div className="flex items-center justify-between"><h2 id="pos-shortcuts-title" className="font-bold text-white">POS keyboard shortcuts</h2><button type="button" onClick={() => setShowShortcutHelp(false)} className="rounded-md px-2 py-1 text-slate-300" aria-label="Close shortcuts">×</button></div><dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 text-sm"><dt className="font-mono text-sky-200">F2</dt><dd className="text-slate-300">Focus item search</dd><dt className="font-mono text-sky-200">F4</dt><dd className="text-slate-300">Focus customer name</dd><dt className="font-mono text-sky-200">F8</dt><dd className="text-slate-300">Save and print bill</dd><dt className="font-mono text-sky-200">F9</dt><dd className="text-slate-300">Hold current bill</dd><dt className="font-mono text-sky-200">Alt+N</dt><dd className="text-slate-300">Quick add custom item</dd><dt className="font-mono text-sky-200">Esc</dt><dd className="text-slate-300">Close open POS panel</dd></dl></section></div>}
+      {showShortcutHelp && <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto overscroll-contain bg-black/70 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] sm:p-4" role="dialog" aria-modal="true" aria-labelledby="pos-shortcuts-title"><section className="max-h-[88dvh] w-full max-w-sm overflow-y-auto overscroll-contain rounded-xl border border-slate-600 bg-slate-900 p-5"><div className="flex items-center justify-between"><h2 id="pos-shortcuts-title" className="font-bold text-white">POS keyboard shortcuts</h2><button type="button" onClick={() => setShowShortcutHelp(false)} className="rounded-md px-2 py-1 text-slate-300" aria-label="Close shortcuts">×</button></div><dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 text-sm"><dt className="font-mono text-sky-200">F2</dt><dd className="text-slate-300">Focus item search</dd><dt className="font-mono text-sky-200">F4</dt><dd className="text-slate-300">Focus customer name</dd><dt className="font-mono text-sky-200">F8</dt><dd className="text-slate-300">Save and print bill</dd><dt className="font-mono text-sky-200">F9</dt><dd className="text-slate-300">Hold current bill</dd><dt className="font-mono text-sky-200">Alt+N</dt><dd className="text-slate-300">Quick add custom item</dd><dt className="font-mono text-sky-200">Esc</dt><dd className="text-slate-300">Close open POS panel</dd></dl></section></div>}
       {savedId && billEvents.length > 0 && <details className="mb-4 rounded-xl border border-white/10 bg-ink-900/60 px-4 py-3">
         <summary className="cursor-pointer text-sm font-semibold text-slate-200">Invoice change history <span className="text-slate-500">({billEvents.length})</span></summary>
         <ol className="mt-3 space-y-2 border-l border-white/10 pl-4">
@@ -909,7 +917,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           <div className="mb-3 flex justify-end no-print">
             <Button variant="secondary" onClick={() => { setPreviewZoom(1); setPreviewModalOpen(true); }}><Maximize2 size={16} /> Expand preview</Button>
           </div>
-          <div className="min-w-0 rounded-2xl bg-slate-300/90 p-3 sm:p-5">
+          <div className="min-w-0 overflow-x-auto rounded-2xl bg-slate-300/90 p-3 sm:p-5">
             <InvoicePreview ref={paperRef} doc={docData} templateId={templateId} />
           </div>
         </div>
