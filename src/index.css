@@ -23,11 +23,14 @@
   html, body, #root {
     background-color: #030712;
     min-height: 100%;
+    min-width: 0;
+    width: 100%;
   }
   body {
     @apply text-slate-200 font-sans antialiased;
     min-height: 100svh;
     overflow-x: clip;
+    overscroll-behavior-x: none;
   }
   #root { min-height: 100svh; }
   input, select, textarea {
@@ -50,7 +53,7 @@
 @layer components {
   .site-view-desktop body, .site-view-desktop #root { min-width: 1024px; }
   .card {
-    @apply bg-ink-900/80 border border-white/[0.07] rounded-2xl;
+    @apply min-w-0 bg-ink-900/80 border border-white/[0.07] rounded-2xl;
   }
   .field {
     @apply w-full bg-ink-950 border border-white/10 rounded-lg px-3 py-2.5 text-white placeholder:text-slate-500 outline-none transition focus:border-brand-sky focus:ring-2 focus:ring-brand-sky/20;
@@ -83,8 +86,27 @@
 
 .tabular { font-variant-numeric: tabular-nums; }
  .safe-bottom { padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)); }
-.billing-mobile-actions { margin-top: 1rem; }
+.billing-mobile-actions { margin-top: 1rem; padding-bottom: env(safe-area-inset-bottom, 0px); }
 .billing-pos :is(input, textarea, select) { min-height: 44px; font-size: 16px; }
+.counter-quick-bill {
+  position: fixed;
+  z-index: 40;
+  right: max(1rem, env(safe-area-inset-right, 0px));
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  border: 1px solid rgba(177, 208, 230, .18);
+  border-radius: 999px;
+  padding: .625rem 1rem;
+  color: #fff;
+  background: #1e7bf0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .32);
+  font-size: .875rem;
+  font-weight: 700;
+}
 .virtual-keyboard-open .counter-quick-bill { display: none !important; }
 
 .auth-scene {

@@ -13,12 +13,12 @@ const DAY = 86400000;
 
 function Stat({ icon: Icon, label, value, sub, tone }) {
   return (
-    <Card className="p-4 md:p-5">
-      <div className="flex items-center justify-between">
+    <Card className="min-w-0 overflow-hidden p-4 md:p-5">
+      <div className="flex min-w-0 items-center justify-between gap-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</span>
         <span className={cn('w-9 h-9 rounded-xl flex items-center justify-center', tone)}><Icon size={18} /></span>
       </div>
-      <div className="text-2xl md:text-3xl font-extrabold text-white mt-3 tabular">{value}</div>
+      <div className="mt-3 min-w-0 break-words text-xl font-extrabold text-white tabular sm:text-2xl md:text-3xl">{value}</div>
       {sub && <div className="text-xs text-slate-500 mt-1">{sub}</div>}
     </Card>
   );
@@ -210,7 +210,7 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
   const canViewBalances = userData?.role === 'owner' || userData?.role === 'accountant' || userData?.permissions?.canManageKhata === true;
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto">
+    <div className="min-w-0 space-y-5 max-w-7xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <p className="text-sm text-slate-400">Welcome back</p>
@@ -225,11 +225,11 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
       {userData?.role === 'owner' && <PlanBanner userData={userData} go={go} />}
 
       {canViewBalances && <div className="grid gap-3 sm:grid-cols-2">
-        <Card className="flex items-center justify-between gap-3 border-brand-sky/20 bg-brand-sky/[0.06]"><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">To Collect</p><p className="mt-2 text-2xl font-extrabold text-white">{formatMoney(receivable)}</p><p className="text-xs text-slate-400">Pending customer udhaari</p></div><Button variant="secondary" onClick={() => go('khata')}>Open Khata <ArrowRight size={15} /></Button></Card>
-        <Card className="flex items-center justify-between gap-3 border-amber-400/20 bg-amber-500/[0.05]"><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">To Pay</p><p className="mt-2 text-2xl font-extrabold text-white">{formatMoney(payable)}</p><p className="text-xs text-slate-400">Pending supplier balance</p></div><Button variant="secondary" onClick={() => go('suppliers')}>Open suppliers <ArrowRight size={15} /></Button></Card>
+        <Card className="flex min-w-0 flex-col items-start justify-between gap-3 border-brand-sky/20 bg-brand-sky/[0.06] sm:flex-row sm:items-center"><div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">To Collect</p><p className="mt-2 max-w-full break-words text-xl font-extrabold text-white sm:text-2xl">{formatMoney(receivable)}</p><p className="text-xs text-slate-400">Pending customer udhaari</p></div><Button variant="secondary" onClick={() => go('khata')}>Open Khata <ArrowRight size={15} /></Button></Card>
+        <Card className="flex min-w-0 flex-col items-start justify-between gap-3 border-amber-400/20 bg-amber-500/[0.05] sm:flex-row sm:items-center"><div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">To Pay</p><p className="mt-2 max-w-full break-words text-xl font-extrabold text-white sm:text-2xl">{formatMoney(payable)}</p><p className="text-xs text-slate-400">Pending supplier balance</p></div><Button variant="secondary" onClick={() => go('suppliers')}>Open suppliers <ArrowRight size={15} /></Button></Card>
       </div>}
 
-      {canViewReportsAndGst && <Card className="p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-bold text-white">Payment mode split</h2><div className="flex gap-2">{[['Today', todaySplit], ['This month', monthSplit]].map(([label, split]) => <div key={label} className="rounded-lg border border-white/10 px-3 py-2"><p className="text-xs text-slate-400">{label}</p><p className="mt-1 text-xs text-white">Cash {formatMoney(split.cash)} · UPI {formatMoney(split.online)} · Due {formatMoney(split.due)}</p></div>)}</div></div></Card>}
+      {canViewReportsAndGst && <Card className="min-w-0 p-4"><div className="flex min-w-0 flex-wrap items-center justify-between gap-3"><h2 className="font-bold text-white">Payment mode split</h2><div className="flex min-w-0 flex-wrap gap-2">{[['Today', todaySplit], ['This month', monthSplit]].map(([label, split]) => <div key={label} className="min-w-0 rounded-lg border border-white/10 px-3 py-2"><p className="text-xs text-slate-400">{label}</p><p className="mt-1 break-words text-xs text-white">Cash {formatMoney(split.cash)} · UPI {formatMoney(split.online)} · Due {formatMoney(split.due)}</p></div>)}</div></div></Card>}
 
       {userData?.role === 'owner' && (
         <Card className="overflow-hidden">

@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import JsBarcode from 'jsbarcode';
 import { Printer, X } from 'lucide-react';
+import { lockBodyScroll } from './ui';
 
 export default function BarcodeLabels({ items, onClose }) {
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [counts, setCounts] = useState({});
   const selectedItems = useMemo(() => items.filter((item) => selectedIds.has(item.id)), [items, selectedIds]);
+
+  useEffect(() => {
+    const releaseScrollLock = lockBodyScroll();
+    return releaseScrollLock;
+  }, []);
 
   useEffect(() => {
     document.querySelectorAll('[data-code128]').forEach((svg) => {
@@ -22,8 +28,8 @@ export default function BarcodeLabels({ items, onClose }) {
   const labels = selectedItems.flatMap((item) => Array.from({ length: Math.max(1, Math.min(100, Number(counts[item.id] || 1))) }, (_, index) => ({ item, index })));
 
   return (
-    <div className="fixed inset-0 z-[90] overflow-y-auto bg-black/80 p-3 sm:p-6" role="dialog" aria-modal="true" aria-labelledby="barcode-label-title">
-      <section className="mx-auto max-w-5xl rounded-2xl border border-slate-600 bg-slate-900 p-4 text-white shadow-2xl sm:p-6">
+    <div className="fixed inset-0 z-[90] overflow-y-auto overscroll-contain bg-black/80 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] sm:p-6" role="dialog" aria-modal="true" aria-labelledby="barcode-label-title">
+      <section className="mx-auto max-h-[88dvh] max-w-5xl overflow-y-auto overscroll-contain rounded-2xl border border-slate-600 bg-slate-900 p-4 text-white shadow-2xl sm:p-6">
         <header className="mb-4 flex items-start justify-between gap-4 print:hidden">
           <div><h2 id="barcode-label-title" className="text-xl font-black">Printable barcode labels</h2><p className="mt-1 text-sm text-slate-300">Choose products and label counts. SKU or inventory ID is used when a barcode is not set.</p></div>
           <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-300 hover:bg-white/10" aria-label="Close barcode labels"><X size={20} /></button>

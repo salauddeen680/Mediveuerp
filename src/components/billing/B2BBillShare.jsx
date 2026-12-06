@@ -1,14 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Copy, Download, Share2 } from 'lucide-react';
 import { createSharedB2BBill } from '../../lib/b2bBills';
 import { formatMoney } from '../../lib/format';
-import { Button, Card } from '../ui';
+import { Button, Card, lockBodyScroll } from '../ui';
 
 export default function B2BBillShare({ bill, storeId, userId, showToast, compact = false }) {
   const [open, setOpen] = useState(false);
   const [shared, setShared] = useState(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const releaseScrollLock = lockBodyScroll();
+    return releaseScrollLock;
+  }, [open]);
 
   const create = async () => {
     if (shared || busy) return;
@@ -60,8 +66,8 @@ export default function B2BBillShare({ bill, storeId, userId, showToast, compact
     <Button type="button" variant={compact ? 'secondary' : 'outline'} size={compact ? 'sm' : 'default'} onClick={() => { setOpen(true); void create(); }} disabled={!bill || bill.status === 'draft'}>
       <Share2 size={15} /> Share Bill-to-Bill (B2B)
     </Button>
-    {open && <div className="fixed inset-0 z-[120] flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" role="dialog" aria-modal="true" aria-labelledby="b2b-share-title">
-      <section className="w-full max-w-lg rounded-2xl border border-white/10 bg-ink-950 p-5 text-white shadow-2xl">
+    {open && <div className="fixed inset-0 z-[120] flex items-end justify-center overflow-y-auto overscroll-contain bg-black/70 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="b2b-share-title">
+      <section className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-ink-950 p-5 text-white shadow-2xl">
         <header className="mb-4 flex items-start justify-between gap-3">
           <div><p className="text-xs font-bold uppercase tracking-widest text-brand-sky">Business invoice</p><h2 id="b2b-share-title" className="mt-1 text-lg font-black">Share bill-to-bill</h2><p className="mt-1 text-xs text-slate-400">Share only the invoice and item details needed by the receiving store.</p></div>
           <button type="button" onClick={() => setOpen(false)} aria-label="Close B2B share" className="rounded-lg p-2 text-slate-400 hover:bg-white/10">×</button>

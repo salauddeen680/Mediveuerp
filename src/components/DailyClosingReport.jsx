@@ -6,11 +6,17 @@ import { Clipboard, MessageCircle, X } from 'lucide-react';
 import { storeCollection } from '../lib/storeAccess';
 import { buildDailyClosingReport, formatDailyClosingReport } from '../lib/dailyClosing';
 import { formatMoney } from '../lib/format';
-import { Button, Card } from './ui';
+import { Button, Card, lockBodyScroll } from './ui';
 
 export default function DailyClosingReport({ activeStoreId, storeName, data = {}, showToast = () => {} }) {
   const [open, setOpen] = useState(false);
   const [pendingDeliveries, setPendingDeliveries] = useState(0);
+  useEffect(() => {
+    if (!open) return undefined;
+    const releaseScrollLock = lockBodyScroll();
+    return releaseScrollLock;
+  }, [open]);
+
   useEffect(() => {
     if (!activeStoreId) {
       setPendingDeliveries(0);
@@ -51,8 +57,8 @@ export default function DailyClosingReport({ activeStoreId, storeName, data = {}
 
   return <>
     <Button type="button" onClick={() => setOpen(true)}><MessageCircle size={16} /> Send Daily Closing Report</Button>
-    {open && <div className="fixed inset-0 z-[110] flex items-end justify-center bg-black/70 p-3 sm:items-center" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
-      <section className="w-full max-w-lg rounded-2xl border border-white/10 bg-slate-950 p-5 text-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="daily-closing-title">
+    {open && <div className="fixed inset-0 z-[110] flex items-end justify-center overflow-y-auto overscroll-contain bg-black/70 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] sm:items-center sm:p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+      <section className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-slate-950 p-5 text-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="daily-closing-title">
         <header className="mb-4 flex items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-widest text-brand-sky">Owner night summary</p><h2 id="daily-closing-title" className="mt-1 text-xl font-black">Daily closing report</h2><p className="mt-1 text-sm text-slate-400">{report.storeName} · {report.date}</p></div><button type="button" aria-label="Close report preview" onClick={() => setOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-white/10"><X size={18} /></button></header>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {[

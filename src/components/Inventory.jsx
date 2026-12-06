@@ -12,6 +12,7 @@ import RecordExportButtons from './RecordExportButtons';
 import Sections, { useSections } from './Sections';
 import { getApiUrl } from '../lib/api';
 import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
+import { lockBodyScroll } from './ui';
 
 const BarcodeScanner = lazy(() => import('./BarcodeScanner'));
 const InventoryUpgrades = lazy(() => import('./InventoryUpgrades'));
@@ -95,14 +96,20 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   }, [initialBarcode, loading]);
 
   useEffect(() => {
+    if (!showModal) return undefined;
+    const releaseScrollLock = lockBodyScroll();
+    const onEscape = (event) => { if (event.key === 'Escape') setShowModal(false); };
     const onHardwareBack = (event) => {
-      if (showModal) {
-        event.preventDefault();
-        setShowModal(false);
-      }
+      event.preventDefault();
+      setShowModal(false);
     };
+    window.addEventListener('keydown', onEscape);
     window.addEventListener('mediveu:back', onHardwareBack);
-    return () => window.removeEventListener('mediveu:back', onHardwareBack);
+    return () => {
+      releaseScrollLock();
+      window.removeEventListener('keydown', onEscape);
+      window.removeEventListener('mediveu:back', onHardwareBack);
+    };
   }, [showModal]);
 
   // Firebase Realtime Listener
@@ -339,13 +346,13 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   );
 
   return (
-    <div className="bg-slate-900 min-h-screen p-4 md:p-8 text-slate-300 font-sans">
+    <div className="min-h-screen w-full min-w-0 bg-slate-900 p-4 text-slate-300 font-sans md:p-8">
       
       {/* HEADER */}
       <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center mb-6 bg-slate-800 p-5 rounded-xl border border-slate-700 shadow-lg">
         <div>
-          <h2 className="text-2xl font-black text-white flex items-center mb-1">
-            <Package className="mr-3 text-blue-400" size={28} /> {retailMode ? 'Retail Products & Stock' : 'Pharma Inventory & Stock'}
+          <h2 className="mb-1 flex min-w-0 flex-wrap items-center text-xl font-black text-white sm:text-2xl">
+            <Package className="mr-3 shrink-0 text-blue-400" size={28} /> <span className="min-w-0 break-words">{retailMode ? 'Retail Products & Stock' : 'Pharma Inventory & Stock'}</span>
           </h2>
           <p className="text-xs font-semibold text-slate-400">Total Items: {items.length} | Realtime stock updates active</p>
         </div>
@@ -434,13 +441,13 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
                           {item.qty} {isLowStock && '⚠️'}
                         </span>
                       </td>
-                      {canViewPurchaseRateAndProfit && <td className="p-4 text-right font-semibold">₹{Number(item.rate).toFixed(2)}</td>}
-                      <td className="p-4 text-right font-bold text-white">₹{Number(item.mrp).toFixed(2)}</td>
+                      {canViewPurchaseRateAndProfit && <td className="p-4 text-right font-semibold">₹{Number.isFinite(Number(item.rate)) ? Number(item.rate).toFixed(2) : '0.00'}</td>}
+                      <td className="p-4 text-right font-bold text-white">₹{Number.isFinite(Number(item.mrp)) ? Number(item.mrp).toFixed(2) : '0.00'}</td>
                       <td className="p-4 text-center font-semibold">{item.gstPercent}%</td>
                       <td className="p-4 text-center">
                         {canDeleteOrAdjust ? <div className="flex items-center justify-center gap-2">
-                          <button type="button" onClick={() => handleEdit(item)} aria-label={`Edit ${item.name}`} className="text-blue-400 hover:text-blue-300 p-1.5 rounded hover:bg-slate-700"><Edit2 size={16} /></button>
-                          <button type="button" onClick={() => handleDelete(item.id)} aria-label={`Delete ${item.name}`} className="text-red-400 hover:text-red-300 p-1.5 rounded hover:bg-slate-700"><Trash2 size={16} /></button>
+                          <button type="button" onClick={() => handleEdit(item)} aria-label={`Edit ${item.name}`} className="min-h-10 min-w-10 rounded p-1.5 text-blue-400 hover:bg-slate-700 hover:text-blue-300"><Edit2 size={16} /></button>
+                          <button type="button" onClick={() => handleDelete(item.id)} aria-label={`Delete ${item.name}`} className="min-h-10 min-w-10 rounded p-1.5 text-red-400 hover:bg-slate-700 hover:text-red-300"><Trash2 size={16} /></button>
                         </div> : <span className="text-xs text-slate-500">{canEdit ? 'Add stock only' : 'View only'}</span>}
                       </td>
                     </tr>
@@ -454,8 +461,8 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
 
       {/* ADD / EDIT MEDICINE MODAL */}
       {canEdit && showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm">
-          <div className="flex h-[90dvh] max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-600 bg-slate-800 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto overscroll-contain bg-black/60 p-2 pt-[max(.5rem,env(safe-area-inset-top))] pb-[max(.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:items-center sm:p-3">
+          <div className="flex max-h-[88dvh] w-full max-w-lg min-w-0 flex-col overflow-hidden overscroll-contain rounded-xl border border-slate-600 bg-slate-800 shadow-2xl">
             <div className="shrink-0 border-b border-slate-700 bg-slate-900 p-4 flex items-center justify-between">
               <h3 className="text-lg font-bold text-white flex items-center">
                 <Package size={20} className="mr-2 text-blue-400"/> {editItemId ? `Edit ${itemLabel}` : `Add New ${itemLabel}`}
@@ -464,7 +471,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
             </div>
             
             <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 pb-6">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 pb-6">
               <div>
                 <label className="block text-xs font-bold text-slate-400 uppercase mb-1">{itemLabel} Name *</label>
                 <input 
