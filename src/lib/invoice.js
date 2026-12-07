@@ -1,5 +1,23 @@
 import { toNumber } from './format.js';
 
+export const roundCurrency = (value) => {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+};
+
+export const normalizeGstRate = (value) => Math.min(100, Math.max(0, toNumber(value)));
+
+export function normalizeBuyerDetails(buyer = {}) {
+  const source = buyer && typeof buyer === 'object' ? buyer : {};
+  return {
+    ...source,
+    name: String(source.name || '').trim() || 'Cash Customer',
+    phone: String(source.phone || '').trim(),
+    address: String(source.address || '').trim(),
+    gstin: String(source.gstin || '').trim(),
+  };
+}
+
 export const emptyItem = () => ({
   id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   inventoryId: '',
@@ -21,17 +39,18 @@ export const emptyItem = () => ({
   unit: 'PCS',
 });
 
-export function calcLine(item) {
-  const qty = toNumber(item.qty);
-  const rate = toNumber(item.rate);
-  const gross = qty * rate;
-  const discount = (gross * toNumber(item.disPercent)) / 100;
-  const taxable = gross - discount;
-  const gst = (taxable * toNumber(item.gstPercent)) / 100;
-  return { qty, rate, gross, discount, taxable, gst, total: taxable + gst };
+export function calcLine(item = {}) {
+  const qty = Math.max(0, toNumber(item.qty));
+  const rate = Math.max(0, toNumber(item.rate));
+  const gross = roundCurrency(qty * rate);
+  const discount = roundCurrency(gross * Math.min(100, Math.max(0, toNumber(item.disPercent))) / 100);
+  const taxable = roundCurrency(Math.max(0, gross - discount));
+  const gst = roundCurrency(taxable * normalizeGstRate(item.gstPercent) / 100);
+  return { qty, rate, gross, discount, taxable, gst, total: roundCurrency(taxable + gst) };
 }
 
-export function calcTotals(items, { taxMode = 'intra', extraDiscount = 0, roundOff = true } = {}) {
+export function calcTotals(items = [], { taxMode = 'intra', extraDiscount = 0, roundOff = true } = {}) {
+  if (!Array.isArray(items)) items = [];
   let gross = 0;
   let discount = 0;
   let taxableValue = 0;
@@ -42,23 +61,25 @@ export function calcTotals(items, { taxMode = 'intra', extraDiscount = 0, roundO
   items.forEach((item) => {
     if (!item.description && !toNumber(item.rate)) return;
     const line = calcLine(item);
-    gross += line.gross;
-    discount += line.discount;
-    taxableValue += line.taxable;
-    gstTotal += taxMode === 'none' ? 0 : line.gst;
+    gross = roundCurrency(gross + line.gross);
+    discount = roundCurrency(discount + line.discount);
+    taxableValue = roundCurrency(taxableValue + line.taxable);
+    gstTotal = roundCurrency(gstTotal + (taxMode === 'none' ? 0 : line.gst));
     totalQty += line.qty;
-    const key = taxMode === 'none' ? 0 : toNumber(item.gstPercent);
+    const key = taxMode === 'none' ? 0 : normalizeGstRate(item.gstPercent);
     if (!slabs[key]) slabs[key] = { rate: key, taxable: 0, gst: 0 };
     slabs[key].taxable += line.taxable;
     slabs[key].gst += line.gst;
   });
 
-  const extra = Math.min(toNumber(extraDiscount), taxableValue + gstTotal);
-  const beforeRound = taxableValue + gstTotal - extra;
+  const extra = roundCurrency(Math.min(Math.max(0, toNumber(extraDiscount)), taxableValue + gstTotal));
+  const beforeRound = roundCurrency(Math.max(0, taxableValue + gstTotal - extra));
   const grandTotal = roundOff ? Math.round(beforeRound) : beforeRound;
   const isInter = taxMode === 'inter';
   const isNoTax = taxMode === 'none';
   const effectiveGst = isNoTax ? 0 : gstTotal;
+  const cgst = isInter || isNoTax ? 0 : roundCurrency(effectiveGst / 2);
+  const sgst = isInter || isNoTax ? 0 : roundCurrency(effectiveGst - cgst);
 
   return {
     gross,
@@ -66,8 +87,8 @@ export function calcTotals(items, { taxMode = 'intra', extraDiscount = 0, roundO
     extraDiscount: extra,
     taxableValue,
     gstTotal: effectiveGst,
-    cgst: isInter || isNoTax ? 0 : effectiveGst / 2,
-    sgst: isInter || isNoTax ? 0 : effectiveGst / 2,
+    cgst,
+    sgst,
     igst: isInter ? effectiveGst : 0,
     totalQty,
     roundOff: grandTotal - beforeRound,

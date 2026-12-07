@@ -9,10 +9,10 @@ import { db } from '../../firebase';
 import { canAccessView, canEditInventory, canManageBills, canManageStore, ROLE_LABELS } from '../../lib/storeAccess';
 import LegalDocuments from '../LegalDocuments';
 import StoreSwitcher from './StoreSwitcher';
+import BillingPOS from '../billing/BillingPOS';
 import GlobalQuickSearch from '../GlobalQuickSearch';
 
 const Dashboard = lazy(() => import('../Dashboard'));
-const BillingPOS = lazy(() => import('../billing/BillingPOS'));
 const Inventory = lazy(() => import('../Inventory'));
 const Customers = lazy(() => import('../Customers'));
 const Khata = lazy(() => import('../Khata'));

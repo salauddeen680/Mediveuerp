@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Camera as CapacitorCamera } from '@capacitor/camera';
 import { Camera, ImagePlus, Loader2, RotateCcw, ScanLine, X } from 'lucide-react';
 import { auth } from '../firebase';
 import { getApiUrl } from '../lib/api';
@@ -36,7 +38,8 @@ async function toJpegData(source, isVideo = false, fullFrame = false) {
 export default function SmartPackScannerModal({ onComplete, onClose, onSkip }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
-  const inputRef = useRef(null);
+  const captureInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
   const [step, setStep] = useState('mrp_box');
   const [values, setValues] = useState({});
   const [streamReady, setStreamReady] = useState(false);
@@ -50,7 +53,11 @@ export default function SmartPackScannerModal({ onComplete, onClose, onSkip }) {
     let disposed = false;
     const start = async () => {
       try {
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is unavailable. Choose a pack photo instead.');
+        if (Capacitor.isNativePlatform()) {
+          const permission = await CapacitorCamera.requestPermissions({ permissions: ['camera'] });
+          if (permission.camera !== 'granted') throw new Error('Camera permission is blocked. Use Capture Photo or choose a gallery photo to continue.');
+        }
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera preview is unavailable. Use Capture Photo or choose a gallery photo instead.');
         const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
         if (disposed) { stream.getTracks().forEach((track) => track.stop()); return; }
         streamRef.current = stream;
@@ -95,14 +102,15 @@ export default function SmartPackScannerModal({ onComplete, onClose, onSkip }) {
 
   const handleFile = async (file) => {
     if (!file) return;
+    const imageUrl = URL.createObjectURL(file);
     try {
       const image = new Image();
       image.crossOrigin = 'anonymous';
-      image.src = URL.createObjectURL(file);
+      image.src = imageUrl;
       await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('This photo could not be opened. Choose a JPG or PNG.')); });
       await scanCrop(image, false);
-      URL.revokeObjectURL(image.src);
     } catch (fileError) { setError(fileError.message || 'Could not read this photo.'); }
+    finally { URL.revokeObjectURL(imageUrl); }
   };
 
   const title = fullPack ? 'Align the whole medicine pack' : step === 'mrp_box' ? 'Align MRP / Batch / Expiry Box' : 'Now Align Product / Medicine Name';
@@ -116,7 +124,7 @@ export default function SmartPackScannerModal({ onComplete, onClose, onSkip }) {
         <label className="mt-3 flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={fullPack} onChange={(event) => setFullPack(event.target.checked)} /> Single Full-Pack Scan</label>
         <div className="mt-3 flex flex-wrap gap-2" aria-live="polite">{values.name && <span className="rounded-full bg-white/10 px-3 py-1 text-xs">{values.name}</span>}{values.saltComposition && <span className="rounded-full bg-white/10 px-3 py-1 text-xs">{values.saltComposition}</span>}{values.packSize && <span className="rounded-full bg-white/10 px-3 py-1 text-xs">{values.packSize}</span>}</div>
       </div>
-      <footer className="flex flex-col gap-2 border-t border-white/10 p-3"><button type="button" disabled={busy || !streamReady} onClick={() => videoRef.current && scanCrop(videoRef.current, true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50">{busy ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}{busy ? 'Reading pack…' : fullPack ? 'Scan Full Pack' : step === 'mrp_box' ? 'Scan MRP Box' : 'Scan Name'}</button><div className="flex gap-2"><button type="button" onClick={() => inputRef.current?.click()} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-xs font-semibold text-slate-200"><ImagePlus size={15} /> Choose photo</button><button type="button" onClick={() => onSkip?.(normalizePackScan(values))} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-xs font-semibold text-slate-200"><RotateCcw size={15} /> Skip / Enter Manually</button></div><input ref={inputRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void handleFile(file); }} /></footer>
+      <footer className="flex flex-col gap-2 border-t border-white/10 p-3"><button type="button" disabled={busy || !streamReady} onClick={() => videoRef.current && scanCrop(videoRef.current, true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50">{busy ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}{busy ? 'Reading pack…' : fullPack ? 'Scan Full Pack' : step === 'mrp_box' ? 'Scan MRP Box' : 'Scan Name'}</button><div className="flex flex-wrap gap-2"><button type="button" onClick={() => captureInputRef.current?.click()} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-xs font-semibold text-slate-200"><Camera size={15} /> Capture Photo (Phone Camera)</button><button type="button" onClick={() => galleryInputRef.current?.click()} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-xs font-semibold text-slate-200"><ImagePlus size={15} /> Choose from Gallery</button><button type="button" onClick={() => onSkip?.(normalizePackScan(values))} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-xs font-semibold text-slate-200"><RotateCcw size={15} /> Skip / Enter Manually</button></div><input ref={captureInputRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void handleFile(file); }} /><input ref={galleryInputRef} type="file" accept="image/*" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void handleFile(file); }} /></footer>
     </section>
   </div>;
 }

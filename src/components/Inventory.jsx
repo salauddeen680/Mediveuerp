@@ -13,6 +13,7 @@ import Sections, { useSections } from './Sections';
 import { getApiUrl } from '../lib/api';
 import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
 import { lockBodyScroll } from './ui';
+import { normalizeGstRate } from '../lib/invoice';
 
 const BarcodeScanner = lazy(() => import('./BarcodeScanner'));
 const SmartPackScannerModal = lazy(() => import('./SmartPackScannerModal'));
@@ -153,7 +154,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
         rate: Number(formData.rate) || 0,
         sellingPrice: Number(formData.sellingPrice) || 0,
         mrp: Number(formData.mrp) || 0,
-        gstPercent: formData.gstPercent === '' || formData.gstPercent == null ? 12 : Number(formData.gstPercent),
+        gstPercent: normalizeGstRate(formData.gstPercent === '' || formData.gstPercent == null ? 12 : formData.gstPercent),
         updatedAt: serverTimestamp()
       };
 
@@ -596,18 +597,11 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-400 uppercase mb-1">GST %</label>
-                  <select 
-                    className="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-white outline-none focus:border-blue-500 font-bold cursor-pointer"
-                    value={formData.gstPercent}
-                    onChange={e => setFormData({...formData, gstPercent: e.target.value})}
-                  >
-                    <option value={0}>0%</option>
-                    <option value={5}>5%</option>
-                    <option value={12}>12%</option>
-                    <option value={18}>18%</option>
-                    <option value={28}>28%</option>
-                  </select>
+                  <label htmlFor="inventory-gst-percent" className="block text-xs font-bold text-slate-400 uppercase mb-1">GST % · any rate from 0 to 100</label>
+                  <input id="inventory-gst-percent" type="number" min="0" max="100" step="any" inputMode="decimal" className="w-full bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-white outline-none focus:border-blue-500 font-bold" value={formData.gstPercent} onChange={(event) => setFormData({ ...formData, gstPercent: event.target.value === '' ? '' : normalizeGstRate(event.target.value) })} />
+                  <div className="mt-2 flex flex-wrap gap-2" aria-label="GST rate presets">
+                    {[0, 5, 12, 18, 28].map((rate) => <button key={rate} type="button" aria-pressed={Number(formData.gstPercent) === rate} onClick={() => setFormData({ ...formData, gstPercent: rate })} className="rounded-md border border-slate-600 px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700">{rate}%</button>)}
+                  </div>
                 </div>
               </div>
 

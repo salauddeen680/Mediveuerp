@@ -1,5 +1,5 @@
 import React from 'react';
-import { calcLine } from '../../lib/invoice';
+import { calcLine, roundCurrency } from '../../lib/invoice';
 import { amountInWords, formatDate, formatINR, toNumber } from '../../lib/format';
 
 export const PAPER = { a4: 794, a5: 560, t80: 302, t58: 219 };
@@ -168,21 +168,23 @@ export function GstSlabTable({ totals, taxMode, accent }) {
         </tr>
       </thead>
       <tbody>
-        {totals.slabs.map((s) => (
-          <tr key={s.rate}>
+        {totals.slabs.map((s) => {
+          const cgst = roundCurrency(s.gst / 2);
+          const sgst = roundCurrency(s.gst - cgst);
+          return <tr key={s.rate}>
             <td className="border border-gray-300 px-1.5 py-0.5">{s.rate}%</td>
             <td className="border border-gray-300 px-1.5 py-0.5 text-right">{fmt(s.taxable)}</td>
             {inter ? (
               <td className="border border-gray-300 px-1.5 py-0.5 text-right">{fmt(s.gst)}</td>
             ) : (
               <>
-                <td className="border border-gray-300 px-1.5 py-0.5 text-right">{fmt(s.gst / 2)}</td>
-                <td className="border border-gray-300 px-1.5 py-0.5 text-right">{fmt(s.gst / 2)}</td>
+                <td className="border border-gray-300 px-1.5 py-0.5 text-right">{fmt(cgst)}</td>
+                <td className="border border-gray-300 px-1.5 py-0.5 text-right">{fmt(sgst)}</td>
               </>
             )}
             <td className="border border-gray-300 px-1.5 py-0.5 text-right">{fmt(s.gst)}</td>
-          </tr>
-        ))}
+          </tr>;
+        })}
       </tbody>
     </table>
   );
