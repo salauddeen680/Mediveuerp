@@ -1,5 +1,19 @@
 import { authenticate, handleCors, handleError, method, recordStoreUsage, requireStoreAccess, respond } from '../server/billing.js';
 import { generateGeminiJson } from '../server/gemini.js';
+import { normalizeFullBillScan } from '../src/lib/fullBillScan.js';
+
+const fullBillSchema = {
+  type: 'OBJECT',
+  properties: {
+    partyName: { type: 'STRING' }, partyPhone: { type: 'STRING' }, partyGstin: { type: 'STRING' },
+    partyAddress: { type: 'STRING' }, invoiceDate: { type: 'STRING', description: 'YYYY-MM-DD when visible.' },
+    items: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      name: { type: 'STRING' }, pack: { type: 'STRING' }, batchNo: { type: 'STRING' }, expiryDate: { type: 'STRING' },
+      qty: { type: 'NUMBER' }, rate: { type: 'NUMBER' }, mrp: { type: 'NUMBER' }, gstPercent: { type: 'NUMBER' },
+    }, required: ['name', 'pack', 'batchNo', 'expiryDate', 'qty', 'rate', 'mrp', 'gstPercent'] } },
+  },
+  required: ['partyName', 'partyPhone', 'partyGstin', 'partyAddress', 'invoiceDate', 'items'],
+};
 
 const schema = {
   type: 'OBJECT',
@@ -52,6 +66,25 @@ export default async function handler(req, res) {
     if (!hasImagePayload && !hasTextPayload) return respond(res, 400, { error: 'Choose a smaller bill file or spreadsheet and try again.' });
     const supportedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
     if (hasImagePayload && !supportedTypes.has(mimeType)) return respond(res, 400, { error: 'Upload a JPG, PNG, WebP, or PDF bill.' });
+
+    if (req.body?.action === 'scan_full_bill') {
+      if (!hasImagePayload || !['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+        return respond(res, 400, { error: 'Choose a JPG, PNG, or WebP photo of the entire bill.' });
+      }
+      const parsedBill = await generateGeminiJson({
+        apiKey: process.env.GEMINI_API_KEY,
+        contents: [{ role: 'user', parts: [
+          { text: `Read the entire photographed printed or handwritten customer invoice, challan, purchase slip, or bill. Extract all visible party details and every item row. Return ONLY the requested structured fields. Do not infer missing information: use empty strings and 0 when unreadable. Normalize dates to YYYY-MM-DD where possible. Keep quantity, rate, MRP and GST as numbers. GST must be between 0 and 100. Preserve item pack, batch and expiry text. Do not include totals or unrelated notes. File: ${String(fileName || '').slice(0, 100)}.` },
+          { inlineData: { mimeType, data: fileData } },
+        ] }],
+        schema: fullBillSchema,
+        validate: (value) => Array.isArray(value.items) && value.items.length > 0,
+      });
+      const normalized = normalizeFullBillScan(parsedBill);
+      if (!normalized.items.length) return respond(res, 422, { error: 'No invoice line items could be read. Try a closer, clearer photo.' });
+      await recordStoreUsage(uid, 'purchaseBillScans');
+      return respond(res, 200, normalized);
+    }
 
     const parsed = await generateGeminiJson({
       apiKey: process.env.GEMINI_API_KEY,
