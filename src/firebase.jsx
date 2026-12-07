@@ -1,10 +1,7 @@
-import { initializeApp } from 'firebase/app';
-import { Capacitor } from '@capacitor/core';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   initializeFirestore,
   getFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   memoryLocalCache,
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
@@ -42,22 +39,36 @@ const firebaseConfig = configuredFirebaseKeys.length === firebaseEnvKeys.length
       appId: '1:203997741439:web:a44659832e6a107d80da4a',
     };
 
-const app = initializeApp(firebaseConfig);
+// Reuse the existing app/Firestore instance across Vite HMR and duplicate module
+// evaluation; calling initializeFirestore twice with different settings throws.
+const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+const FIRESTORE_SINGLETON_KEY = '__mediveuFirestore__';
 
+// Firestore 10.x persistent IndexedDB cache (especially with the multi-tab manager)
+// can enter `INTERNAL ASSERTION FAILED: Unexpected state` when listeners are torn
+// down and re-created rapidly while switching sections. The in-memory cache keeps
+// the same listener/latency-compensation behaviour without that failure mode;
+// offline billing is already handled by the app's own IndexedDB queue.
 function createDb() {
+  if (globalThis[FIRESTORE_SINGLETON_KEY]) return globalThis[FIRESTORE_SINGLETON_KEY];
+  let firestore;
   try {
-    const localCache = Capacitor.isNativePlatform()
-      ? memoryLocalCache()
-      : persistentLocalCache({ tabManager: persistentMultipleTabManager() });
-    return initializeFirestore(app, {
-      localCache,
+    firestore = initializeFirestore(app, {
+      localCache: memoryLocalCache(),
       experimentalAutoDetectLongPolling: true,
     });
   } catch (error) {
-    console.warn('Firestore cache initialization failed; continuing with the default safe cache:', error?.message);
-    return getFirestore(app);
+    console.warn('Firestore was already initialized; reusing the existing instance:', error?.message);
+    firestore = getFirestore(app);
   }
+  globalThis[FIRESTORE_SINGLETON_KEY] = firestore;
+  return firestore;
 }
 
 export const db = createDb();
 export const auth = getAuth(app);
+
+export function isFirestoreAssertionError(error) {
+  const message = String(error?.message || error || '');
+  return /INTERNAL ASSERTION FAILED|Unexpected state/i.test(message);
+}

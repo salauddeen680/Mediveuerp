@@ -5,6 +5,14 @@ import '@fontsource-variable/inter'
 import './index.css'
 import App from './App.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+import { isFirestoreAssertionError } from './firebase.jsx'
+
+window.addEventListener('unhandledrejection', (event) => {
+  if (isFirestoreAssertionError(event.reason)) {
+    event.preventDefault()
+    console.warn('Recovered from a Firestore listener assertion:', event.reason?.message)
+  }
+})
 
 if (!Capacitor.isNativePlatform() && import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
