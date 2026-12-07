@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import useSWR from 'swr';
-import { getAndroidUpdateState } from '../lib/androidUpdates';
+import { getAndroidUpdateState, RELEASES_PAGE_URL } from '../lib/androidUpdates';
 import { Check, Copy, Gift, Share2, ShieldCheck } from 'lucide-react';
 import { auth } from '../firebase';
 import { apiUrl, parseApiResponse } from '../lib/api';
@@ -24,7 +24,7 @@ export default function ReferralCenter({ user, userData, showToast }) {
   const [sharing, setSharing] = useState(false);
   const referralCode = data?.referralCode || '';
   const referralUrl = shareCode ? `https://www.mediveu.site/?ref=${encodeURIComponent(shareCode)}` : '';
-  const apkUrl = getAndroidUpdateState().apkUrl || 'https://github.com/salauddeen680/Mediveuerp/releases/latest';
+  const apkUrl = getAndroidUpdateState().apkUrl || RELEASES_PAGE_URL;
   const shareMessage = `Join MEDIVEU ERP with my referral: ${referralUrl}\nDownload the Android app: ${apkUrl}`;
   const verified = Number(data?.verified || 0);
   const joinedPoints = Number(data?.joinedPoints || 0);

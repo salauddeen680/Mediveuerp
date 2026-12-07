@@ -1,9 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { collection, doc, updateDoc, writeBatch } from 'firebase/firestore';
 import { Download, Upload, Save } from 'lucide-react';
 import { UpdateActions } from './UpdatePrompt';
-import { APP_VERSION } from '../lib/androidUpdates';
+import { APP_VERSION, getAndroidUpdateState, subscribeAndroidUpdates } from '../lib/androidUpdates';
 import { db } from '../firebase';
 import { Button, Card, Field, PageHeader } from './ui';
 import { TEMPLATES } from './invoice-templates';
@@ -37,6 +37,7 @@ export default function SettingsView({ user, userData, data, showToast, navigate
   const [onlineStore, setOnlineStore] = useState(() => ({ enabled: false, deliveryFee: 0, minOrderAmount: 0, ...(s.onlineStore || {}) }));
   const [loyalty, setLoyalty] = useState(() => ({ pointsPerHundred: 1, rupeesPerPoint: 1, ...(s.loyalty || {}) }));
   const [printerStatus, setPrinterStatus] = useState('Not paired');
+  const installedVersion = useSyncExternalStore(subscribeAndroidUpdates, () => getAndroidUpdateState().currentVersion || APP_VERSION, () => APP_VERSION);
   const signatureCanvas = useRef(null);
   const signatureDrawing = useRef(false);
   const allowedTemplates = Array.isArray(invoice.allowedTemplates) ? invoice.allowedTemplates : TEMPLATES.map((template) => template.id);
@@ -283,7 +284,7 @@ export default function SettingsView({ user, userData, data, showToast, navigate
 
       {Capacitor.isNativePlatform() && <Card className="p-5">
         <h2 className="font-bold text-white mb-1">App Version &amp; App Update</h2>
-        <p className="text-sm text-slate-400">Android app version {APP_VERSION}. Check for and install APK updates here.</p>
+        <p className="text-sm text-slate-400">Android app version {installedVersion}. Check for and install APK updates here.</p>
         <UpdateActions />
       </Card>}
 

@@ -10,8 +10,9 @@ export default function CustomerProfile({ user, customer, onBack, onLedger }) {
   const [transactions, setTransactions] = useState([]);
   useEffect(() => {
     if (!user?.storeId || !customer?.id) return undefined;
-    const billUnsub = onSnapshot(query(storeCollection(user.storeId, 'bills'), where('customerId', '==', customer.id)), (snapshot) => setBills(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))));
-    const ledgerUnsub = onSnapshot(query(storeCollection(user.storeId, 'transactions'), where('customerId', '==', customer.id)), (snapshot) => setTransactions(snapshot.docs.map((entry) => entry.data())));
+    const onListenerError = (label) => (error) => console.warn(`Customer ${label} listener failed:`, error?.code || error?.message);
+    const billUnsub = onSnapshot(query(storeCollection(user.storeId, 'bills'), where('customerId', '==', customer.id)), (snapshot) => setBills(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), onListenerError('bills'));
+    const ledgerUnsub = onSnapshot(query(storeCollection(user.storeId, 'transactions'), where('customerId', '==', customer.id)), (snapshot) => setTransactions(snapshot.docs.map((entry) => entry.data())), onListenerError('ledger'));
     return () => { billUnsub(); ledgerUnsub(); };
   }, [user?.storeId, customer?.id]);
   const finalized = bills.filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));

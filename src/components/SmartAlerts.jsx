@@ -38,10 +38,12 @@ export default function SmartAlerts({ user, onNavigate }) {
       });
 
       setAlerts({ lowStockItems: lowStock, expiringItems: expiring });
+    }, (error) => {
+      console.warn('Smart alerts inventory listener failed:', error?.code || error?.message);
     });
 
     return () => unsubscribeInventory();
-  }, [user]);
+  }, [user?.uid, user?.storeId]);
 
   // Agar dono alert khali hain toh kuch mat dikhao
   if (alerts.lowStockItems.length === 0 && alerts.expiringItems.length === 0) {

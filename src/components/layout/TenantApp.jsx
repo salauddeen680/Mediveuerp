@@ -8,6 +8,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { canAccessView, canEditInventory, canManageBills, canManageStore, ROLE_LABELS } from '../../lib/storeAccess';
 import LegalDocuments from '../LegalDocuments';
+import ErrorBoundary from '../ErrorBoundary';
 import StoreSwitcher from './StoreSwitcher';
 import BillingPOS from '../billing/BillingPOS';
 import GlobalQuickSearch from '../GlobalQuickSearch';
@@ -348,7 +349,9 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
           </section>
         )}
         <main id="main-scroll" className="min-w-0 flex-1 p-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:p-6 md:pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
-          <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>
+          <ErrorBoundary variant="section" resetKey={`${activeStoreId || user.storeId}:${path}`}>
+            <Suspense fallback={<div className="py-24 flex justify-center"><Spinner /></div>}>{page}</Suspense>
+          </ErrorBoundary>
         </main>
       </div>
       {path === 'dashboard' && role !== 'accountant' && permissions.canCreateBill !== false && <button type="button" onClick={() => go('billing')} className="counter-quick-bill sm:hidden"><Plus size={17} aria-hidden="true" /> New Bill</button>}
