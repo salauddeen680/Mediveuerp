@@ -138,7 +138,7 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
 
   return (
     <>
-      <table className="w-full border-collapse" style={{ fontSize }}>
+      <table className="w-full table-fixed border-collapse break-words" style={{ fontSize }}>
       <thead>
         <tr style={headStyle}>
           {lines.some((line) => line._onRemove) && <th className="no-print px-1 py-1" aria-label="Actions" />}

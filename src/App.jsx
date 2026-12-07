@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { Eye, Monitor, Smartphone, X } from 'lucide-react';
+import { Monitor, Smartphone, X } from 'lucide-react';
 import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -19,6 +19,7 @@ import { permissionsFor } from './lib/permissions';
 import { apiUrl, parseApiResponse } from './lib/api';
 import { Toast } from './components/ui';
 import MediveuFusionLoader from './components/MediveuFusionLoader';
+import TenantApp from './components/layout/TenantApp';
 import PublicSite from './components/public/PublicSite';
 import OnlineStore from './components/public/OnlineStore';
 import StoreSetupError from './components/StoreSetupError';
@@ -28,7 +29,6 @@ import { initializeAndroidUpdates } from './lib/androidUpdates';
 import { initializeOtaUpdates } from './lib/otaUpdates';
 
 const PromotionHub = lazy(() => import('./components/PromotionHub'));
-const TenantApp = lazy(() => import('./components/layout/TenantApp'));
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const AdminLogin = lazy(() => import('./components/AdminLogin'));
 const SubscriptionPlans = lazy(() => import('./components/SubscriptionPlans'));
@@ -103,6 +103,19 @@ function AuthenticatedApp() {
   const [quotations, setQuotations] = useState([]);
   const [supplierTransactions, setSupplierTransactions] = useState([]);
   const [customerTransactions, setCustomerTransactions] = useState([]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || !('serviceWorker' in navigator)) return undefined;
+    let active = true;
+    void navigator.serviceWorker.getRegistrations().then((registrations) => {
+      if (!active) return;
+      return Promise.all(registrations.map((registration) => registration.unregister()));
+    }).catch((error) => console.warn('Native WebView service workers could not be disabled:', error));
+    void ('caches' in window ? window.caches.keys() : Promise.resolve([])).then((names) => Promise.all(
+      names.filter((name) => /^workbox-(precache|runtime)-/i.test(name)).map((name) => window.caches.delete(name)),
+    )).catch((error) => console.warn('Stale native WebView caches could not be cleared:', error));
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -606,7 +619,6 @@ function AuthenticatedApp() {
           </button>
         </div>
       )}
-      {Capacitor.isNativePlatform() && !showViewToggle && <button type="button" className="view-mode-restore no-print" onClick={() => { persistentStore.removeItem('mediveu-view-toggle'); sessionStore.removeItem('mediveu-view-toggle'); setShowViewToggle(true); }} aria-label="Restore view switcher" title="Restore view switcher"><Eye size={16} aria-hidden="true" /><span>View</span></button>}
       {toast && <Toast key={toast.key} message={toast.message} type={toast.type} onClose={closeToast} />}
       {Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android' && <><ApkUpdateModal /><AndroidUpdateModal /></>}
     </>

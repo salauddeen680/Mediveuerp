@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Camera as CapacitorCamera, CameraResultType, CameraSource } from '@capacitor/camera';
-import { Camera, CameraOff, Flashlight, FlashlightOff, X } from 'lucide-react';
+import { Camera, CameraOff, Flashlight, FlashlightOff, ImagePlus, X } from 'lucide-react';
 
 const FORMATS = [
   'EAN_13', 'EAN_8', 'UPC_A', 'CODE_128', 'CODE_39', 'QR_CODE',
@@ -31,6 +31,8 @@ function notifySuccessfulScan() {
 
 export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className = '' }) {
   const readerId = `barcode-reader-${useId().replaceAll(':', '')}`;
+  const captureInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
   const onScanRef = useRef(onScan);
   const scannerRef = useRef(null);
   const lastScanRef = useRef({ value: '', at: 0 });
@@ -182,31 +184,49 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
     }
   };
 
-  const capturePhotoToScan = async () => {
+  const scanPhotoFile = async (file) => {
+    if (!file) return;
     const scanner = scannerRef.current;
     if (scanner?.isScanning) {
       try { await scanner.stop(); } catch {}
     }
     scannerRef.current = null;
     try {
-      const photo = await CapacitorCamera.getPhoto({
-        quality: 90,
-        allowEditing: false,
-        resultType: CameraResultType.Uri,
-        source: CameraSource.Camera,
-      });
-      const response = await fetch(photo.webPath);
-      if (!response.ok) throw new Error('The captured photo could not be loaded.');
-      const imageFile = new File([await response.blob()], `barcode-${Date.now()}.jpg`, { type: 'image/jpeg' });
       const { Html5Qrcode } = await import('html5-qrcode');
-      const value = String(await Html5Qrcode.scanFile(imageFile, true) || '').trim();
+      const value = String(await Html5Qrcode.scanFile(file, true) || '').trim();
       if (!value) throw new Error('No barcode was found. Try a closer, well-lit photo.');
       notifySuccessfulScan();
       onScanRef.current?.(value);
       setActive(false);
     } catch (photoError) {
       if (!photoError?.message?.toLowerCase().includes('cancel')) {
-        setError(photoError?.message || 'The photo could not be scanned. Try again or continue with live scanning.');
+        setError(photoError?.message || 'The photo could not be scanned. Try another photo or continue with live scanning.');
+      }
+      setCameraSession((session) => session + 1);
+    }
+  };
+
+  const capturePhotoToScan = async () => {
+    if (!Capacitor.isNativePlatform()) {
+      captureInputRef.current?.click();
+      return;
+    }
+    const scanner = scannerRef.current;
+    if (scanner?.isScanning) {
+      try { await scanner.stop(); } catch {}
+    }
+    scannerRef.current = null;
+    try {
+      const permission = await CapacitorCamera.requestPermissions({ permissions: ['camera'] });
+      if (permission.camera !== 'granted') throw new Error('Camera access is blocked. Allow it in Android settings, or choose a photo from the gallery.');
+      const photo = await CapacitorCamera.getPhoto({ quality: 90, allowEditing: false, resultType: CameraResultType.Uri, source: CameraSource.Camera });
+      const response = await fetch(photo.webPath);
+      if (!response.ok) throw new Error('The captured photo could not be loaded.');
+      const imageFile = new File([await response.blob()], `barcode-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      await scanPhotoFile(imageFile);
+    } catch (photoError) {
+      if (!photoError?.message?.toLowerCase().includes('cancel')) {
+        setError(photoError?.message || 'Camera unavailable. Use the phone camera picker or choose a gallery photo.');
       }
       setCameraSession((session) => session + 1);
     }
@@ -248,11 +268,16 @@ export default function BarcodeScanner({ onScan, buttonLabel = 'Scan', className
             </div>
             <footer className="flex flex-col gap-2 border-t border-white/10 p-3 sm:flex-row">
               <button type="button" onClick={capturePhotoToScan} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-brand-sky px-4 text-sm font-semibold text-slate-950 hover:brightness-110">
-                <Camera size={16} aria-hidden="true" /> Capture Photo to Scan
+                <Camera size={16} aria-hidden="true" /> Capture Photo (Phone Camera)
+              </button>
+              <button type="button" onClick={() => galleryInputRef.current?.click()} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-4 text-sm font-semibold text-white hover:bg-white/[0.08]">
+                <ImagePlus size={16} aria-hidden="true" /> Choose from Gallery
               </button>
               <button type="button" onClick={() => setActive(false)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-white/[0.07] px-4 text-sm font-semibold text-white hover:bg-white/[0.12]">
                 <CameraOff size={16} aria-hidden="true" /> Stop scanner
               </button>
+              <input ref={captureInputRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void scanPhotoFile(file); }} />
+              <input ref={galleryInputRef} type="file" accept="image/*" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void scanPhotoFile(file); }} />
             </footer>
           </section>
         </div>

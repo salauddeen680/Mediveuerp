@@ -10,7 +10,7 @@ import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
 import InvoicePreview from '../invoice-templates/InvoicePreview';
 import { getTemplate, ACCENTS } from '../invoice-templates';
-import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, documentLabel } from '../../lib/invoice';
+import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, documentLabel, normalizeBuyerDetails, normalizeGstRate } from '../../lib/invoice';
 import { stockChanges, validateLines } from '../../lib/billRevision';
 import { calculateLoyaltyPoints } from '../../lib/phase3';
 import { formatMoney, todayISO, toNumber } from '../../lib/format';
@@ -35,7 +35,7 @@ const SAMPLE_ITEMS = [
   { ...emptyItem(), description: 'ORS SACHET ORANGE', hsn: '2106', batch: 'OR774', expiry: '03/27', mrp: 22, qty: 20, rate: 16, gstPercent: 5 },
 ];
 
-export default function BillingPOS({ user, userData, editBill, onOpenBill, onClearEdit, showToast, bills, inventory, customers, navigate, keyboardOpen = false }) {
+export default function BillingPOS({ user = {}, userData = {}, editBill = null, onOpenBill = () => {}, onClearEdit = () => {}, showToast = () => {}, bills = [], inventory = [], customers = [], navigate = () => {}, keyboardOpen = false }) {
   const general = userData?.settings?.general || {};
   const invoiceSettings = userData?.settings?.invoice || {};
   const prefix = invoiceSettings.prefix || 'INV';
@@ -233,6 +233,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       setItems((current) => current.map((item, index) => {
         if (index !== key.index) return item;
         if (key.field === 'disPercent') return { ...item, disPercent: Math.min(100, Math.max(0, toNumber(value))) || '' };
+        if (key.field === 'gstPercent') return { ...item, gstPercent: value === '' ? '' : normalizeGstRate(value) };
         if (key.field === 'rate' && item.packType !== 'Loose Tablets') return { ...item, rate: value, packRate: value };
         if (key.field === 'packType') {
           const packRate = toNumber(item.packRate) || toNumber(item.rate);
@@ -405,13 +406,13 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   };
 
   const pickCustomer = (name) => {
-    const match = customers.find((c) => c.name?.toLowerCase() === name.trim().toLowerCase());
+    const match = customers.find((c) => c.name?.trim().toLowerCase() === String(name || '').trim().toLowerCase());
     if (match) {
       setBuyer({ ...blankBuyer(), name: match.name, phone: match.phone || '', doctorName: match.doctorName || '', patientAge: match.patientAge || '', patientGender: match.patientGender || '', address: match.address || '', gstin: match.gstin || '', dlNumber: match.dlNumber || '', stateName: match.stateName || '' });
     }
   };
 
-  const applyVoiceDraft = ({ buyerName, matchedItems }) => {
+  const applyVoiceDraft = ({ buyerName, matchedItems = [] } = {}) => {
     if (buyerName) {
       const match = customers.find((c) => c.name?.toLowerCase() === buyerName.toLowerCase());
       setBuyer(match ? { ...blankBuyer(), ...match, name: match.name } : (current) => ({ ...current, name: buyerName }));
@@ -548,7 +549,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     let paymentTxnId = existing?.paymentTxnId || '';
     const billPayload = {
       invoiceDetails: invoice,
-      buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
+      buyerDetails: normalizeBuyerDetails(buyer),
       storeDetails: { ...general, ...storeOverrides },
       customerId,
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
@@ -711,7 +712,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
     const customerId = customers.find((customer) => customer.name?.toLowerCase() === buyerName.toLowerCase())?.id || '';
     const draftData = {
       invoiceDetails: invoice,
-      buyerDetails: { ...buyer, name: buyerName || 'Cash Customer' },
+      buyerDetails: normalizeBuyerDetails(buyer),
       storeDetails: { ...general, ...storeOverrides },
       customerId,
       items: validItems.map((item) => ({ ...item, disPercent: toNumber(item.disPercent) })),
@@ -971,6 +972,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         <div className="mb-3 flex flex-wrap items-center gap-2 no-print">
           <FastProductSearch inventory={sectionInventory} retailMode={userData?.storeType !== 'pharmacy'} onAddToBill={addSearchItemToBill} />
           {canWrite && <button type="button" onClick={() => setPackScannerOpen(true)} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-emerald-300/25 bg-emerald-300/10 px-2.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-300/15" aria-label="Pack Scan"><ScanLine size={15} /> Pack Scan</button>}
+          {canWrite && <button type="button" onClick={() => setFullBillScanOpen(true)} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-brand-sky/25 bg-brand-sky/10 px-2.5 text-xs font-semibold text-sky-100 hover:bg-brand-sky/15"><ScanLine size={15} /> Scan Full Bill</button>}
           <ProductSearch inventory={sectionInventory} barcodeInventory={inventory} retailMode={userData?.storeType !== 'pharmacy'} canViewPurchaseRateAndProfit={role === 'owner' || permissions.canViewPurchaseRateAndProfit === true}
             onPick={(nextItem) => setItems((current) => {
               if (nextItem.inventoryId) {
@@ -992,11 +994,26 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           <Button variant="secondary" onClick={handleDirectPrint}>Direct Bluetooth Print</Button>
           <Button variant="secondary" onClick={handlePdf} disabled={busy === 'pdf'}><FileDown size={16} /> PDF</Button>
           {savedBill && savedBill.status !== 'draft' && <B2BBillShare bill={savedBill} storeId={user?.storeId} userId={user?.uid} showToast={showToast} compact />}
+          <Button variant="secondary" onClick={() => changeTaxMode(taxMode === 'none' ? 'intra' : 'none')} aria-pressed={taxMode !== 'none'} disabled={!canWrite}>{taxMode === 'none' ? 'Without GST' : 'GST On'}</Button>
           <Button variant="secondary" onClick={() => setB2BMode((enabled) => !enabled)} aria-pressed={b2bMode} disabled={!canWrite}>B2B Invoice {b2bMode ? 'On' : 'Off'}</Button>
           <Button variant="secondary" onClick={() => setShowPaymentDetails((visible) => !visible)} aria-pressed={showPaymentDetails} disabled={!canWrite}>UPI / Bank {showPaymentDetails ? 'On' : 'Off'}</Button>
           <Button variant="secondary" onClick={handleShare} disabled={busy === 'share'}><Share2 size={16} /> WhatsApp Share</Button>
           {canWrite && <Button onClick={handleSave} disabled={savingSale}><Save size={16} /> {savingSale ? 'Saving…' : 'Complete Sale'}</Button>}
         </div>
+
+        <details className="mb-3 rounded-xl border border-white/10 bg-ink-900/70 p-4 no-print" aria-label="Optional customer details">
+          <summary className="cursor-pointer text-sm font-semibold text-white">Customer Details (Optional)<span className="ml-2 text-xs font-normal text-slate-400">Walk-in cash bills need no details</span></summary>
+          <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="grid min-w-0 gap-1 text-xs text-slate-400">Customer name
+              <input aria-label="Customer name" list="billing-customer-options" value={buyer.name} onChange={(event) => { const value = event.target.value; const match = customers.find((customer) => customer.name?.trim().toLowerCase() === value.trim().toLowerCase()); if (match) pickCustomer(match.name); else editInvoiceDocument('buyer', 'name', value); }} disabled={!canWrite} autoComplete="off" className="field text-base" placeholder="Walk-in customer" />
+              <datalist id="billing-customer-options">{customers.map((customer) => customer.name && <option key={customer.id || customer.name} value={customer.name} />)}</datalist>
+            </label>
+            <label className="grid min-w-0 gap-1 text-xs text-slate-400">Phone number<input type="tel" inputMode="tel" autoComplete="off" value={buyer.phone} onChange={(event) => editInvoiceDocument('buyer', 'phone', event.target.value)} disabled={!canWrite} className="field text-base" placeholder="Optional" /></label>
+            <label className="grid min-w-0 gap-1 text-xs text-slate-400 sm:col-span-2">Address<input autoComplete="street-address" value={buyer.address} onChange={(event) => editInvoiceDocument('buyer', 'address', event.target.value)} disabled={!canWrite} className="field text-base" placeholder="Optional" /></label>
+            <label className="grid min-w-0 gap-1 text-xs text-slate-400">GSTIN<input autoComplete="off" value={buyer.gstin} onChange={(event) => editInvoiceDocument('buyer', 'gstin', event.target.value)} disabled={!canWrite} className="field text-base" placeholder="Optional" /></label>
+            <button type="button" onClick={() => { setBuyer(blankBuyer()); setRedeemPoints(''); }} disabled={!canWrite} className="min-h-11 self-end rounded-lg border border-white/10 px-3 text-sm font-semibold text-slate-300 hover:bg-white/[0.06] disabled:opacity-50">Clear customer details</button>
+          </div>
+        </details>
 
         {scannedPack && packDraft && <section className="mb-3 rounded-xl border border-emerald-300/25 bg-emerald-300/[0.06] p-4 no-print" aria-label="Scanned pack match and confirmation">
           <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-sm font-bold text-white">Pack scan · verify details</h2><p className="mt-1 text-xs text-slate-400">Scanned values are editable. Check faded print before adding.</p></div><button type="button" onClick={() => { setScannedPack(null); setPackDraft(null); }} className="rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-white/10" aria-label="Dismiss pack scan">Dismiss</button></div>
@@ -1026,14 +1043,14 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
           <div className="mb-3 flex justify-end no-print">
             <Button variant="secondary" onClick={() => { setPreviewZoom(1); setPreviewModalOpen(true); }}><Maximize2 size={16} /> Expand preview</Button>
           </div>
-          <div className="min-w-0 overflow-x-auto rounded-2xl bg-slate-300/90 p-3 sm:p-5">
+          <div className="invoice-preview-viewport min-w-0 overflow-x-auto rounded-2xl bg-slate-300/90 p-3 sm:p-5">
             <InvoicePreview ref={paperRef} doc={docData} templateId={templateId} />
           </div>
         </div>
       </div>
 
       {canWrite && <div className="billing-mobile-actions no-print xl:hidden">
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-ink-900/80 px-4 py-3">
+        <div className="billing-mobile-actions-inner flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-ink-900/80 px-4 py-3">
           <div>
             <div className="text-[10px] uppercase text-slate-400">Total</div>
             <div className="text-lg font-extrabold text-white tabular">{formatMoney(totals.grandTotal)}</div>
@@ -1053,7 +1070,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
               <button type="button" onClick={() => setPreviewModalOpen(false)} className="ml-2 rounded-lg p-2 text-slate-300 hover:bg-white/10" aria-label="Close preview"><X size={18} /></button>
             </div>
           </header>
-          <div className="min-h-0 flex-1 overflow-auto rounded-xl bg-slate-300/90 p-3 sm:p-6">
+          <div className="invoice-preview-viewport min-h-0 flex-1 overflow-auto rounded-xl bg-slate-300/90 p-3 sm:p-6">
             <InvoicePreview doc={docData} templateId={templateId} id="invoice-modal-print" zoom={previewZoom} />
           </div>
         </div>
@@ -1063,6 +1080,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
         accent={accent} onAccentChange={setAccent} sampleDoc={sampleDoc} />
       <ShareSheet file={shareData?.file} fileName={shareData?.fileName} text={shareData?.text} onClose={() => setShareData(null)} showToast={showToast} />
       {packScannerOpen && <Suspense fallback={null}><SmartPackScannerModal onComplete={(scan) => { setScannedPack(scan); setPackDraft({ ...scan, qty: '1' }); setPackScannerOpen(false); }} onSkip={(scan) => { setScannedPack(scan); setPackDraft({ ...scan, qty: '1' }); setPackScannerOpen(false); }} onClose={() => setPackScannerOpen(false)} /></Suspense>}
+      {fullBillScanOpen && <FullBillScanner onFill={applyFullBillScan} onClose={() => setFullBillScanOpen(false)} showToast={showToast} />}
     </div>
   );
 }

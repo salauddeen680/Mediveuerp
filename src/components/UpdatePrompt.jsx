@@ -43,6 +43,7 @@ export function ApkUpdateModal() {
         <Button className="mt-5 w-full" disabled={state.downloading} onClick={() => void applyUpdate()}>
           {state.downloading ? <><RefreshCw size={15} className="animate-spin" /> Downloading {state.downloadProgress}%</> : state.error ? 'Retry' : 'Update App'}
         </Button>
+        {state.apkUpdate && <a className="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-white/10 px-4 text-sm font-semibold text-slate-200 hover:bg-white/[0.06]" href="https://www.mediveu.site/mediveu.apk" target="_blank" rel="noopener noreferrer">Download in Browser</a>}
         <button type="button" className="mt-3 inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300" onClick={dismiss}><X size={13} /> Remind me later</button>
       </div>
     </Modal>

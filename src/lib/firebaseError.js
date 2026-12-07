@@ -14,6 +14,9 @@ export function readableFirebaseError(error, fallback = 'The action could not be
   const message = String(error?.message || '').replace(/^Firebase:\s*/i, '').trim();
   const genericPermission = /missing or insufficient permissions|error \((?:firestore\/|functions\/)?permission-denied\)/i.test(message);
   const genericFirebaseFailure = /^error \((?:firestore\/|functions\/|auth\/)[^)]+\)\.?$/i.test(message);
+  if (/INTERNAL ASSERTION FAILED|unexpected state|indexeddb.*(?:corrupt|invalid)|object store.*not found/i.test(message)) {
+    return 'Firestore could not read its local cache safely. Refresh the app to recover; saved store data remains unchanged.';
+  }
 
   if (genericPermission) return FRIENDLY_MESSAGES['permission-denied'];
   if (genericFirebaseFailure) return FRIENDLY_MESSAGES[code] || fallback;

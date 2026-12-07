@@ -21,7 +21,11 @@ const RETRYABLE = new Set(['internal', 'not-found', 'unavailable', 'deadline-exc
 
 export function describeSetupError(error) {
   const code = String(error?.code || 'unknown').replace(/^functions\//, '');
-  const help = HELP_BY_CODE[code] || {
+  const assertionFailure = /INTERNAL ASSERTION FAILED|unexpected state|indexeddb.*(?:corrupt|invalid)|object store.*not found/i.test(String(error?.message || ''));
+  const help = assertionFailure ? {
+    title: 'Local database cache needs recovery',
+    message: 'Firestore could not read its local cache safely. Refresh the app to reconnect; your saved store records were not changed.',
+  } : HELP_BY_CODE[code] || {
     title: 'Store data is temporarily unavailable',
     message: 'The app could not finish connecting to your store data. Check your connection and Firestore access, then retry. Your existing records were not changed.',
   };

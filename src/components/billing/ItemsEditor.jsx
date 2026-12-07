@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, Search } from 'lucide-react';
-import { calcLine, emptyItem } from '../../lib/invoice';
+import { calcLine, emptyItem, normalizeGstRate } from '../../lib/invoice';
 import { formatINR, toNumber } from '../../lib/format';
 import { isComposing } from '../ui';
 const BarcodeScanner = lazy(() => import('../BarcodeScanner'));
@@ -213,8 +213,9 @@ const NUM_FIELDS = [
   { key: 'qty', label: 'Qty' },
   { key: 'free', label: 'Free Qty' },
   { key: 'disPercent', label: 'Disc %' },
-  { key: 'gstPercent', label: 'GST %', select: [0, 5, 12, 18] },
+  { key: 'gstPercent', label: 'GST %' },
 ];
+const GST_PRESETS = [0, 5, 12, 18, 28];
 
 const DETAIL_FIELDS = [
   { key: 'hsn', label: 'HSN' },
@@ -279,13 +280,11 @@ function ItemRow({ item, index, onChange, onRemove, retailMode }) {
             {NUM_FIELDS.map((field) => (
               <div key={field.key} className="min-w-0">
                 <label className={label} htmlFor={`${field.key}-${item.id}`}>{field.label}</label>
-                {field.select ? (
-                  <select id={`${field.key}-${item.id}`} value={item[field.key]} onChange={set(field.key)} autoComplete="off" className={small}>
-                    {field.select.map((value) => <option key={value} value={value}>{value}%</option>)}
-                  </select>
-                ) : (
-                  <input id={`${field.key}-${item.id}`} type="number" min="0" inputMode={field.key === 'qty' || field.key === 'free' ? 'numeric' : 'decimal'} autoComplete="off" value={item[field.key]} onChange={set(field.key)} className={`${small} text-base`} />
-                )}
+                <input id={`${field.key}-${item.id}`} type="number" min="0" max={field.key === 'gstPercent' ? 100 : undefined} step={field.key === 'qty' || field.key === 'free' ? '1' : 'any'} inputMode={field.key === 'qty' || field.key === 'free' ? 'numeric' : 'decimal'} autoComplete="off" value={item[field.key] ?? ''} onChange={set(field.key)} className={`${small} text-base`} />
+                {field.key === 'gstPercent' && <div className="mt-1 flex flex-wrap gap-1" aria-label="GST presets">
+                  {GST_PRESETS.map((rate) => <button key={rate} type="button" onClick={() => onChange(index, 'gstPercent', rate)} className="rounded-md border border-white/10 px-1.5 py-1 text-[10px] font-semibold text-slate-300 hover:bg-white/10" aria-pressed={Number(item.gstPercent) === rate}>{rate}%</button>)}
+                  <span className="self-center text-[10px] text-slate-500">Custom 0–100%</span>
+                </div>}
               </div>
             ))}
           </div>
@@ -321,6 +320,7 @@ export default function ItemsEditor({ items, setItems, inventory, onBarcodeNotFo
     setItems((prev) => prev.map((item, i) => {
       if (i !== index) return item;
       if (key === 'disPercent') return { ...item, disPercent: Math.min(100, Math.max(0, toNumber(value))) || '' };
+      if (key === 'gstPercent') return { ...item, gstPercent: value === '' ? '' : normalizeGstRate(value) };
       if (key === 'packType') {
         const packRate = toNumber(item.packRate) || toNumber(item.rate);
         if (value === 'Loose Tablets') {
