@@ -5,7 +5,7 @@ import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, Penci
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
 import { Button, Card, cn, lockBodyScroll } from '../ui';
-import { fromInventory, ProductSearch } from './ItemsEditor';
+import ItemsEditor, { fromInventory, ProductSearch } from './ItemsEditor';
 import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
 import InvoicePreview from '../invoice-templates/InvoicePreview';
@@ -23,6 +23,7 @@ import B2BBillShare from './B2BBillShare';
 import { isFirebaseUid } from '../../lib/staffIdentity';
 import { applyBillBatchChanges, findSaltSubstitutes } from '../../lib/medicalInventory.js';
 import { matchPackScan } from '../../utils/packScanMatcher.js';
+import FullBillScanner from './FullBillScanner';
 
 const SmartPackScannerModal = lazy(() => import('../SmartPackScannerModal'));
 
@@ -98,6 +99,7 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
   const [shareData, setShareData] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [packScannerOpen, setPackScannerOpen] = useState(false);
+  const [fullBillScanOpen, setFullBillScanOpen] = useState(false);
   const [scannedPack, setScannedPack] = useState(null);
   const [packDraft, setPackDraft] = useState(null);
   const [masterCatalog, setMasterCatalog] = useState([]);
@@ -268,6 +270,38 @@ export default function BillingPOS({ user, userData, editBill, onOpenBill, onCle
       return [...current, { ...selected, qty: 1 }];
     });
   }, [userData?.storeType]);
+
+  const applyFullBillScan = (scan) => {
+    const scannedItems = scan.items.map((entry) => {
+      const match = inventory.find((product) => String(product.name || '').trim().toLowerCase() === entry.name.trim().toLowerCase());
+      return {
+        ...(match ? fromInventory(match, userData?.storeType !== 'pharmacy') : emptyItem()),
+        description: entry.name,
+        packType: entry.pack || (match ? fromInventory(match, userData?.storeType !== 'pharmacy').packType : 'Unit'),
+        batch: entry.batchNo,
+        expiry: entry.expiryDate,
+        qty: Math.max(0, Number(entry.qty) || 0),
+        rate: Math.max(0, Number(entry.rate) || 0),
+        mrp: Math.max(0, Number(entry.mrp) || 0),
+        gstPercent: Math.min(100, Math.max(0, Number(entry.gstPercent) || 0)),
+      };
+    }).filter((item) => item.description);
+    setItems(scannedItems.length ? scannedItems : [emptyItem()]);
+    setBuyer((current) => ({
+      ...current,
+      name: scan.partyName || current.name,
+      phone: scan.partyPhone || current.phone,
+      gstin: scan.partyGstin || current.gstin,
+      address: scan.partyAddress || current.address,
+      businessName: scan.partyName || current.businessName,
+    }));
+    if (scan.invoiceDate) setInvoice((current) => ({ ...current, date: scan.invoiceDate }));
+    if (scan.partyGstin) setB2BMode(true);
+    setSavedId(null);
+    onClearEdit?.();
+    setFullBillScanOpen(false);
+    showToast?.(`${scannedItems.length} scanned item${scannedItems.length === 1 ? '' : 's'} added. Review stock, rates, and tax before saving.`);
+  };
 
   const addBarcodeToInvoice = useCallback((rawValue) => {
     const code = String(rawValue || '').trim();
