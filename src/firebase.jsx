@@ -1,10 +1,7 @@
 import { initializeApp } from 'firebase/app';
-import { Capacitor } from '@capacitor/core';
 import {
   initializeFirestore,
   getFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   memoryLocalCache,
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
@@ -46,15 +43,12 @@ const app = initializeApp(firebaseConfig);
 
 function createDb() {
   try {
-    const localCache = Capacitor.isNativePlatform()
-      ? memoryLocalCache()
-      : persistentLocalCache({ tabManager: persistentMultipleTabManager() });
     return initializeFirestore(app, {
-      localCache,
+      localCache: memoryLocalCache(),
       experimentalAutoDetectLongPolling: true,
     });
   } catch (error) {
-    console.warn('Firestore cache initialization failed; continuing with the default safe cache:', error?.message);
+    console.warn('Firestore cache initialization failed; continuing with default instance:', error?.message);
     return getFirestore(app);
   }
 }
