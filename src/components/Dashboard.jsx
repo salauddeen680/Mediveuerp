@@ -67,6 +67,9 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
     }
     return onSnapshot(collection(db, 'stores', userData.storeId, 'members'), (snapshot) => {
       setMembers(snapshot.docs.map((member) => ({ id: member.id, ...member.data() })));
+    }, (error) => {
+      console.warn('Team members listener failed:', error?.code || error?.message);
+      setMembers([]);
     });
   }, [userData.role, userData.storeId]);
   const bills = Array.isArray(data?.bills) ? data.bills.filter(Boolean) : [];
