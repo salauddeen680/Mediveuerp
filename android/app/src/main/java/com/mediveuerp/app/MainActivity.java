@@ -53,43 +53,48 @@ public class MainActivity extends BridgeActivity {
             ViewCompat.requestApplyInsets(contentView);
         }
 
-        WebView webView = getBridge().getWebView();
-        WebSettings settings = webView.getSettings();
-        settings.setSupportZoom(true);
-        settings.setBuiltInZoomControls(true);
-        settings.setDisplayZoomControls(false);
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView != null) {
+            WebSettings settings = webView.getSettings();
+            settings.setSupportZoom(true);
+            settings.setBuiltInZoomControls(true);
+            settings.setDisplayZoomControls(false);
+            settings.setUseWideViewPort(true);
+            settings.setLoadWithOverviewMode(true);
 
-        webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
-            @Override
-            public void onPermissionRequest(PermissionRequest request) {
-                boolean requestsVideo = false;
-                for (String resource : request.getResources()) {
-                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
-                        requestsVideo = true;
-                        break;
+            webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+                @Override
+                public void onPermissionRequest(PermissionRequest request) {
+                    boolean requestsVideo = false;
+                    for (String resource : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                            requestsVideo = true;
+                            break;
+                        }
+                    }
+
+                    if (!requestsVideo) {
+                        super.onPermissionRequest(request);
+                        return;
+                    }
+
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                        == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                    } else {
+                        if (pendingCameraRequest != null) {
+                            pendingCameraRequest.deny();
+                        }
+                        pendingCameraRequest = request;
+                        ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[] { Manifest.permission.CAMERA },
+                            CAMERA_PERMISSION_REQUEST
+                        );
                     }
                 }
-
-                if (!requestsVideo) {
-                    super.onPermissionRequest(request);
-                    return;
-                }
-
-                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
-                    == PackageManager.PERMISSION_GRANTED) {
-                    request.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
-                } else {
-                    pendingCameraRequest = request;
-                    ActivityCompat.requestPermissions(
-                        MainActivity.this,
-                        new String[] { Manifest.permission.CAMERA },
-                        CAMERA_PERMISSION_REQUEST
-                    );
-                }
-            }
-        });
+            });
+        }
     }
 
     @Override
@@ -108,7 +113,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         if (pendingCameraRequest != null) {
             pendingCameraRequest.deny();
             pendingCameraRequest = null;
