@@ -443,7 +443,7 @@ service cloud.firestore {
       match /{collectionName}/{documentId} {
         function isAllowedCollection() {
           return collectionName in [
-            // Core ERP
+            // Store-owned data only; new tenant collections must be added here and assigned role checks below.
             'settings', 'inventory', 'bills', 'billEvents', 'customers', 'suppliers',
             'purchases', 'transactions', 'supplier_transactions', 'payments',
             // Phase 1 & Future ERP Upgrades (Khatabook/Udhaari, Sections, Returns, Expenses, Multi-Shop)
@@ -692,7 +692,7 @@ service cloud.firestore {
 
         // Immutable audit events subcollection (e.g., bills/{billId}/events/{eventId})
         match /events/{eventId} {
-          allow read: if hasStoreEntitlement(storeId) && (
+          allow read: if isAllowedCollection() && hasStoreEntitlement(storeId) && (
             isStoreOwner(storeId)
             || (isStoreMember(storeId)
               && (hasRole(storeId, ['manager', 'accountant'])

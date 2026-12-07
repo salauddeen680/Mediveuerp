@@ -19,6 +19,7 @@ export default function AndroidUpdateModal() {
       {state.releaseNotes && <div className="mt-4 text-left"><h3 className="text-sm font-semibold text-white">What&apos;s New</h3><p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap text-sm text-slate-300">{state.releaseNotes}</p></div>}
       {error && <div role="alert" className="mt-3 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-200"><p>{error}</p><div className="mt-3 flex flex-wrap gap-2"><a href={state.apkUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center rounded-lg border border-red-300/25 px-3 underline">Open APK download</a><button type="button" onClick={() => void navigator.clipboard?.writeText(state.apkUrl)} className="min-h-10 rounded-lg border border-red-300/25 px-3">Copy download link</button></div></div>}
       <Button className="mt-5 w-full" onClick={() => { setError(''); void openAndroidUpdate().catch((cause) => setError(cause.message)); }}>Update Now</Button>
+      <button type="button" className="mt-3 inline-flex min-h-10 items-center justify-center rounded-lg border border-white/10 px-4 text-sm font-semibold text-slate-200 hover:bg-white/[0.06]" onClick={() => { setError(''); void openAndroidUpdate().catch((cause) => setError(cause.message)); }}>Download in Browser</button>
       {!state.forceUpdate && <button type="button" className="mt-3 text-sm text-slate-400 hover:text-white" onClick={dismissAndroidUpdate}>Later</button>}
     </div>
   </Modal>;

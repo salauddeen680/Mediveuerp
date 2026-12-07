@@ -50,7 +50,7 @@ export default function FullBillScanner({ onFill, onClose, showToast }) {
   const updateItem = (index, key, value) => setScan((current) => ({
     ...current,
     items: current.items.map((item, itemIndex) => itemIndex === index
-      ? { ...item, [key]: ['qty', 'rate', 'mrp', 'gstPercent'].includes(key) ? value : value }
+      ? { ...item, [key]: value }
       : item),
   }));
 
