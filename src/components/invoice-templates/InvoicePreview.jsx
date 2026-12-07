@@ -6,14 +6,17 @@ const InvoicePreview = forwardRef(function InvoicePreview({ doc, templateId, zoo
   const [scale, setScale] = useState(1);
   const [height, setHeight] = useState(0);
   const template = getTemplate(templateId);
-  const { Component, width } = template;
+  const { Component, width = 794 } = template || {};
+  const safeZoom = Number.isFinite(Number(zoom)) && Number(zoom) > 0 ? Number(zoom) : 1;
+  const isEditing = Boolean(doc?.onEdit);
 
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return undefined;
     const update = () => {
-      const available = wrap.clientWidth;
-      const s = Math.min(1, available / width) * zoom;
+      const available = Math.max(0, wrap.clientWidth || 0);
+      const baseWidth = Math.max(1, Number(width) || 794);
+      const s = available > 0 ? Math.min(1, available / baseWidth) * safeZoom : safeZoom;
       setScale(s);
       const paper = wrap.querySelector(`[id="${id}"]`);
       if (paper) setHeight(paper.offsetHeight * s);
@@ -24,7 +27,9 @@ const InvoicePreview = forwardRef(function InvoicePreview({ doc, templateId, zoo
     const paper = wrap.querySelector(`[id="${id}"]`);
     if (paper) ro.observe(paper);
     return () => ro.disconnect();
-  }, [width, templateId, zoom, id]);
+  }, [width, templateId, safeZoom, id]);
+
+  if (!Component) return null;
 
   const scaledWidth = Math.round(width * scale);
   // The sizer occupies exactly the scaled paper footprint and is centered with auto

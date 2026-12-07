@@ -6,7 +6,7 @@ import { toNumber } from '../../lib/format';
 const BarcodeScanner = lazy(() => import('../BarcodeScanner'));
 
 const editValue = (line, field, value, type = 'text') => line._onEdit
-  ? <input className="invoice-editable invoice-table-input text-base" type={type} inputMode={['qty', 'free'].includes(field) ? 'numeric' : ['rate', 'disPercent', 'gstPercent', 'mrp', 'packSize', 'packRate'].includes(field) ? 'decimal' : undefined} autoComplete="off" value={value ?? ''} onChange={(event) => line._onEdit(field, event.target.value)} aria-label={`${line.description || 'Item'} ${field}`} />
+  ? <input className="invoice-editable invoice-table-input min-w-0 w-full text-base" type={type} inputMode={['qty', 'free'].includes(field) ? 'numeric' : ['rate', 'disPercent', 'gstPercent', 'mrp', 'packSize', 'packRate'].includes(field) ? 'decimal' : undefined} autoComplete="off" value={value ?? ''} onChange={(event) => line._onEdit(field, event.target.value)} aria-label={`${line.description || 'Item'} ${field}`} />
   : value;
 
 export function InvoiceItemName({ line }) {
@@ -19,10 +19,13 @@ export function InvoiceItemName({ line }) {
       .some((value) => String(value || '').toLowerCase().includes(query))).slice(0, 6);
   }, [line.description, line._inventory]);
 
+  const matchedItem = line._inventory?.find((entry) => entry.id === line.inventoryId);
+  const batches = matchedItem?.batches || [];
+
   return (
     <div className="relative min-w-0">
       {line._onEdit ? <input
-        className="invoice-editable invoice-table-input text-base font-semibold"
+        className="invoice-editable invoice-table-input min-w-0 w-full text-base font-semibold"
         inputMode="search"
         value={line.description || ''}
         onChange={(event) => { line._onEdit('description', event.target.value); setActiveIndex(0); }}
@@ -62,7 +65,7 @@ export function InvoiceItemName({ line }) {
           <label>Pack Size {editValue(line, 'packSize', line.packSize, 'number')}</label>
           <label>Pack Rate {editValue(line, 'packRate', line.packRate, 'number')}</label>
           <label>Batch No {editValue(line, 'batch', line.batch)}</label>
-          {line._onEdit && (line._inventory?.find((entry) => entry.id === line.inventoryId)?.batches || []).length > 1 && <label>Choose batch <select className="invoice-editable" value={line.batch || ''} onChange={(event) => { const batch = line._inventory.find((entry) => entry.id === line.inventoryId).batches.find((entry) => entry.batchNo === event.target.value); line._onEdit('batch', event.target.value); if (batch?.expiryDate) line._onEdit('expiry', batch.expiryDate); }} aria-label={`${line.description || 'Item'} batch selector`}>{line._inventory.find((entry) => entry.id === line.inventoryId).batches.map((batch) => <option key={batch.batchNo} value={batch.batchNo}>{batch.batchNo} · ${batch.qty} · ${batch.expiryDate || 'No expiry'}</option>)}</select></label>}
+          {batches.length > 1 && <label>Choose batch <select className="invoice-editable min-w-0 w-full" value={line.batch || ''} onChange={(event) => { const batch = batches.find((entry) => entry.batchNo === event.target.value); line._onEdit('batch', event.target.value); if (batch?.expiryDate) line._onEdit('expiry', batch.expiryDate); }} aria-label={`${line.description || 'Item'} batch selector`}>{batches.map((batch) => <option key={batch.batchNo} value={batch.batchNo}>{batch.batchNo} · Qty {batch.qty ?? 0} · {batch.expiryDate || 'No expiry'}</option>)}</select></label>}
           <label>Expiry {editValue(line, 'expiry', line.expiry)}</label>
           <label>HSN {editValue(line, 'hsn', line.hsn)}</label>
           <label>MRP {editValue(line, 'mrp', line.mrp, 'number')}</label>
@@ -86,9 +89,9 @@ export function InvoiceItemControls({ line }) {
 }
 
 const fullDescription = (line) => (
-  <div>
+  <div className="min-w-0">
     <InvoiceItemName line={line} />
-    {(line.salt || line.manufacturer) && <div className="text-[9px] text-gray-500">{line._medical && line.salt ? `Composition ${line.salt}` : ''}{line.manufacturer ? ` · ${line.manufacturer}` : ''}</div>}
+    {(line.salt || line.manufacturer) && <div className="truncate text-[9px] text-gray-500">{line._medical && line.salt ? `Composition ${line.salt}` : ''}{line.manufacturer ? ` · ${line.manufacturer}` : ''}</div>}
   </div>
 );
 
@@ -126,6 +129,7 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
       return !field || lines.some((line) => String(line[field] ?? '').trim() !== '');
     })
     .map((c) => ({ key: c, ...COLS[c] }));
+  const hasRemove = lines.some((line) => line._onRemove);
   const filler = Math.max(0, minRows - lines.length);
   const hasActions = lines.some((line) => line._onRemove);
   // Proportional widths keep every column inside the paper on any width (58mm
@@ -184,10 +188,29 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
             ))}
             {hasActions && <td className={`no-print invoice-action-cell ${cell}`} />}
           </tr>
-        ))}
-      </tbody>
+        </thead>
+        <tbody>
+          {lines.map((l, i) => (
+            <tr key={l.id || i} className={!String(l.description || '').trim() && !toNumber(l.rate) ? 'invoice-empty-edit-row' : undefined} style={variant === 'striped' && i % 2 ? { backgroundColor: `${accent}08` } : undefined}>
+              {hasRemove && <td className="no-print w-6 px-0.5 py-1 text-center align-top" style={{ width: 24 }}><button type="button" onClick={l._onRemove} aria-label={`Remove ${l.description || 'invoice item'}`} className="rounded p-0.5 text-gray-500 hover:bg-red-50 hover:text-red-600">×</button></td>}
+              {cols.map((c) => (
+                <td key={c.key} className={`${cell} min-w-0 px-1 py-1 align-top text-gray-700 ${alignClass[c.align]}`}>
+                  {c.get(l)}
+                </td>
+              ))}
+            </tr>
+          ))}
+          {Array.from({ length: filler }).map((_, i) => (
+            <tr key={`f-${i}`} className="invoice-filler-row">
+              {hasRemove && <td className="no-print w-6" style={{ width: 24 }} />}
+              {cols.map((c) => (
+                <td key={c.key} className={`${cell} min-w-0 px-1 py-1`}>&nbsp;</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
       </table>
       <InvoiceItemControls line={lines.find((line) => line._onAddItem)} />
-    </>
+    </div>
   );
 }
