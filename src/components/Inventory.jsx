@@ -430,7 +430,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-700/20 transition-colors">
-                      <td className="p-4 font-black text-white"><div className="flex items-center gap-2">{isLowStock && <input type="checkbox" aria-label={`Select ${item.name} for supplier reorder`} checked={selectedOrderIds.has(item.id)} onChange={(event) => setSelectedOrderIds((previous) => { const next = new Set(previous); event.target.checked ? next.add(item.id) : next.delete(item.id); return next; })} />}<span>{item.name}</span></div></td>
+                      <td className="p-4 font-black text-white"><div className="flex items-center gap-2">{isLowStock && <input type="checkbox" aria-label={`Select ${item.name} for supplier reorder`} checked={selectedOrderIds.has(item.id)} onChange={(event) => { const { checked } = event.target; setSelectedOrderIds((previous) => { const next = new Set(previous); if (checked) next.add(item.id); else next.delete(item.id); return next; }); }} />}<span>{item.name}</span></div></td>
                       <td className="p-4 font-mono text-xs text-slate-400">{item.barcode || '—'}</td>
                       <td className="p-4 font-mono text-xs text-slate-400">{item.sku || '—'}</td>
                       <td className="p-4 font-bold text-slate-300 uppercase">{item.batchNo || 'N/A'}</td>
@@ -441,7 +441,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
                       </td>
                       <td className="p-4 text-center">
                         <span className={`px-2.5 py-1 rounded-full text-xs font-black ${isLowStock ? 'bg-red-500/20 text-red-400 border border-red-500/30' : 'bg-slate-900 text-emerald-400'}`}>
-                          {item.qty} {isLowStock && '⚠️'}
+                          {item.qty} {isLowStock && <AlertTriangle size={12} className="inline" aria-label="Low stock" />}
                         </span>
                       </td>
                       {canViewPurchaseRateAndProfit && <td className="p-4 text-right font-semibold">₹{Number.isFinite(Number(item.rate)) ? Number(item.rate).toFixed(2) : '0.00'}</td>}

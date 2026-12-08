@@ -15,7 +15,7 @@ export const words = amountInWords;
 export const dt = (v) => formatDate(v, { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 export function InlineField({ value, onChange, label, type = 'text', inputMode, optional = false, className = '', placeholder = '' }) {
-  if (!onChange) return value || null;
+  if (!onChange) return value ?? null;
   return (
     <span className={`invoice-edit-field ${optional ? 'invoice-optional' : ''} ${className}`}>
       <input
@@ -34,7 +34,7 @@ export function InlineField({ value, onChange, label, type = 'text', inputMode, 
 
 export function InlineSelect({ value, options, onChange, label, className = '' }) {
   if (!onChange) return value || null;
-  return <select className={`invoice-editable text-base ${className}`} autoComplete="off" value={value || ''} onChange={(event) => onChange(event.target.value)} aria-label={label}>{options.map(({ value: optionValue, label: optionLabel }) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select>;
+  return <select className={`invoice-editable text-base [&>option]:text-gray-900 ${className}`} autoComplete="off" value={value || ''} onChange={(event) => onChange(event.target.value)} aria-label={label}>{options.map(({ value: optionValue, label: optionLabel }) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select>;
 }
 
 export function Paper({ width, children, className = '', style }) {

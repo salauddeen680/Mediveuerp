@@ -71,9 +71,7 @@ export default function PurchaseEntry({ user, storeType = 'pharmacy', onNavigate
   }, [items]);
 
   const handleItemChange = (index, field, value) => {
-    const newItems = [...items];
-    newItems[index][field] = value;
-    setItems(newItems);
+    setItems((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, [field]: value } : item)));
   };
 
   const addRow = () => setItems([...items, { id: Date.now(), name: '', batchNo: '', expiryDate: '', qty: 0, rate: 0, mrp: 0, gstPercent: 12 }]);
@@ -254,14 +252,14 @@ export default function PurchaseEntry({ user, storeType = 'pharmacy', onNavigate
             <label className={flClass}>Select Distributor / Supplier</label>
             <select 
               className={fiClass}
-              value={billDetails.supplierName}
+              value={billDetails.supplierId}
               onChange={(e) => {
-                const supp = suppliers.find(s => s.name === e.target.value);
-                setBillDetails({...billDetails, supplierName: e.target.value, supplierId: supp?.id || ''});
+                const supp = suppliers.find((s) => s.id === e.target.value);
+                setBillDetails((current) => ({ ...current, supplierId: supp?.id || '', supplierName: supp?.name || '' }));
               }}
             >
               <option value="">-- SELECT SUPPLIER --</option>
-              {suppliers.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
+              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
             {supplierError && <p role="alert" className="mt-2 text-xs text-red-300">{supplierError} <button type="button" onClick={() => setSupplierRetry((key) => key + 1)} className="text-brand-sky underline">Retry</button></p>}
           </div>
@@ -291,7 +289,7 @@ export default function PurchaseEntry({ user, storeType = 'pharmacy', onNavigate
         {items.map((item, index) => (
           <div key={item.id} className="p-4 bg-slate-900 border border-slate-700 rounded-lg mb-4 relative shadow-inner">
             {items.length > 1 && (
-              <button onClick={() => removeRow(index)} className="absolute top-3 right-3 text-red-500 hover:bg-red-500/10 p-1.5 rounded-md transition-colors"><Trash2 size={18} /></button>
+              <button type="button" onClick={() => removeRow(index)} aria-label={`Remove medicine row ${index + 1}`} className="absolute top-3 right-3 text-red-500 hover:bg-red-500/10 p-1.5 rounded-md transition-colors"><Trash2 size={18} /></button>
             )}
             <div className="grid grid-cols-2 md:grid-cols-8 gap-3 pr-8 md:pr-0">
               <div className="col-span-2 md:col-span-2"><label className={flClass}>Medicine Name</label><input type="text" className={fiClass} value={item.name} onChange={e => handleItemChange(index, 'name', e.target.value)} placeholder="Item Name"/></div>
