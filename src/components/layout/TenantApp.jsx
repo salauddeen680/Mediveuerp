@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen, ClipboardCheck, Wallet, Store, Search, Plus } from 'lucide-react';
 import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../../lib/androidUpdates';
+import { checkForUpdates, getUpdateState } from '../../lib/otaUpdates';
 import { BrandMark, Spinner, cn, lockBodyScroll } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -162,11 +163,17 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
   useEffect(() => nativeAndroid ? subscribeAndroidUpdates(setUpdateState) : undefined, [nativeAndroid]);
   const onCheckUpdate = async () => {
     if (!nativeAndroid) return;
-    const result = await checkAndroidUpdate({ manual: true });
     setDrawer(false);
-    if (result.error) showToast(result.error, 'error');
-    else if (result.available) showToast(`Update available: v${result.latestVersionName}`);
-    else showToast(`You are on the latest version v${result.currentVersion}.`);
+    try {
+      const [, result] = await Promise.all([checkForUpdates(), checkAndroidUpdate({ manual: true })]);
+      const otaVersion = getUpdateState().availableVersion;
+      if (result.error) showToast(result.error, 'error');
+      else if (result.available || otaVersion) showToast(`Update available: v${result.latestVersionName || otaVersion}`);
+      else showToast(`You are on the latest version v${result.currentVersion}.`);
+    } catch (error) {
+      console.warn('[Updates] Manual update check failed.', error);
+      showToast('Could not check for updates. Please try again.', 'error');
+    }
   };
 
   useEffect(() => onSnapshot(doc(db, 'admin', 'broadcast'), (snapshot) => {

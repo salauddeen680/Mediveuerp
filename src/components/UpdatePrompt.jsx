@@ -27,7 +27,17 @@ export function ApkUpdateModal() {
   useEffect(() => subscribeAndroidUpdates(setAndroidUpdate), []);
   const isOpen = !androidUpdate.open && isNativeAndroid() && Boolean(state.availableVersion && (state.otaReady || state.apkUpdate));
   const applyUpdate = () => state.apkUpdate ? openApkUpdate() : applyOtaUpdate();
+  const [copyStatus, setCopyStatus] = useState('');
   const dismiss = () => remindLater(state.availableVersion);
+  const copyApkLink = async () => {
+    try {
+      await navigator.clipboard.writeText(APK_URL);
+      setCopyStatus('copied');
+    } catch (error) {
+      console.warn('[Updates] Could not copy the APK download link.', error);
+      setCopyStatus('failed');
+    }
+  };
   if (!isOpen) return null;
   return (
     <Modal isOpen={isOpen} onClose={dismiss} title="Update MEDIVEU ERP" size="sm">
@@ -39,7 +49,7 @@ export function ApkUpdateModal() {
           <div className="mb-2 flex justify-between text-xs text-slate-300"><span>Downloading update...</span><span>{state.downloadProgress}%</span></div>
           <progress className="h-2 w-full accent-brand-sky" max="100" value={state.downloadProgress} aria-label={`Downloading update: ${state.downloadProgress}%`} />
         </div>}
-        {state.error && <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-300" role="alert"><p>{state.error}</p>{state.apkUpdate && <div className="mt-3 flex flex-wrap gap-2"><button type="button" className="inline-flex min-h-10 items-center rounded-lg border border-red-300/25 px-3 text-sm text-red-100 underline" onClick={() => void openApkUpdate()}>Open APK download</button><button type="button" className="min-h-10 rounded-lg border border-red-300/25 px-3 text-sm text-red-100" onClick={() => void navigator.clipboard?.writeText(APK_URL)}>Copy download link</button></div>}</div>}
+        {state.error && <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-300" role="alert"><p>{state.error}</p>{state.apkUpdate && <div className="mt-3 flex flex-wrap gap-2"><button type="button" className="inline-flex min-h-10 items-center rounded-lg border border-red-300/25 px-3 text-sm text-red-100 underline" onClick={() => void openApkUpdate()}>Open APK download</button><button type="button" className="min-h-10 rounded-lg border border-red-300/25 px-3 text-sm text-red-100" onClick={() => void copyApkLink()}>{copyStatus === 'copied' ? 'Link copied' : copyStatus === 'failed' ? 'Copy failed' : 'Copy download link'}</button></div>}</div>}
         <Button className="mt-5 w-full" disabled={state.downloading} onClick={() => void applyUpdate()}>
           {state.downloading ? <><RefreshCw size={15} className="animate-spin" /> Downloading {state.downloadProgress}%</> : state.error ? 'Retry' : 'Update App'}
         </Button>
