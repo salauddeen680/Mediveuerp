@@ -126,11 +126,12 @@ const alignClass = { left: 'text-left', right: 'text-right', center: 'text-cente
 const optionalColumnFields = { hsn: 'hsn', batch: 'batch', exp: 'expiry', mrp: 'mrp', free: 'free', dis: 'disPercent', serial: 'serialNumber', warranty: 'warrantyExpiry', size: 'size', color: 'color' };
 
 export default function ItemsTable({ lines, columns, accent = '#1f2937', variant = 'grid', minRows = 0, headText = '#ffffff', fontSize = 10.5 }) {
+  const editable = lines.some((line) => typeof line._onEdit === 'function');
   const cols = columns
     .filter((column) => COLS[column])
     .filter((column) => {
       const field = optionalColumnFields[column];
-      return !field || lines.some((line) => String(line[field] ?? '').trim() !== '');
+      return !field || editable || lines.some((line) => String(line[field] ?? '').trim() !== '');
     })
     .map((column) => ({ key: column, ...COLS[column] }));
   const hasActions = lines.some((line) => typeof line._onRemove === 'function');
