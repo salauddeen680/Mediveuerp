@@ -79,7 +79,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       rows.push(`• ${item.name}: ${Math.max(1, minimum * 2 - Number(item.qty || 0))} ${item.unit || 'units'} (stock ${Number(item.qty || 0)})`);
       groups.set(supplier, rows);
     });
-    const message = `Purchase order request\n${Array.from(groups, ([supplier, rows]) => `${supplier}\n${rows.join('\\n')}`).join('\\n\\n')}`;
+    const message = `Purchase order request\n${Array.from(groups, ([supplier, rows]) => `${supplier}\n${rows.join('\n')}`).join('\n\n')}`;
     if (message.trim()) window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
   };
 

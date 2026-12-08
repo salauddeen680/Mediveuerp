@@ -254,7 +254,6 @@
 .invoice-item-controls > button:first-child { display: inline-flex; min-height: 36px; align-items: center; gap: 5px; border: 1px dashed #64748b; border-radius: 7px; padding: 5px 10px; color: #334155; font-size: 11px; font-weight: 700; }
 .invoice-filler-row { pointer-events: none; }
 .invoice-items-table { margin-inline: 0; }
-.invoice-items-table .invoice-action-col { width: 22px; }
 .invoice-items-table th, .invoice-items-table td { min-width: 0; overflow: hidden; }
 .invoice-items-table td:has(.invoice-stock-suggestions) { overflow: visible; }
 .invoice-items-table .invoice-table-input { min-width: 0; }
@@ -281,6 +280,7 @@
   .no-print { display: none !important; }
   .invoice-preview-scaler { width: auto !important; transform: none !important; }
   #invoice-print .invoice-paper:not(.invoice-thermal) { width: 100% !important; max-width: 100% !important; min-height: 0 !important; box-sizing: border-box; }
+  .invoice-items-table { --invoice-action-w: 0px; }
   .invoice-items-table .invoice-action-col, .invoice-items-table .invoice-action-cell { display: none !important; width: 0 !important; }
   .invoice-filler-row, .invoice-empty-edit-row { display: none !important; }
   .invoice-editable { border: 0 !important; padding: 0 !important; background: transparent !important; appearance: none !important; color: inherit !important; }

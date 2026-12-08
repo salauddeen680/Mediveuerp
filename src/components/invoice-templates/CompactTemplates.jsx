@@ -112,7 +112,7 @@ export const Thermal58Template = ({ doc }) => <ThermalReceipt doc={doc} width={P
 
 export function KiranaTemplate({ doc }) {
   const { store, buyer, invoice, items, totals, options } = doc;
-  const accent = '#168047';
+  const accent = options.accent || '#168047';
   const lines = visibleLines(items);
   const savings = lines.reduce((sum, line) => sum + Math.max(0, toNumber(line.mrp) - toNumber(line.rate)) * line.calc.qty, 0);
   return (
