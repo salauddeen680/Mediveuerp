@@ -293,7 +293,7 @@ export function TallyTemplate({ doc }) {
         </div>
         <ItemsTable
           lines={lines}
-          accent="#334155"
+          accent={accent}
           variant="grid"
           minRows={14}
           fontSize={9.5}

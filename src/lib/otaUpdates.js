@@ -1,8 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
-import { Browser } from '@capacitor/browser';
 import { compareSemver } from './androidReleaseMetadata';
+import { openExternalLink } from './externalLinks';
+import { RELEASES_PAGE_URL } from './androidUpdates';
 import { version as bundledWebVersion } from '../../package.json';
 
 export const UPDATE_MANIFEST_URL = 'https://www.mediveu.site/app-version.json';
@@ -132,24 +133,12 @@ export async function applyOtaUpdate() {
 export async function openApkUpdate() {
   if (!updateState.apkUpdate || !manifestCache?.apkUpdate) return false;
   publish({ error: '', status: 'opening-download' });
-  try {
-    await Browser.open({ url: APK_URL });
+  if (await openExternalLink(APK_URL) || await openExternalLink(RELEASES_PAGE_URL)) {
     publish({ status: 'download-opened', error: '' });
     return true;
-  } catch (error) {
-    console.warn('[Updates] Native browser could not open APK download.', error);
-    try {
-      const opened = window.open(APK_URL, '_system', 'noopener,noreferrer');
-      if (opened) {
-        publish({ status: 'download-opened', error: '' });
-        return true;
-      }
-    } catch (fallbackError) {
-      console.warn('[Updates] WebView fallback could not open APK download.', fallbackError);
-    }
-    publish({ status: 'error', error: 'Could not open the APK download. Use the secure download link below or copy it.' });
-    return false;
   }
+  publish({ status: 'error', error: 'Could not open the APK download. Use the secure download link below or copy it.' });
+  return false;
 }
 
 export function initializeOtaUpdates() {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Download, RefreshCw, Smartphone, X } from 'lucide-react';
-import { applyOtaUpdate, checkForUpdates, getUpdateState, openApkUpdate, remindLater, subscribeToUpdates } from '../lib/otaUpdates';
+import { APK_URL, applyOtaUpdate, checkForUpdates, getUpdateState, openApkUpdate, remindLater, subscribeToUpdates } from '../lib/otaUpdates';
 import { Button, Modal } from './ui';
 import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../lib/androidUpdates';
 
@@ -39,11 +39,11 @@ export function ApkUpdateModal() {
           <div className="mb-2 flex justify-between text-xs text-slate-300"><span>Downloading update...</span><span>{state.downloadProgress}%</span></div>
           <progress className="h-2 w-full accent-brand-sky" max="100" value={state.downloadProgress} aria-label={`Downloading update: ${state.downloadProgress}%`} />
         </div>}
-        {state.error && <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-300" role="alert"><p>{state.error}</p>{state.apkUpdate && <div className="mt-3 flex flex-wrap gap-2"><a className="inline-flex min-h-10 items-center rounded-lg border border-red-300/25 px-3 text-sm text-red-100 underline" href="https://www.mediveu.site/mediveu.apk" target="_blank" rel="noopener noreferrer">Open APK download</a><button type="button" className="min-h-10 rounded-lg border border-red-300/25 px-3 text-sm text-red-100" onClick={() => void navigator.clipboard?.writeText('https://www.mediveu.site/mediveu.apk')}>Copy download link</button></div>}</div>}
+        {state.error && <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-300" role="alert"><p>{state.error}</p>{state.apkUpdate && <div className="mt-3 flex flex-wrap gap-2"><button type="button" className="inline-flex min-h-10 items-center rounded-lg border border-red-300/25 px-3 text-sm text-red-100 underline" onClick={() => void openApkUpdate()}>Open APK download</button><button type="button" className="min-h-10 rounded-lg border border-red-300/25 px-3 text-sm text-red-100" onClick={() => void navigator.clipboard?.writeText(APK_URL)}>Copy download link</button></div>}</div>}
         <Button className="mt-5 w-full" disabled={state.downloading} onClick={() => void applyUpdate()}>
           {state.downloading ? <><RefreshCw size={15} className="animate-spin" /> Downloading {state.downloadProgress}%</> : state.error ? 'Retry' : 'Update App'}
         </Button>
-        {state.apkUpdate && <a className="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-white/10 px-4 text-sm font-semibold text-slate-200 hover:bg-white/[0.06]" href="https://www.mediveu.site/mediveu.apk" target="_blank" rel="noopener noreferrer">Download in Browser</a>}
+        {state.apkUpdate && <button type="button" className="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-white/10 px-4 text-sm font-semibold text-slate-200 hover:bg-white/[0.06]" onClick={() => void openApkUpdate()}>Download in Browser</button>}
         <button type="button" className="mt-3 inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300" onClick={dismiss}><X size={13} /> Remind me later</button>
       </div>
     </Modal>

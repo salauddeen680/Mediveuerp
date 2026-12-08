@@ -1,27 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
-import { Receipt, Package, Smartphone, BarChart3, ShieldCheck, Users, Check, ArrowRight, Menu, X, Phone, Mail, Download, LockKeyhole, Sparkles } from 'lucide-react';
+import { Smartphone, ShieldCheck, Check, ArrowRight, Menu, X, Phone, Mail, Download, LockKeyhole, Sparkles } from 'lucide-react';
 import { auth } from '../../firebase';
 import { persistentStore, sessionStore } from '../../lib/sessionStore';
 import { markFreshLogin } from '../../lib/loginSplash';
 import { BrandMark, Button, Card, Field, cn } from '../ui';
 import LegalDocuments from '../LegalDocuments';
-
-const FEATURE_SECTIONS = [
-  { icon: Receipt, title: 'GST billing & fast POS', features: ['GST invoices with CGST, SGST and IGST; UPI QR and shop signature on bills', '58mm/80mm thermal receipts, direct Bluetooth printing and A4 invoices', 'Camera and USB barcode scanning; hold and park bills; F2/F8 desktop shortcuts', 'Offline-first billing queue with automatic sync after reconnection'] },
-  { icon: Package, title: 'Medical & pharmacy pro', features: ['Multi-batch stock and expiry tracking with FEFO workflows', 'Loose tablet and strip-to-tablet billing', 'Salt/composition substitute finder', 'Schedule H/H1 drug register with doctor and patient capture', 'IndexedDB-backed medicine master catalogue with 2.5–3.5 lakh medicine records'] },
-  { icon: BarChart3, title: 'CA-ready accounting', features: ['Profit & Loss and Balance Sheet reports', 'Party-wise ledgers with PDF export and WhatsApp sharing', 'GSTR-1, HSN summary and GSTR-3B summary', 'Cashbook, expenses, quotations and credit/debit returns'] },
-  { icon: Users, title: 'Growth & operations suite', features: ['Multi-shop switcher and staff roles with permissions (RBAC)', 'Customer khata and WhatsApp payment reminders', 'One-tap daily closing report sharing on WhatsApp', 'Online storefront and delivery tracking', 'Staff attendance and payroll', 'One-click bulk Excel/CSV import'] },
-];
-
-const BUSINESS_TYPES = [
-  { name: 'Medical & Pharmacy', detail: 'Batch, expiry, FEFO, medicine substitutions and regulated drug-register workflows.' },
-  { name: 'Kirana & Grocery', detail: 'Quick barcode checkout, GST invoices, stock control and customer khata for daily retail.' },
-  { name: 'Electronics & Mobile', detail: 'Track device IMEI/serial details, warranty information, purchases and sales.' },
-  { name: 'Garments & Footwear', detail: 'Organize products by size and color variants, with stock and billing in one place.' },
-  { name: 'Hardware, Cosmetics & Wholesale', detail: 'Flexible product catalogues, party ledgers, quotations and bulk purchase workflows.' },
-];
+import { BUSINESS_PROFILES, COMMON_FEATURE_SECTIONS } from './businessProfiles';
 
 const FAQS = [
   { question: 'Can I create GST bills with Mediveu ERP?', answer: 'Yes. Mediveu ERP creates GST invoices with CGST, SGST and IGST, supports UPI QR and shop signatures, and prints on thermal or A4 printers.' },
@@ -153,26 +139,45 @@ function InstallAppCard() {
   );
 }
 
+function FeatureCard({ icon: Icon, title, features }) {
+  return (
+    <Card className="p-5 sm:p-6">
+      <div className="flex items-center gap-3"><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-gradient text-white"><Icon size={20} /></span><h3 className="font-bold text-white">{title}</h3></div>
+      <ul className="mt-4 space-y-2.5 text-sm leading-relaxed text-slate-300">{features.map((feature) => <li key={feature} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-brand-green" /><span>{feature}</span></li>)}</ul>
+    </Card>
+  );
+}
+
 function FeaturesGrid() {
-  const [business, setBusiness] = useState(BUSINESS_TYPES[0].name);
-  const selectedBusiness = BUSINESS_TYPES.find((item) => item.name === business) || BUSINESS_TYPES[0];
+  const [businessName, setBusinessName] = useState(BUSINESS_PROFILES[0].name);
+  const profile = BUSINESS_PROFILES.find((item) => item.name === businessName) || BUSINESS_PROFILES[0];
   return (
     <section id="features" className="max-w-6xl mx-auto px-4 py-16 scroll-mt-24">
       <h2 className="text-3xl md:text-4xl font-extrabold text-white text-center text-balance">Explore all Mediveu ERP features</h2>
       <p className="text-slate-400 text-center mt-3 max-w-2xl mx-auto">A single workspace for billing, stock, accounting and everyday operations across Indian retail businesses.</p>
-      <div className="mt-8" aria-label="Choose your business type">
-        <div className="flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Business types">
-          {BUSINESS_TYPES.map((item) => <button key={item.name} type="button" role="tab" aria-selected={business === item.name} onClick={() => setBusiness(item.name)} className={cn('min-h-11 shrink-0 rounded-full border px-4 text-sm font-semibold transition', business === item.name ? 'border-brand-sky bg-brand-sky/15 text-white' : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]')}>{item.name}</button>)}
+      <div className="mt-8">
+        <div className="flex gap-2 overflow-x-auto pb-2" role="group" aria-label="Choose your business type">
+          {BUSINESS_PROFILES.map((item) => {
+            const selected = item.name === profile.name;
+            return (
+              <button key={item.name} type="button" aria-pressed={selected} onClick={() => setBusinessName(item.name)} className={cn('min-h-11 shrink-0 rounded-full border px-4 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-sky', selected ? 'border-brand-sky bg-brand-sky/15 text-white' : 'border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]')}>{item.name}</button>
+            );
+          })}
         </div>
-        <p className="mt-2 min-h-6 text-sm text-slate-400" role="tabpanel">{selectedBusiness.detail}</p>
+        <p className="mt-5 max-w-3xl text-base leading-relaxed text-slate-300">{profile.summary}</p>
+        <div className="mt-6 grid gap-4 md:grid-cols-2">
+          {profile.sections.map(({ icon, title, features }) => (
+            <FeatureCard key={`${profile.name}-${title}`} icon={icon} title={title} features={features} />
+          ))}
+        </div>
       </div>
-      <div className="mt-8 grid gap-4 md:grid-cols-2">
-        {FEATURE_SECTIONS.map(({ icon: Icon, title, features }) => (
-          <Card key={title} className="p-5 sm:p-6">
-            <div className="flex items-center gap-3"><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-gradient text-white"><Icon size={20} /></span><h3 className="font-bold text-white">{title}</h3></div>
-            <ul className="mt-4 space-y-2.5 text-sm leading-relaxed text-slate-300">{features.map((feature) => <li key={feature} className="flex gap-2"><Check size={16} className="mt-0.5 shrink-0 text-brand-green" /><span>{feature}</span></li>)}</ul>
-          </Card>
-        ))}
+      <div className="mt-12">
+        <h3 className="text-center text-lg font-bold text-white">Included for every business type</h3>
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
+          {COMMON_FEATURE_SECTIONS.map(({ icon, title, features }) => (
+            <FeatureCard key={title} icon={icon} title={title} features={features} />
+          ))}
+        </div>
       </div>
       <InstallAppCard />
     </section>

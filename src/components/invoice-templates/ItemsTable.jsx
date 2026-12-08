@@ -75,9 +75,10 @@ export function InvoiceItemName({ line }) {
           <label>IMEI / Serial {editValue(line, 'serialNumber', line.serialNumber)}</label>
           <label>Size {editValue(line, 'size', line.size)}</label>
           <label>Color {editValue(line, 'color', line.color)}</label>
+          <label>Warranty {editValue(line, 'warrantyExpiry', line.warrantyExpiry)}</label>
         </div>
       </details>}
-      {(line.batch || line.expiry || line.hsn || line.serialNumber || line.warrantyExpiry) && <div className="text-[9px] text-gray-500">{[line.hsn && `HSN ${line.hsn}`, line.batch && `B: ${line.batch}`, line.expiry && `Exp: ${line.expiry}`, line.serialNumber && `Serial: ${line.serialNumber}`, line.warrantyExpiry && `Warranty until: ${line.warrantyExpiry}`].filter(Boolean).join(' · ')}</div>}
+      {(line.batch || line.expiry || line.hsn || line.serialNumber || line.warrantyExpiry) && <div className="text-[9px] text-gray-500">{[line.hsn && `HSN ${line.hsn}`, line.batch && `B: ${line.batch}`, line.expiry && `Exp: ${line.expiry}`, line.serialNumber && `Serial: ${line.serialNumber}`, line.warrantyExpiry && `Warranty: ${line.warrantyExpiry}`].filter(Boolean).join(' · ')}</div>}
     </div>
   );
 }
@@ -115,14 +116,14 @@ const COLS = {
   gst: { label: 'GST%', align: 'center', w: 36, get: (l) => editValue(l, 'gstPercent', toNumber(l.gstPercent), 'number') },
   taxable: { label: 'Taxable', align: 'right', w: 64, get: (l) => fmt(l.calc.taxable) },
   serial: { label: 'Serial / IMEI', align: 'left', w: 90, get: (l) => editValue(l, 'serialNumber', l.serialNumber) },
-  warranty: { label: 'Warranty', align: 'center', w: 60, get: (l) => editValue(l, 'warranty', l.warranty) },
+  warranty: { label: 'Warranty', align: 'center', w: 60, get: (l) => editValue(l, 'warrantyExpiry', l.warrantyExpiry) },
   size: { label: 'Size', align: 'center', w: 44, get: (l) => editValue(l, 'size', l.size) },
   color: { label: 'Color', align: 'left', w: 54, get: (l) => editValue(l, 'color', l.color) },
   amount: { label: 'Amount', align: 'right', w: 70, get: (l) => <span className="font-semibold text-gray-900">{fmt(l.calc.total)}</span> },
 };
 
 const alignClass = { left: 'text-left', right: 'text-right', center: 'text-center' };
-const optionalColumnFields = { hsn: 'hsn', batch: 'batch', exp: 'expiry', mrp: 'mrp', free: 'free', dis: 'disPercent' };
+const optionalColumnFields = { hsn: 'hsn', batch: 'batch', exp: 'expiry', mrp: 'mrp', free: 'free', dis: 'disPercent', serial: 'serialNumber', warranty: 'warrantyExpiry', size: 'size', color: 'color' };
 
 export default function ItemsTable({ lines, columns, accent = '#1f2937', variant = 'grid', minRows = 0, headText = '#ffffff', fontSize = 10.5 }) {
   const cols = columns
