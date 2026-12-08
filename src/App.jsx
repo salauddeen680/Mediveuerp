@@ -364,15 +364,21 @@ function AuthenticatedApp() {
   useEffect(() => {
     if (showLoginSplash && loginSplashElapsed && tenantWorkspaceReady) setShowLoginSplash(false);
   }, [showLoginSplash, loginSplashElapsed, tenantWorkspaceReady]);
+  // Depend on role and permission values instead of the membership object, which is replaced
+  // on every membership snapshot and would otherwise tear down and re-open every listener.
+  const membershipRole = membership?.role;
+  const membershipPermissionsKey = JSON.stringify(membership?.permissions ?? {});
+
   useEffect(() => {
     const storeId = selectedStoreId;
     if (!user || view !== 'tenant' || !storeId || !accessAllowed) {
       setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]); setExpenses([]); setCashbook([]); setReturns([]); setQuotations([]); setSupplierTransactions([]); setCustomerTransactions([]);
       return undefined;
     }
+    // A failed secondary listener must not replace the whole workspace; the last good data
+    // stays on screen and the failure is logged for diagnosis.
     const onError = (label) => (error) => {
-      const described = describeSetupError(error);
-      setStoreSetupError({ ...described, title: `Could not load ${label}`, retryable: true });
+      console.warn(`Listener ${label} failed`, error?.code || error?.message);
     };
     const unsubscribers = [
       onSnapshot(storeCollection(storeId, 'settings'), (snapshot) => {
@@ -394,7 +400,7 @@ function AuthenticatedApp() {
     } else { setExpenses([]); setCashbook([]); setReturns([]); setSupplierTransactions([]); setCustomerTransactions([]); }
     unsubscribers.push(onSnapshot(storeCollection(storeId, 'quotations'), (snapshot) => setQuotations(docsOf(snapshot)), onError('quotations')));
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [user?.uid, view, selectedStoreId, membership, accessAllowed]);
+  }, [user?.uid, view, selectedStoreId, membershipRole, membershipPermissionsKey, accessAllowed]);
 
   const navigate = useCallback((nextView, nextPath) => {
     const v = nextView === 'app' ? 'tenant' : nextView;
@@ -484,13 +490,9 @@ function AuthenticatedApp() {
     return onSnapshot(
       storeCollection(selectedStoreId, 'suppliers'),
       (snapshot) => setSuppliers(docsOf(snapshot)),
-      (error) => {
-        console.error('Listener suppliers failed', error);
-        const described = describeSetupError(error);
-        setStoreSetupError({ ...described, title: 'Could not load suppliers', retryable: true });
-      },
+      (error) => console.warn('Listener suppliers failed', error?.code || error?.message),
     );
-  }, [user?.uid, view, selectedStoreId, membership?.role, membership?.permissions, accessAllowed]);
+  }, [user?.uid, view, selectedStoreId, membershipRole, membershipPermissionsKey, accessAllowed]);
 
   const userData = useMemo(() => {
     const subscription = storeData?.subscription || userDoc?.subscription || {};

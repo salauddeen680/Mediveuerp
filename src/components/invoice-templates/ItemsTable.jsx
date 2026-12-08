@@ -5,6 +5,8 @@ import { toNumber } from '../../lib/format';
 
 const BarcodeScanner = lazy(() => import('../BarcodeScanner'));
 
+const ACTION_COLUMN_WIDTH_PX = 24;
+
 const editValue = (line, field, value, type = 'text') => line._onEdit
   ? <input className="invoice-editable invoice-table-input min-w-0 w-full text-base" type={type} inputMode={['qty', 'free'].includes(field) ? 'numeric' : ['rate', 'disPercent', 'gstPercent', 'mrp', 'packSize', 'packRate'].includes(field) ? 'decimal' : undefined} autoComplete="off" value={value ?? ''} onChange={(event) => line._onEdit(field, event.target.value)} aria-label={`${line.description || 'Item'} ${field}`} />
   : value;
@@ -124,21 +126,24 @@ const optionalColumnFields = { hsn: 'hsn', batch: 'batch', exp: 'expiry', mrp: '
 
 export default function ItemsTable({ lines, columns, accent = '#1f2937', variant = 'grid', minRows = 0, headText = '#ffffff', fontSize = 10.5 }) {
   const cols = columns
+    .filter((column) => COLS[column])
     .filter((column) => {
       const field = optionalColumnFields[column];
       return !field || lines.some((line) => String(line[field] ?? '').trim() !== '');
     })
-    .map((c) => ({ key: c, ...COLS[c] }));
-  const hasRemove = lines.some((line) => line._onRemove);
+    .map((column) => ({ key: column, ...COLS[column] }));
+  const hasActions = lines.some((line) => typeof line._onRemove === 'function');
   const filler = Math.max(0, minRows - lines.length);
-  const hasActions = lines.some((line) => line._onRemove);
-  // Proportional widths keep every column inside the paper on any width (58mm
-  // thermal to A4) instead of fixed px that overflow and collapse the item column.
-  const fixedTotal = cols.reduce((sum, c) => sum + (c.w || 0), 0);
-  const flexibleCount = cols.filter((c) => !c.w).length || 1;
-  const flexibleWeight = Math.max(110, fixedTotal * 0.75) / flexibleCount;
-  const weightTotal = fixedTotal + (cols.some((c) => !c.w) ? flexibleWeight * flexibleCount : 0);
-  const widthOf = (c) => `${(((c.w || flexibleWeight) / weightTotal) * 100).toFixed(3)}%`;
+
+  // Column widths are proportional weights resolved as percentages of the space left
+  // after the fixed action column, so every column stays inside the paper from 58mm
+  // thermal up to A4 and never pushes the table past its container.
+  const fixedWeight = cols.reduce((sum, c) => sum + (c.w || 0), 0);
+  const flexibleCount = cols.filter((c) => !c.w).length;
+  const flexibleWeight = flexibleCount ? Math.max(110, fixedWeight * 0.75) / flexibleCount : 0;
+  const weightTotal = Math.max(1, fixedWeight + flexibleWeight * flexibleCount);
+  const widthOf = (c) => `calc((100% - var(--invoice-action-w)) * ${(((c.w || flexibleWeight) / weightTotal)).toFixed(4)})`;
+
   const grid = variant === 'grid';
   const cell = grid ? 'border border-gray-300' : 'border-b border-gray-200';
   const headStyle =
@@ -149,63 +154,47 @@ export default function ItemsTable({ lines, columns, accent = '#1f2937', variant
         : { color: accent, borderBottom: `2px solid ${accent}` };
 
   return (
-    <>
-      <table className="invoice-items-table w-full table-fixed border-collapse break-words" style={{ fontSize }}>
-      <colgroup>
-        {cols.map((c) => <col key={c.key} style={{ width: widthOf(c) }} />)}
-        {hasActions && <col className="no-print invoice-action-col" />}
-      </colgroup>
-      <thead>
-        <tr style={headStyle}>
-          {cols.map((c) => (
-            <th
-              key={c.key}
-              scope="col"
-              className={`${grid ? 'border border-gray-300' : ''} px-1 py-1.5 font-bold uppercase tracking-wide ${alignClass[c.align]}`}
-              style={{ fontSize: fontSize - 1.5 }}
-            >
-              {c.label}
-            </th>
-          ))}
-          {hasActions && <th scope="col" className={`no-print invoice-action-cell ${grid ? 'border border-gray-300' : ''} px-0 py-1`}><span className="sr-only">Actions</span></th>}
-        </tr>
-      </thead>
-      <tbody>
-        {lines.map((l, i) => (
-          <tr key={l.id || i} className={!String(l.description || '').trim() && !toNumber(l.rate) ? 'invoice-empty-edit-row' : undefined} style={variant === 'striped' && i % 2 ? { backgroundColor: `${accent}08` } : undefined}>
+    <div className="invoice-items-wrap min-w-0">
+      <table
+        className="invoice-items-table w-full table-fixed border-collapse break-words"
+        style={{ fontSize, '--invoice-action-w': hasActions ? `${ACTION_COLUMN_WIDTH_PX}px` : '0px' }}
+      >
+        <colgroup>
+          {cols.map((c) => <col key={c.key} style={{ width: widthOf(c) }} />)}
+          {hasActions && <col className="no-print invoice-action-col" style={{ width: 'var(--invoice-action-w)' }} />}
+        </colgroup>
+        <thead>
+          <tr style={headStyle}>
             {cols.map((c) => (
-              <td key={c.key} className={`${cell} px-1 py-1 align-top text-gray-700 ${alignClass[c.align]}`}>
-                {c.get(l)}
-              </td>
+              <th
+                key={c.key}
+                scope="col"
+                className={`${grid ? 'border border-gray-300' : ''} px-1 py-1.5 font-bold uppercase tracking-wide ${alignClass[c.align]}`}
+                style={{ fontSize: fontSize - 1.5 }}
+              >
+                {c.label}
+              </th>
             ))}
-            {hasActions && <td className={`no-print invoice-action-cell ${cell} px-0 py-1 text-center align-top`}>{l._onRemove && <button type="button" onClick={l._onRemove} aria-label={`Remove ${l.description || 'invoice item'}`} className="rounded px-1 text-base leading-none text-gray-500 hover:bg-red-50 hover:text-red-600">×</button>}</td>}
-          </tr>
-        ))}
-        {Array.from({ length: filler }).map((_, i) => (
-          <tr key={`f-${i}`} className="invoice-filler-row">
-            {cols.map((c) => (
-              <td key={c.key} className={`${cell} px-1 py-1`}>&nbsp;</td>
-            ))}
-            {hasActions && <td className={`no-print invoice-action-cell ${cell}`} />}
+            {hasActions && <th scope="col" className={`no-print invoice-action-cell ${grid ? 'border border-gray-300' : ''} px-0 py-1`}><span className="sr-only">Actions</span></th>}
           </tr>
         </thead>
         <tbody>
           {lines.map((l, i) => (
             <tr key={l.id || i} className={!String(l.description || '').trim() && !toNumber(l.rate) ? 'invoice-empty-edit-row' : undefined} style={variant === 'striped' && i % 2 ? { backgroundColor: `${accent}08` } : undefined}>
-              {hasRemove && <td className="no-print w-6 px-0.5 py-1 text-center align-top" style={{ width: 24 }}><button type="button" onClick={l._onRemove} aria-label={`Remove ${l.description || 'invoice item'}`} className="rounded p-0.5 text-gray-500 hover:bg-red-50 hover:text-red-600">×</button></td>}
               {cols.map((c) => (
                 <td key={c.key} className={`${cell} min-w-0 px-1 py-1 align-top text-gray-700 ${alignClass[c.align]}`}>
                   {c.get(l)}
                 </td>
               ))}
+              {hasActions && <td className={`no-print invoice-action-cell ${cell} px-0 py-1 text-center align-top`}>{typeof l._onRemove === 'function' && <button type="button" onClick={l._onRemove} aria-label={`Remove ${l.description || 'invoice item'}`} className="rounded px-1 text-base leading-none text-gray-500 hover:bg-red-50 hover:text-red-600">×</button>}</td>}
             </tr>
           ))}
           {Array.from({ length: filler }).map((_, i) => (
             <tr key={`f-${i}`} className="invoice-filler-row">
-              {hasRemove && <td className="no-print w-6" style={{ width: 24 }} />}
               {cols.map((c) => (
                 <td key={c.key} className={`${cell} min-w-0 px-1 py-1`}>&nbsp;</td>
               ))}
+              {hasActions && <td className={`no-print invoice-action-cell ${cell}`} />}
             </tr>
           ))}
         </tbody>

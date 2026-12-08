@@ -822,7 +822,7 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
       '',
       'Thank you for your business!',
     ].filter((line) => line !== false && line !== null && line !== undefined);
-    const text = textLines.join('\\n');
+    const text = textLines.join('\n');
     try {
       await shareInvoice(paperRef.current, fileName, { text, onFallback: setShareData });
     } catch (error) {

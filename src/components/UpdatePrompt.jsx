@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { Download, RefreshCw, Smartphone, X } from 'lucide-react';
 import { applyOtaUpdate, checkForUpdates, getUpdateState, openApkUpdate, remindLater, subscribeToUpdates } from '../lib/otaUpdates';
 import { Button, Modal } from './ui';
-import { getAndroidUpdateState, subscribeAndroidUpdates } from '../lib/androidUpdates';
+import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../lib/androidUpdates';
 
 const isNativeAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
@@ -52,12 +52,24 @@ export function ApkUpdateModal() {
 
 export function UpdateActions() {
   const [state, setState] = useState(getUpdateState());
+  const [androidState, setAndroidState] = useState(getAndroidUpdateState());
   useEffect(() => subscribeToUpdates(setState), []);
-  const status = state.checking ? 'Checking for updates…' : state.status === 'error' ? state.error : state.otaReady || state.apkUpdate ? 'Update available. Open the update prompt to download it.' : state.status === 'current' ? `You are on the latest version v${state.currentVersion}.` : 'Check for the latest version.';
+  useEffect(() => subscribeAndroidUpdates(setAndroidState), []);
+  const native = isNativeAndroid();
+  const checking = state.checking || androidState.checking;
+  const updateFound = Boolean(state.otaReady || state.apkUpdate || androidState.available);
+  const status = checking ? 'Checking for updates…'
+    : !native ? 'Updates install automatically in the Android app. The web app always loads the latest version.'
+    : updateFound ? 'Update available. Open the update prompt to download it.'
+    : androidState.error || (state.status === 'error' ? state.error : '') || `You are on the latest version v${androidState.currentVersion || state.currentVersion}.`;
+  const checkNow = () => {
+    void checkForUpdates();
+    void checkAndroidUpdate({ manual: true });
+  };
   return (
     <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div><p className="text-sm font-semibold text-white">App version {state.currentVersion}</p><p className="mt-1 text-xs text-slate-400" role="status" aria-live="polite">{status}</p></div>
-      <Button type="button" variant="secondary" disabled={state.checking} onClick={() => void checkForUpdates()}><RefreshCw size={15} className={state.checking ? 'animate-spin' : ''} /> Check for Updates</Button>
+      <Button type="button" variant="secondary" disabled={checking || !native} onClick={checkNow}><RefreshCw size={15} className={state.checking ? 'animate-spin' : ''} /> Check for Updates</Button>
     </div>
   );
 }
