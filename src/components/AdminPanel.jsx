@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, ArrowDownUp, BarChart3, Bell, Check, ChevronRight, Clock3, CreditCard, Download, FileText, LogOut, Mail, MessageCircle, Package, RefreshCw, Search, Send, Shield, Store, Users, X } from 'lucide-react';
 import { collection, doc, getDoc, getDocs, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../firebase';
@@ -62,7 +62,10 @@ export default function AdminPanel({ navigate, showToast }) {
   const [broadcast, setBroadcast] = useState({ enabled: false, title: '', message: '', type: 'info' }); const [refreshKey, setRefreshKey] = useState(0);
   const [emailStatus, setEmailStatus] = useState(null); const [emailAction, setEmailAction] = useState('');
 
+  const directoryRequestRef = useRef(0);
+
   const loadDirectory = async (snapshot) => {
+    const requestId = ++directoryRequestRef.current;
     try {
       const owners = snapshot.docs.map((userDoc) => ({ id: userDoc.id, ...userDoc.data() })).filter((u) => !['manager', 'worker', 'accountant'].includes(String(u.role || 'owner').toLowerCase()));
       const resolved = await Promise.all(owners.map(async (owner) => {
@@ -80,8 +83,9 @@ export default function AdminPanel({ navigate, showToast }) {
         return { id: owner.id, storeId, email: owner.email || '', ownerName: owner.name || owner.displayName || owner.email?.split('@')[0] || 'Store owner', storeName: displayName, phone: settings.phone || store.phone || owner.phone || '', plan: planName, planType: classifyPlan(planName), status, createdAt, expiryAt, remainingDays: expiryAt ? Math.ceil((expiryAt - Date.now()) / DAY) : null, lastActive: asMillis(store.lastActiveAt || owner.lastActiveAt || store.updatedAt || owner.updatedAt), billsCount: bills.length, stockCount: inventorySnap.size, staffCount: Math.max(0, membersSnap.size - 1), scansCount: scans, adminNotes: store.adminNotes || '', convertedAt: recentPaid, payments: payments.filter((p) => paid.test(String(p.status || ''))).map((p) => ({ amount: (Number(p.amount) || 0) / 100, at: asMillis(p.verifiedAt || p.createdAt) })),
         };
       }));
+      if (requestId !== directoryRequestRef.current) return;
       setTenants(resolved); setLoading(false);
-    } catch (error) { console.error('Admin directory load failed:', error); setLoading(false); showToast?.(`Could not load store analytics: ${error.message}`, 'error'); }
+    } catch (error) { if (requestId !== directoryRequestRef.current) return; console.error('Admin directory load failed:', error); setLoading(false); showToast?.(`Could not load store analytics: ${error.message}`, 'error'); }
   };
 
   useEffect(() => {
@@ -90,7 +94,10 @@ export default function AdminPanel({ navigate, showToast }) {
     requestEmailTools('', 'GET').then(setEmailStatus).catch((error) => console.error('Email status fetch failed:', error));
     setLoading(true);
     const unsubscribe = onSnapshot(collection(db, 'users'), loadDirectory, (error) => { console.error('Admin store listener failed:', error); setLoading(false); showToast?.('Live store data could not be loaded.', 'error'); });
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      directoryRequestRef.current += 1;
+    };
   }, [refreshKey]);
 
   const owners = tenants; const active = owners.filter((t) => t.status === 'Active'); const paidStores = active.filter((t) => ['monthly', 'yearly', 'lifetime', 'custom'].includes(t.planType)); const trials = active.filter((t) => t.planType === 'trial'); const expired = owners.filter((t) => t.status === 'Expired'); const suspended = owners.filter((t) => t.status === 'Suspended');
