@@ -356,7 +356,7 @@ function AuthenticatedApp() {
 
     bootstrap();
     return () => { active = false; unsubs.forEach((unsubscribe) => unsubscribe()); };
-  }, [user, view, bootstrapAttempt]);
+  }, [user?.uid, view, bootstrapAttempt]);
 
   const effectiveEntitlement = useMemo(() => resolveStoreEntitlement(entitlement, primaryStore, primaryStore?.ownerUid === user?.uid ? userDoc : null, primaryStore?.ownerUid, accessClock), [entitlement, primaryStore, userDoc, user?.uid, accessClock]);
   const accessAllowed = Boolean(accessClock && storeData?.ownerUid && primaryStore?.ownerUid === storeData.ownerUid && effectiveEntitlement?.ownerUid === storeData.ownerUid && membership && !accessBlocked && primaryStore.status !== 'Suspended' && !isPlanBlocked({ status: storeData.status, entitlement: effectiveEntitlement }));
