@@ -1,6 +1,5 @@
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { Browser } from '@capacitor/browser';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { auth, db } from '../firebase';
@@ -9,7 +8,7 @@ import { parseReleaseTag } from './androidReleaseMetadata';
 
 export const APP_VERSION_CODE = Number(import.meta.env.VITE_APP_VERSION_CODE) || 217825000;
 export const APP_VERSION = import.meta.env.VITE_APP_VERSION || webVersion;
-const RELEASE_REPO = import.meta.env.VITE_GITHUB_RELEASE_REPO || 'alauddinjp681-sudo/Mediveuerp';
+const RELEASE_REPO = import.meta.env.VITE_GITHUB_RELEASE_REPO || 'salauddeenidrisi/Mediveuerp';
 const RELEASE_URL = `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${RELEASE_REPO}/releases/latest`;
 const REQUEST_TIMEOUT_MS = 10000;
@@ -115,27 +114,12 @@ export async function checkAndroidUpdate({ manual = false } = {}) {
 
 export function dismissAndroidUpdate() { if (!state.forceUpdate) publish({ open: false, dismissedCode: state.latestVersionCode }); }
 
-async function openExternal(url) {
-  try {
-    await Browser.open({ url });
-    return true;
-  } catch (error) {
-    console.warn('[Android updates] Native browser could not open link.', error);
-    try {
-      return !!window.open(url, '_system', 'noopener,noreferrer');
-    } catch (fallbackError) {
-      console.warn('[Android updates] WebView link fallback failed.', fallbackError);
-      return false;
-    }
-  }
-}
-
 export async function openAndroidUpdate() {
   if (!state.available || !state.apkUrl) throw new Error('No Android update is currently available.');
-  if (await openExternal(state.apkUrl)) return;
+  if (await openExternalLink(state.apkUrl)) return;
   // A direct link that can't be opened (expired, private, or blocked) still has the
   // public release page as a fallback where the user can download the APK manually.
-  if (state.releasePageUrl && state.releasePageUrl !== state.apkUrl && await openExternal(state.releasePageUrl)) return;
+  if (state.releasePageUrl && state.releasePageUrl !== state.apkUrl && await openExternalLink(state.releasePageUrl)) return;
   throw new Error('Could not open the APK download. Use the secure link below or copy it.');
 }
 export function initializeAndroidUpdates() {

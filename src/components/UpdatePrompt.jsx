@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Download, RefreshCw, Smartphone, X } from 'lucide-react';
-import { applyOtaUpdate, checkForUpdates, getUpdateState, openApkUpdate, remindLater, subscribeToUpdates } from '../lib/otaUpdates';
+import { APK_URL, applyOtaUpdate, checkForUpdates, getUpdateState, openApkUpdate, remindLater, subscribeToUpdates } from '../lib/otaUpdates';
 import { Button, Modal } from './ui';
-import { getAndroidUpdateState, subscribeAndroidUpdates } from '../lib/androidUpdates';
+import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../lib/androidUpdates';
 
 const isNativeAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
@@ -27,7 +27,17 @@ export function ApkUpdateModal() {
   useEffect(() => subscribeAndroidUpdates(setAndroidUpdate), []);
   const isOpen = !androidUpdate.open && isNativeAndroid() && Boolean(state.availableVersion && (state.otaReady || state.apkUpdate));
   const applyUpdate = () => state.apkUpdate ? openApkUpdate() : applyOtaUpdate();
+  const [copyStatus, setCopyStatus] = useState('');
   const dismiss = () => remindLater(state.availableVersion);
+  const copyApkLink = async () => {
+    try {
+      await navigator.clipboard.writeText(APK_URL);
+      setCopyStatus('copied');
+    } catch (error) {
+      console.warn('[Updates] Could not copy the APK download link.', error);
+      setCopyStatus('failed');
+    }
+  };
   if (!isOpen) return null;
   return (
     <Modal isOpen={isOpen} onClose={dismiss} title="Update MEDIVEU ERP" size="sm">
@@ -39,11 +49,11 @@ export function ApkUpdateModal() {
           <div className="mb-2 flex justify-between text-xs text-slate-300"><span>Downloading update...</span><span>{state.downloadProgress}%</span></div>
           <progress className="h-2 w-full accent-brand-sky" max="100" value={state.downloadProgress} aria-label={`Downloading update: ${state.downloadProgress}%`} />
         </div>}
-        {state.error && <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-300" role="alert"><p>{state.error}</p>{state.apkUpdate && <div className="mt-3 flex flex-wrap gap-2"><a className="inline-flex min-h-10 items-center rounded-lg border border-red-300/25 px-3 text-sm text-red-100 underline" href="https://www.mediveu.site/mediveu.apk" target="_blank" rel="noopener noreferrer">Open APK download</a><button type="button" className="min-h-10 rounded-lg border border-red-300/25 px-3 text-sm text-red-100" onClick={() => void navigator.clipboard?.writeText('https://www.mediveu.site/mediveu.apk')}>Copy download link</button></div>}</div>}
+        {state.error && <div className="mt-4 rounded-lg bg-red-500/10 p-3 text-left text-sm text-red-300" role="alert"><p>{state.error}</p>{state.apkUpdate && <div className="mt-3 flex flex-wrap gap-2"><button type="button" className="inline-flex min-h-10 items-center rounded-lg border border-red-300/25 px-3 text-sm text-red-100 underline" onClick={() => void openApkUpdate()}>Open APK download</button><button type="button" className="min-h-10 rounded-lg border border-red-300/25 px-3 text-sm text-red-100" onClick={() => void copyApkLink()}>{copyStatus === 'copied' ? 'Link copied' : copyStatus === 'failed' ? 'Copy failed' : 'Copy download link'}</button></div>}</div>}
         <Button className="mt-5 w-full" disabled={state.downloading} onClick={() => void applyUpdate()}>
           {state.downloading ? <><RefreshCw size={15} className="animate-spin" /> Downloading {state.downloadProgress}%</> : state.error ? 'Retry' : 'Update App'}
         </Button>
-        {state.apkUpdate && <a className="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-white/10 px-4 text-sm font-semibold text-slate-200 hover:bg-white/[0.06]" href="https://www.mediveu.site/mediveu.apk" target="_blank" rel="noopener noreferrer">Download in Browser</a>}
+        {state.apkUpdate && <button type="button" className="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-white/10 px-4 text-sm font-semibold text-slate-200 hover:bg-white/[0.06]" onClick={() => void openApkUpdate()}>Download in Browser</button>}
         <button type="button" className="mt-3 inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300" onClick={dismiss}><X size={13} /> Remind me later</button>
       </div>
     </Modal>
@@ -52,12 +62,24 @@ export function ApkUpdateModal() {
 
 export function UpdateActions() {
   const [state, setState] = useState(getUpdateState());
+  const [androidState, setAndroidState] = useState(getAndroidUpdateState());
   useEffect(() => subscribeToUpdates(setState), []);
-  const status = state.checking ? 'Checking for updates…' : state.status === 'error' ? state.error : state.otaReady || state.apkUpdate ? 'Update available. Open the update prompt to download it.' : state.status === 'current' ? `You are on the latest version v${state.currentVersion}.` : 'Check for the latest version.';
+  useEffect(() => subscribeAndroidUpdates(setAndroidState), []);
+  const native = isNativeAndroid();
+  const checking = state.checking || androidState.checking;
+  const updateFound = Boolean(state.otaReady || state.apkUpdate || androidState.available);
+  const status = checking ? 'Checking for updates…'
+    : !native ? 'Updates install automatically in the Android app. The web app always loads the latest version.'
+    : updateFound ? 'Update available. Open the update prompt to download it.'
+    : androidState.error || (state.status === 'error' ? state.error : '') || `You are on the latest version v${androidState.currentVersion || state.currentVersion}.`;
+  const checkNow = () => {
+    void checkForUpdates();
+    void checkAndroidUpdate({ manual: true });
+  };
   return (
     <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div><p className="text-sm font-semibold text-white">App version {state.currentVersion}</p><p className="mt-1 text-xs text-slate-400" role="status" aria-live="polite">{status}</p></div>
-      <Button type="button" variant="secondary" disabled={state.checking} onClick={() => void checkForUpdates()}><RefreshCw size={15} className={state.checking ? 'animate-spin' : ''} /> Check for Updates</Button>
+      <Button type="button" variant="secondary" disabled={checking || !native} onClick={checkNow}><RefreshCw size={15} className={state.checking ? 'animate-spin' : ''} /> Check for Updates</Button>
     </div>
   );
 }

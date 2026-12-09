@@ -15,7 +15,7 @@ export const words = amountInWords;
 export const dt = (v) => formatDate(v, { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 export function InlineField({ value, onChange, label, type = 'text', inputMode, optional = false, className = '', placeholder = '' }) {
-  if (!onChange) return value || null;
+  if (!onChange) return value ?? null;
   return (
     <span className={`invoice-edit-field ${optional ? 'invoice-optional' : ''} ${className}`}>
       <input
@@ -34,7 +34,7 @@ export function InlineField({ value, onChange, label, type = 'text', inputMode, 
 
 export function InlineSelect({ value, options, onChange, label, className = '' }) {
   if (!onChange) return value || null;
-  return <select className={`invoice-editable text-base ${className}`} autoComplete="off" value={value || ''} onChange={(event) => onChange(event.target.value)} aria-label={label}>{options.map(({ value: optionValue, label: optionLabel }) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select>;
+  return <select className={`invoice-editable text-base [&>option]:text-gray-900 ${className}`} autoComplete="off" value={value || ''} onChange={(event) => onChange(event.target.value)} aria-label={label}>{options.map(({ value: optionValue, label: optionLabel }) => <option key={optionValue} value={optionValue}>{optionLabel}</option>)}</select>;
 }
 
 export function Paper({ width, children, className = '', style }) {
@@ -52,7 +52,7 @@ export function StoreLines({ store, center = false, light = false, onEdit }) {
     <div className={`text-[11px] leading-relaxed ${muted} ${center ? 'text-center' : ''}`}>
       {(store.tagline || onEdit) && <div className="invoice-optional italic"><InlineField value={store.tagline} onChange={edit('tagline')} label="Store tagline" optional placeholder="Tagline" /></div>}
       {(store.address || onEdit) && <div className="whitespace-pre-line"><InlineField value={store.address} onChange={edit('address')} label="Store address" optional placeholder="Address" /></div>}
-      {(store.phone || store.email || onEdit) && <div><span className="invoice-optional">{store.phone ? 'Ph: ' : ''}<InlineField value={store.phone} onChange={edit('phone')} label="Store phone" optional placeholder="Phone" /></span>{store.email && `  |  ${store.email}`}</div>}
+      {(store.phone || store.email || onEdit) && <div><span className="invoice-optional">{store.phone ? 'Ph: ' : ''}<InlineField value={store.phone} onChange={edit('phone')} label="Store phone" optional placeholder="Phone" /></span><span className="invoice-optional">{store.email || onEdit ? (store.phone ? '  |  ' : '') : ''}<InlineField value={store.email} onChange={edit('email')} label="Store email" optional placeholder="Email" /></span></div>}
       {(store.gstin || store.dlNumber || store.fssai || onEdit) && <div className="font-semibold"><span className="invoice-optional">{store.gstin ? 'GSTIN: ' : ''}<InlineField value={store.gstin} onChange={edit('gstin')} label="Store GSTIN" optional placeholder="GSTIN" /></span><span className="invoice-optional">{store.dlNumber ? '  |  D.L. No: ' : ''}<InlineField value={store.dlNumber} onChange={edit('dlNumber')} label="Drug license" optional placeholder="DL No." /></span><span className="invoice-optional">{store.fssai ? '  |  FSSAI: ' : ''}<InlineField value={store.fssai} onChange={edit('fssai')} label="FSSAI license" optional placeholder="FSSAI No." /></span></div>}
     </div>
   );

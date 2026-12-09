@@ -7,8 +7,8 @@ import { toNumber } from '../../lib/format';
 
 export function CompactTemplate({ doc }) {
   const { store, buyer, invoice, items, totals, options } = doc;
-  const accent = options.accent;
-  const savings = visibleLines(items).reduce((sum, line) => sum + Math.max(0, toNumber(line.mrp) * line.calc.qty - line.calc.total), 0);
+  const accent = options.accent || '#1f2937';
+  const savings = visibleLines(items).reduce((sum, line) => sum + Math.max(0, toNumber(line.mrp) - toNumber(line.rate)) * line.calc.qty, 0);
   return (
     <Paper width={PAPER.a5} className="p-5">
       <div className="text-center pb-2 border-b-2" style={{ borderColor: accent }}>
@@ -112,7 +112,7 @@ export const Thermal58Template = ({ doc }) => <ThermalReceipt doc={doc} width={P
 
 export function KiranaTemplate({ doc }) {
   const { store, buyer, invoice, items, totals, options } = doc;
-  const accent = '#168047';
+  const accent = options.accent || '#168047';
   const lines = visibleLines(items);
   const savings = lines.reduce((sum, line) => sum + Math.max(0, toNumber(line.mrp) - toNumber(line.rate)) * line.calc.qty, 0);
   return (
@@ -136,7 +136,7 @@ export function KiranaTemplate({ doc }) {
 
 export function HalfA5Template({ doc }) {
   const { store, buyer, invoice, items, totals, options } = doc;
-  const accent = options.accent;
+  const accent = options.accent || '#1f2937';
   return (
     <Paper width={PAPER.a5} className="p-4">
       <div className="flex items-start justify-between gap-3 border-b-2 pb-3" style={{ borderColor: accent }}>

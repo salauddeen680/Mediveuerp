@@ -52,7 +52,7 @@ export default function Customers({ user, canEdit = true, showToast }) {
   // Naya customer save karna
   const handleAddCustomer = async (e) => {
     e.preventDefault();
-    if (!newCustomer.name) return alert("Customer Name is required");
+    if (!newCustomer.name.trim()) return showToast?.('Customer name is required.', 'error');
     try {
       await addDoc(storeCollection(user.storeId, 'customers'), {
         ...newCustomer,

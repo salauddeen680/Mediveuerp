@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Camera, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { auth } from '../../firebase';
 import { getApiUrl } from '../../lib/api';
@@ -13,6 +13,12 @@ export default function FullBillScanner({ onFill, onClose, showToast }) {
   const [scan, setScan] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onEscape = (event) => { if (event.key === 'Escape') onClose?.(); };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [onClose]);
 
   const scanFile = async (file) => {
     if (!file) return;
