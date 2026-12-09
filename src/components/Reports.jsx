@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { staffDisplayName, isFirebaseUid } from '../lib/staffIdentity';
 import { Download, FileSpreadsheet } from 'lucide-react';
@@ -33,17 +33,33 @@ export default function Reports({ data, onOpenBill, storeId, userId, role = 'own
       setStaff([]);
       return undefined;
     }
-    return onSnapshot(collection(db, 'stores', storeId, 'members'), (snapshot) => {
-      setStaff(snapshot.docs.map((member) => ({ id: member.id, ...member.data() })));
-    }, (error) => console.warn('Store staff could not be loaded for reports:', error));
+    let cancelled = false;
+    getDocs(collection(db, 'stores', storeId, 'members'))
+      .then((snapshot) => {
+        if (!cancelled) setStaff(snapshot.docs.map((member) => ({ id: member.id, ...member.data() })));
+      })
+      .catch((error) => console.warn('Store staff could not be loaded for reports:', error));
+    return () => { cancelled = true; };
   }, [role, storeId]);
   useEffect(() => {
     if (role !== 'owner' || !storeId) { setPurchases([]); return undefined; }
-    return onSnapshot(collection(db, 'stores', storeId, 'purchases'), (snapshot) => setPurchases(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), (error) => console.warn('Purchase entries could not be loaded for accounting:', error));
+    let cancelled = false;
+    getDocs(collection(db, 'stores', storeId, 'purchases'))
+      .then((snapshot) => {
+        if (!cancelled) setPurchases(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+      })
+      .catch((error) => console.warn('Purchase entries could not be loaded for accounting:', error));
+    return () => { cancelled = true; };
   }, [role, storeId]);
   useEffect(() => {
     if (!['owner', 'accountant'].includes(role) || !storeId) { setPayroll([]); return undefined; }
-    return onSnapshot(collection(db, 'stores', storeId, 'payroll'), (snapshot) => setPayroll(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), (error) => console.warn('Payroll could not be loaded for accounting:', error));
+    let cancelled = false;
+    getDocs(collection(db, 'stores', storeId, 'payroll'))
+      .then((snapshot) => {
+        if (!cancelled) setPayroll(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+      })
+      .catch((error) => console.warn('Payroll could not be loaded for accounting:', error));
+    return () => { cancelled = true; };
   }, [role, storeId]);
   const allBills = (data?.bills || []).filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
   const staffByUid = useMemo(() => new Map(staff.map((member) => [member.uid || member.id, member])), [staff]);
