@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
+import ConfirmDialog from './ConfirmDialog';
 import { Copy, KeyRound, RefreshCw, ShieldCheck, Trash2, Users, UserRoundX } from 'lucide-react';
 import { db } from '../firebase';
 import { Button, Card, Field, PageHeader, Badge } from './ui';
@@ -48,6 +49,7 @@ export default function TeamAccess({ user, showToast }) {
   const [permissions, setPermissions] = useState(DEFAULT_STAFF_PERMISSIONS);
   const [editingMember, setEditingMember] = useState(null);
   const [editPermissions, setEditPermissions] = useState(DEFAULT_STAFF_PERMISSIONS);
+  const [pendingRemoval, setPendingRemoval] = useState(null);
 
   useEffect(() => {
     if (!user?.storeId || user.role !== 'owner') return undefined;
@@ -144,9 +146,15 @@ export default function TeamAccess({ user, showToast }) {
     finally { setBusy(false); }
   };
 
-  const removeMember = async (member) => {
+  const removeMember = (member) => {
     if (member.id === user.uid || member.role === 'owner') return;
-    if (!window.confirm(`Remove ${member.email || 'this teammate'} from the store? Their store access will stop immediately.`)) return;
+    setPendingRemoval(member);
+  };
+
+  const confirmRemoveMember = async () => {
+    const member = pendingRemoval;
+    if (!member) return;
+    setPendingRemoval(null);
     setBusy(true);
     try {
       await deleteDoc(doc(db, 'stores', user.storeId, 'members', member.id));
@@ -185,6 +193,7 @@ export default function TeamAccess({ user, showToast }) {
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <PageHeader title="Staff / Team Management" subtitle="Invite teammates, manage access, and remove former staff." icon={<Users size={20} />} />
+      <ConfirmDialog isOpen={Boolean(pendingRemoval)} title="Remove teammate?" message={`Remove ${pendingRemoval?.email || 'this teammate'} from the store? Their store access will stop immediately.`} confirmLabel="Remove" busy={busy} onConfirm={confirmRemoveMember} onCancel={() => setPendingRemoval(null)} />
 
       <Card className="space-y-5 p-5 sm:p-6">
         <div className="flex items-start gap-3">

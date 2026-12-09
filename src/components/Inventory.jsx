@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
 import { storeCollection, storeDocument } from '../lib/storeAccess';
 import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, increment, serverTimestamp } from 'firebase/firestore';
+import ConfirmDialog from './ConfirmDialog';
 import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert, ScanLine, Loader2, X, Printer } from 'lucide-react';
 import BarcodeLabels from './BarcodeLabels';
 import { readableFirebaseError } from '../lib/firebaseError';
@@ -65,6 +66,8 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   const [editItemId, setEditItemId] = useState(null);
   const [formData, setFormData] = useState(() => emptyInventoryForm());
   const [saving, setSaving] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const retailMode = storeType !== 'pharmacy';
   const itemLabel = retailMode ? 'Product' : 'Medicine';
   const itemLabelPlural = retailMode ? 'products' : 'medicines';
@@ -316,13 +319,18 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
     }
   };
 
-  const handleDelete = async (id) => {
-    if (window.confirm("Are you sure you want to delete this medicine?")) {
-      try {
-        await deleteDoc(storeDocument(user.storeId, 'inventory', id));
-      } catch (error) {
-        showToast?.(readableFirebaseError(error, 'Inventory item could not be deleted.'), 'error');
-      }
+  const handleDelete = (id) => setPendingDeleteId(id);
+
+  const confirmDelete = async () => {
+    if (!pendingDeleteId) return;
+    setDeleteBusy(true);
+    try {
+      await deleteDoc(storeDocument(user.storeId, 'inventory', pendingDeleteId));
+    } catch (error) {
+      showToast?.(readableFirebaseError(error, 'Inventory item could not be deleted.'), 'error');
+    } finally {
+      setDeleteBusy(false);
+      setPendingDeleteId(null);
     }
   };
 
@@ -616,6 +624,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       )}
       {packScannerOpen && <Suspense fallback={null}><SmartPackScannerModal onComplete={(scan) => { applyScannedLabel({ name: scan.name, mrp: scan.mrp, batchNo: scan.batchNo, expiryDate: scan.expiryDate, composition: scan.saltComposition, packSize: scan.packSize }); setPackScannerOpen(false); }} onSkip={(scan) => { if (scan.name || scan.mrp != null || scan.batchNo || scan.expiryDate) applyScannedLabel({ name: scan.name, mrp: scan.mrp, batchNo: scan.batchNo, expiryDate: scan.expiryDate, composition: scan.saltComposition, packSize: scan.packSize }); setPackScannerOpen(false); }} onClose={() => setPackScannerOpen(false)} /> </Suspense>}
       {showBarcodeLabels && <BarcodeLabels items={items} onClose={() => setShowBarcodeLabels(false)} />}
+      <ConfirmDialog isOpen={Boolean(pendingDeleteId)} title="Delete medicine?" message="Are you sure you want to delete this medicine?" confirmLabel="Delete" busy={deleteBusy} onConfirm={confirmDelete} onCancel={() => setPendingDeleteId(null)} />
 
     </div>
   );
