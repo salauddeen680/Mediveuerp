@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { addDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { addDoc, getDocs, serverTimestamp } from 'firebase/firestore';
 import { MessageCircle, Plus } from 'lucide-react';
 import { storeCollection } from '../lib/storeAccess';
 import { readableFirebaseError } from '../lib/firebaseError';
@@ -29,18 +29,24 @@ export default function Khata({ user, storeName, canEdit, showToast }) {
   const [selected, setSelected] = useState(null);
   const [entry, setEntry] = useState(EMPTY_ENTRY);
   const [saving, setSaving] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     setCustomers(null);
     setSuppliers(null);
     setTransactions(null);
     setSupplierTransactions(null);
     setLoadError('');
-    const onError = (error) => setLoadError(readableFirebaseError(error, 'Khata records could not be loaded.'));
-    const listen = (name, set) => onSnapshot(storeCollection(user.storeId, name), (snapshot) => set(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))), onError);
-    const unsubs = [listen('customers', setCustomers), listen('suppliers', setSuppliers), listen('transactions', setTransactions), listen('supplier_transactions', setSupplierTransactions)];
-    return () => unsubs.forEach((unsubscribe) => unsubscribe());
-  }, [user.storeId]);
+    const load = (name, set) => getDocs(storeCollection(user.storeId, name))
+      .then((snapshot) => { if (!cancelled) set(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))); })
+      .catch((error) => { if (!cancelled) setLoadError(readableFirebaseError(error, 'Khata records could not be loaded.')); });
+    load('customers', setCustomers);
+    load('suppliers', setSuppliers);
+    load('transactions', setTransactions);
+    load('supplier_transactions', setSupplierTransactions);
+    return () => { cancelled = true; };
+  }, [user.storeId, reloadKey]);
 
   const parties = useMemo(() => {
     const customerBalances = balanceByParty(transactions || [], 'customerId');
@@ -80,6 +86,7 @@ export default function Khata({ user, storeName, canEdit, showToast }) {
         timestamp: serverTimestamp(),
       });
       setSelected(null);
+      setReloadKey((key) => key + 1);
       showToast('Khata entry saved');
     } catch (error) {
       showToast(readableFirebaseError(error, 'The khata entry could not be saved.'), 'error');

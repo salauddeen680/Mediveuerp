@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
 import ConfirmDialog from './ConfirmDialog';
 import { Copy, KeyRound, RefreshCw, ShieldCheck, Trash2, Users, UserRoundX } from 'lucide-react';
 import { db } from '../firebase';
@@ -54,24 +54,21 @@ export default function TeamAccess({ user, showToast }) {
   useEffect(() => {
     if (!user?.storeId || user.role !== 'owner') return undefined;
     setLoadError('');
-    let membersReady = false;
-    let invitationsReady = false;
-    const handleError = (error) => {
-      setLoadError(readableFirebaseError(error, 'Team membership could not be loaded.'));
-    };
-    const unsubs = [
-      onSnapshot(collection(db, 'stores', user.storeId, 'members'), (snapshot) => {
-        setMembers(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
-        membersReady = true;
-        if (invitationsReady) setLoadError('');
-      }, handleError),
-      onSnapshot(query(collection(db, 'storeInvitations'), where('createdBy', '==', user.uid)), (snapshot) => {
-        setInvitations(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })).filter((invitation) => invitation.storeId === user.storeId));
-        invitationsReady = true;
-        if (membersReady) setLoadError('');
-      }, handleError),
-    ];
-    return () => unsubs.forEach((unsubscribe) => unsubscribe());
+    let cancelled = false;
+    Promise.all([
+      getDocs(collection(db, 'stores', user.storeId, 'members')),
+      getDocs(query(collection(db, 'storeInvitations'), where('createdBy', '==', user.uid))),
+    ])
+      .then(([membersSnapshot, invitationsSnapshot]) => {
+        if (cancelled) return;
+        setMembers(membersSnapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
+        setInvitations(invitationsSnapshot.docs.map((document) => ({ id: document.id, ...document.data() })).filter((invitation) => invitation.storeId === user.storeId));
+        setLoadError('');
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError(readableFirebaseError(error, 'Team membership could not be loaded.'));
+      });
+    return () => { cancelled = true; };
   }, [user?.storeId, user?.role, retryKey]);
 
   const createInvite = async () => {
@@ -103,6 +100,7 @@ export default function TeamAccess({ user, showToast }) {
       await setDoc(doc(db, 'storeInvitations', invitationId), invitationData);
       setInvite({ code, email: normalizedEmail, expiresInDays: 14 });
       setEmail('');
+      setRetryKey((key) => key + 1);
       showToast('Invitation code created. Share it only with the invited email.');
     } catch (error) {
       showToast(readableFirebaseError(error, 'Could not create invitation.'), 'error');
@@ -116,6 +114,7 @@ export default function TeamAccess({ user, showToast }) {
     setBusy(true);
     try {
       await updateDoc(doc(db, 'stores', user.storeId, 'members', memberUid), { role: nextRole, permissions: presetFor(nextRole) });
+      setRetryKey((key) => key + 1);
       showToast('Team permissions updated');
     } catch (error) {
       showToast(readableFirebaseError(error, 'Could not update team role.'), 'error');
@@ -130,6 +129,7 @@ export default function TeamAccess({ user, showToast }) {
     try {
       await updateDoc(doc(db, 'stores', user.storeId, 'members', editingMember.id), { permissions: editPermissions });
       setEditingMember(null);
+      setRetryKey((key) => key + 1);
       showToast('Staff permissions updated');
     } catch (error) {
       showToast(readableFirebaseError(error, 'Could not update staff permissions.'), 'error');
@@ -141,6 +141,7 @@ export default function TeamAccess({ user, showToast }) {
     setBusy(true);
     try {
       await updateDoc(doc(db, 'stores', user.storeId, 'members', member.id), { permissions: next });
+      setRetryKey((key) => key + 1);
       showToast(next.isActive ? 'Staff access restored' : 'Staff access disabled');
     } catch (error) { showToast(readableFirebaseError(error, 'Could not update staff access.'), 'error'); }
     finally { setBusy(false); }
@@ -158,6 +159,7 @@ export default function TeamAccess({ user, showToast }) {
     setBusy(true);
     try {
       await deleteDoc(doc(db, 'stores', user.storeId, 'members', member.id));
+      setRetryKey((key) => key + 1);
       showToast('Team member removed');
     } catch (error) {
       showToast(readableFirebaseError(error, 'Could not remove team member.'), 'error');
@@ -170,6 +172,7 @@ export default function TeamAccess({ user, showToast }) {
     setBusy(true);
     try {
       await updateDoc(doc(db, 'storeInvitations', invitation.id), { status: 'revoked' });
+      setRetryKey((key) => key + 1);
       showToast('Invitation revoked');
     } catch (error) {
       showToast(readableFirebaseError(error, 'Could not revoke invitation.'), 'error');

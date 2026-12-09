@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { storeDocument } from '../../lib/storeAccess';
 import { formatMoney, toMillis } from '../../lib/format';
 import { readableFirebaseError } from '../../lib/firebaseError';
@@ -11,18 +11,22 @@ export default function BillHistory({ storeId, billId }) {
   const [retryKey, setRetryKey] = useState(0);
   useEffect(() => {
     if (!open || !storeId) return undefined;
+    let cancelled = false;
     setError('');
     setEvents(null);
-    return onSnapshot(
-      collection(storeDocument(storeId, 'bills', billId), 'events'),
-      (snapshot) =>
+    getDocs(collection(storeDocument(storeId, 'bills', billId), 'events'))
+      .then((snapshot) => {
+        if (cancelled) return;
         setEvents(
           snapshot.docs
             .map((document) => ({ ...document.data(), id: document.id }))
             .sort((a, b) => toMillis(b.changedAt) - toMillis(a.changedAt)),
-        ),
-      (listenerError) => setError(readableFirebaseError(listenerError, 'Invoice history could not be loaded.')),
-    );
+        );
+      })
+      .catch((listenerError) => {
+        if (!cancelled) setError(readableFirebaseError(listenerError, 'Invoice history could not be loaded.'));
+      });
+    return () => { cancelled = true; };
   }, [open, storeId, billId, retryKey]);
   return (
     <details

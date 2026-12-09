@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
 import { IndianRupee, FileText, Package, Users, AlertTriangle, ArrowRight, Plus, ShieldCheck, Clock } from 'lucide-react';
@@ -65,12 +65,16 @@ export default function Dashboard({ userData = {}, data = {}, go = () => {}, can
       setMembers([]);
       return undefined;
     }
-    return onSnapshot(collection(db, 'stores', userData.storeId, 'members'), (snapshot) => {
-      setMembers(snapshot.docs.map((member) => ({ id: member.id, ...member.data() })));
-    }, (error) => {
-      console.warn('Team members listener failed:', error?.code || error?.message);
-      setMembers([]);
-    });
+    let cancelled = false;
+    getDocs(collection(db, 'stores', userData.storeId, 'members'))
+      .then((snapshot) => {
+        if (!cancelled) setMembers(snapshot.docs.map((member) => ({ id: member.id, ...member.data() })));
+      })
+      .catch((error) => {
+        console.warn('Team members could not be loaded:', error?.code || error?.message);
+        if (!cancelled) setMembers([]);
+      });
+    return () => { cancelled = true; };
   }, [userData.role, userData.storeId]);
   const bills = Array.isArray(data?.bills) ? data.bills.filter(Boolean) : [];
   const inventory = Array.isArray(data?.inventory) ? data.inventory.filter(Boolean) : [];
