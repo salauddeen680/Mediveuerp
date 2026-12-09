@@ -49,7 +49,7 @@ export default function CustomerLedger({ user, customer, onBack, canEdit = true,
   const handleAddPayment = async (e) => {
     e.preventDefault();
     if (!paymentAmount || isNaN(paymentAmount) || paymentAmount <= 0) {
-      alert("Please enter a valid amount!");
+      showToast?.('Enter a valid payment amount.', 'error');
       return;
     }
 

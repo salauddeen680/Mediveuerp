@@ -43,7 +43,7 @@ export default function Suppliers({ user, onNavigate, canEdit = true, showToast 
   // Naya Supplier save karna
   const handleAddSupplier = async (e) => {
     e.preventDefault();
-    if (!newSupplier.name) return alert("Supplier Name is required");
+    if (!newSupplier.name.trim()) return showToast?.('Supplier name is required.', 'error');
     try {
       await addDoc(storeCollection(user.storeId, 'suppliers'), {
         ...newSupplier,
