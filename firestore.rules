@@ -23,7 +23,8 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return (verifiedEmail()
+      return (signedIn()
+        && request.auth.token.email is string
         && request.auth.token.email.lower() == 'admin@mediveu.com')
         || (signedIn() && request.auth.token.admin == true);
     }

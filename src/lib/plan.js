@@ -34,15 +34,15 @@ export function isPlanBlocked(data) {
   return data?.status === 'Suspended' || !hasActiveEntitlement(data?.entitlement);
 }
 
-export function useSubscriptionTimer(data, enabled = true) {
+export function useSubscriptionTimer(data, enabled = true, tickMs = 1000) {
   const info = getPlanInfo(data);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     if (!enabled) return undefined;
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const id = setInterval(() => setNow(Date.now()), tickMs);
     return () => clearInterval(id);
-  }, [enabled]);
+  }, [enabled, tickMs]);
 
   const diff = Math.max(0, info.expiresAt - now);
   const timeLeft = {

@@ -102,7 +102,7 @@ const SUPER_ADMIN_EMAIL = 'admin@mediveu.com';
 
 export function isSuperAdminClaims(decoded) {
   if (decoded.admin === true) return true;
-  return decoded.email_verified === true && String(decoded.email || '').toLowerCase() === SUPER_ADMIN_EMAIL;
+  return String(decoded.email || '').toLowerCase() === SUPER_ADMIN_EMAIL;
 }
 
 export async function authenticateSuperAdmin(req) {

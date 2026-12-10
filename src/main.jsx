@@ -15,6 +15,13 @@ window.addEventListener('unhandledrejection', (event) => {
 })
 
 if (!Capacitor.isNativePlatform() && import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const hadServiceWorkerController = Boolean(navigator.serviceWorker.controller);
+  let reloadedForServiceWorkerUpdate = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadServiceWorkerController || reloadedForServiceWorkerUpdate) return;
+    reloadedForServiceWorkerUpdate = true;
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
     void navigator.serviceWorker.register('/sw.js').catch((error) => console.warn('Web offline support could not be enabled:', error))
   }, { once: true })
