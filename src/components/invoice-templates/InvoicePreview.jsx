@@ -13,14 +13,16 @@ const InvoicePreview = forwardRef(function InvoicePreview({ doc, templateId, zoo
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return undefined;
+
     const update = () => {
       const available = Math.max(0, wrap.clientWidth || 0);
       const baseWidth = Math.max(1, Number(width) || 794);
       const s = available > 0 ? Math.min(1, available / baseWidth) * safeZoom : safeZoom;
       setScale(s);
       const paper = wrap.querySelector(`[id="${id}"]`);
-      if (paper) setHeight(paper.offsetHeight * s);
+      if (paper) setHeight(Math.ceil(paper.offsetHeight * s));
     };
+
     update();
     const ro = new ResizeObserver(update);
     ro.observe(wrap);
