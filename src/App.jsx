@@ -129,7 +129,7 @@ function AuthenticatedApp() {
   }, []);
 
   useEffect(() => {
-    const timer = setInterval(() => setAccessClock(Date.now()), 1000);
+    const timer = setInterval(() => setAccessClock(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
 
