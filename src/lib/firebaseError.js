@@ -14,12 +14,14 @@ export function readableFirebaseError(error, fallback = 'The action could not be
   const message = String(error?.message || '').replace(/^Firebase:\s*/i, '').trim();
   const genericPermission = /missing or insufficient permissions|error \((?:firestore\/|functions\/)?permission-denied\)/i.test(message);
   const genericFirebaseFailure = /^error \((?:firestore\/|functions\/|auth\/)[^)]+\)\.?$/i.test(message);
+
   if (/INTERNAL ASSERTION FAILED|unexpected state|indexeddb.*(?:corrupt|invalid)|object store.*not found/i.test(message)) {
     return 'The live data connection was interrupted. Retry to reload; your saved records were not changed.';
   }
 
   if (genericPermission) return FRIENDLY_MESSAGES['permission-denied'];
   if (genericFirebaseFailure) return FRIENDLY_MESSAGES[code] || fallback;
-  if (message) return message;
-  return FRIENDLY_MESSAGES[code] || fallback;
+  if (FRIENDLY_MESSAGES[code]) return FRIENDLY_MESSAGES[code];
+  if (message && !/https?:\/\/|at\s+\w+\s*\(|CONTEXT:/i.test(message)) return message;
+  return fallback;
 }
