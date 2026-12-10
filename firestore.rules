@@ -1,552 +1,279 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // =========================
-    // 1. CORE AUTH & ADMIN
-    // =========================
-    function signedIn() {
-      return request.auth != null;
-    }
-
-    function verifiedEmail() {
-      return signedIn()
-        && request.auth.token.email is string
-        && request.auth.token.email_verified == true;
-    }
-
-    function emailMatches(targetEmail) {
-      return signedIn()
-        && request.auth.token.email is string
-        && targetEmail is string
-        && targetEmail.lower() == request.auth.token.email.lower();
-    }
-
+    // 1. AUTH & ADMIN
+    function signedIn() { return request.auth != null; }
+    function verifiedEmail() { return signedIn() && request.auth.token.email is string && request.auth.token.email_verified == true; }
+    function emailMatches(t) { return signedIn() && request.auth.token.email is string && t is string && t.lower() == request.auth.token.email.lower(); }
     function isSuperAdmin() {
-      return verifiedEmail()
-        && request.auth.token.email.lower() == 'admin@mediveu.com';
+      return signedIn() && (
+        request.auth.token.admin == true
+        || (request.auth.token.email is string && request.auth.token.email.lower() == 'admin@mediveu.com')
+      );
     }
 
-    // =========================
     // 2. STORE OWNERSHIP & ROLES
-    // =========================
-    function storeDocPath(storeId) {
-      return /databases/$(database)/documents/stores/$(storeId);
+    function storeDocPath(s) { return /databases/$(database)/documents/stores/$(s); }
+    function memberPath(s, u) { return /databases/$(database)/documents/stores/$(s)/members/$(u); }
+    function isStoreMember(s) {
+      let mp = memberPath(s, request.auth.uid);
+      return signedIn() && exists(mp) && get(mp).data.status == 'active' && get(mp).data.get('permissions', {}).get('isActive', true) == true;
     }
-
-    function memberPath(storeId, uid) {
-      return /databases/$(database)/documents/stores/$(storeId)/members/$(uid);
+    function isStoreOwner(s) {
+      let sp = storeDocPath(s);
+      return signedIn() && (
+        (exists(sp) && get(sp).data.get('ownerUid', '') == request.auth.uid)
+        || (exists(sp) && s == request.auth.uid && get(sp).data.get('ownerUid', '') == '')
+        || (exists(sp) && verifiedEmail() && get(sp).data.get('ownerEmail', '').lower() == request.auth.token.email.lower())
+        || (isStoreMember(s) && get(memberPath(s, request.auth.uid)).data.role == 'owner')
+      );
     }
+    function hasRole(s, roles) { return (isStoreOwner(s) && ('owner' in roles)) || (isStoreMember(s) && get(memberPath(s, request.auth.uid)).data.role in roles); }
+    function isOwnerOrManager(s) { return isStoreOwner(s) || hasRole(s, ['manager']); }
+    function hasPermission(s, perm, def) { return isStoreOwner(s) || (isStoreMember(s) && get(memberPath(s, request.auth.uid)).data.get('permissions', {}).get(perm, def) == true); }
 
-    function isStoreMember(storeId) {
-      return signedIn()
-        && exists(memberPath(storeId, request.auth.uid))
-        && get(memberPath(storeId, request.auth.uid)).data.status == 'active'
-        && get(memberPath(storeId, request.auth.uid)).data.get('permissions', {}).get('isActive', true) == true;
-    }
-
-    function isStoreOwner(storeId) {
-      let sp = storeDocPath(storeId);
-      return signedIn()
-        && (
-          (exists(sp) && get(sp).data.get('ownerUid', '') == request.auth.uid)
-          || (exists(sp) && storeId == request.auth.uid && get(sp).data.get('ownerUid', '') == '')
-          || (exists(sp) && verifiedEmail()
-            && get(sp).data.get('ownerEmail', '').lower() == request.auth.token.email.lower())
-          || (isStoreMember(storeId) && get(memberPath(storeId, request.auth.uid)).data.role == 'owner')
-        );
-    }
-
-    function hasRole(storeId, roles) {
-      return (isStoreOwner(storeId) && ('owner' in roles))
-        || (isStoreMember(storeId)
-          && get(memberPath(storeId, request.auth.uid)).data.role in roles);
-    }
-
-    function isOwnerOrManager(storeId) {
-      return isStoreOwner(storeId) || hasRole(storeId, ['manager']);
-    }
-
-    function hasPermission(storeId, permission, defaultValue) {
-      return isStoreOwner(storeId)
-        || (isStoreMember(storeId)
-          && get(memberPath(storeId, request.auth.uid)).data.get('permissions', {}).get(permission, defaultValue) == true);
-    }
-
-    // =========================
     // 3. ENTITLEMENT & PLAN GATE
-    // (Server-first + Safe Trial + Legacy Fallback + Multi-Shop)
-    // =========================
-    function hasValidExpiry(val) {
-      return (val is timestamp && val > request.time)
-        || (val is number && val > request.time.toMillis());
+    function hasValidExpiry(v) { return (v is timestamp && v > request.time) || (v is number && v > request.time.toMillis()); }
+    function isActiveTrialData(d) {
+      return (d.get('planType', '') == 'trial' || d.get('plan', '') == '7 Days Free Trial')
+        && d.get('createdAt', null) is timestamp && d.createdAt + duration.value(7, 'd') > request.time;
     }
-
-    function isActiveTrialData(data) {
-      return (data.get('planType', '') == 'trial' || data.get('plan', '') == '7 Days Free Trial')
-        && data.get('createdAt', null) is timestamp
-        && data.createdAt + duration.value(7, 'd') > request.time;
+    function hasValidPlanData(d) {
+      return d.get('status', 'Active') != 'Suspended' && d.get('status', 'Active') != 'Expired' && (
+        isActiveTrialData(d) || hasValidExpiry(d.get('expiryDate', null)) || hasValidExpiry(d.get('subscriptionEndsAt', null))
+        || (d.get('expiryDate', '') is string && d.get('expiryDate', '').size() >= 8)
+        || (d.get('subscriptionEndsAt', '') is string && d.get('subscriptionEndsAt', '').size() >= 8)
+        || d.get('lifetime', false) == true
+      );
     }
-
-    function hasValidPlanData(data) {
-      return data.get('status', 'Active') != 'Suspended'
-        && data.get('status', 'Active') != 'Expired'
-        && (
-          isActiveTrialData(data)
-          || hasValidExpiry(data.get('expiryDate', null))
-          || hasValidExpiry(data.get('subscriptionEndsAt', null))
-          || (data.get('expiryDate', '') is string && data.get('expiryDate', '').size() >= 8)
-          || (data.get('subscriptionEndsAt', '') is string && data.get('subscriptionEndsAt', '').size() >= 8)
-          || data.get('lifetime', false) == true
-        );
-    }
-
-    function hasValidServerEntitlement(storeId, ownerUid) {
-      let ep = /databases/$(database)/documents/storeEntitlements/$(storeId);
-      return exists(ep)
-        && get(ep).data.get('status', '') == 'active'
+    function hasValidServerEntitlement(s, ownerUid) {
+      let ep = /databases/$(database)/documents/storeEntitlements/$(s);
+      return exists(ep) && get(ep).data.get('status', '') == 'active'
         && get(ep).data.get('ownerUid', ownerUid) == ownerUid
         && get(ep).data.get('source', '') in ['trial', 'payment', 'referral', 'admin']
-        && ((get(ep).data.get('source', '') == 'admin' && get(ep).data.get('lifetime', false) == true)
-          || hasValidExpiry(get(ep).data.get('expiresAt', null)));
+        && ((get(ep).data.get('source', '') == 'admin' && get(ep).data.get('lifetime', false) == true) || hasValidExpiry(get(ep).data.get('expiresAt', null)));
     }
-
     function hasLegacyOwnerPlan(ownerUid) {
       let up = /databases/$(database)/documents/users/$(ownerUid);
       return exists(up) && hasValidPlanData(get(up).data);
     }
-
-    function hasDirectStoreEntitlement(storeId) {
-      let sp = storeDocPath(storeId);
-      let ep = /databases/$(database)/documents/storeEntitlements/$(storeId);
-      return exists(sp)
-        && get(sp).data.get('status', 'Active') != 'Suspended'
-        && (
-          (exists(ep) && hasValidServerEntitlement(storeId, get(sp).data.get('ownerUid', storeId)))
-          || (!exists(ep) && (
-            hasValidPlanData(get(sp).data)
-            || hasLegacyOwnerPlan(get(sp).data.get('ownerUid', storeId))
-          ))
-        );
+    function hasDirectStoreEntitlement(s) {
+      let sp = storeDocPath(s);
+      let ep = /databases/$(database)/documents/storeEntitlements/$(s);
+      return exists(sp) && get(sp).data.get('status', 'Active') != 'Suspended' && (
+        (exists(ep) && hasValidServerEntitlement(s, get(sp).data.get('ownerUid', s)))
+        || (!exists(ep) && (hasValidPlanData(get(sp).data) || hasLegacyOwnerPlan(get(sp).data.get('ownerUid', s))))
+      );
     }
-
-    // Supports Phase 1 Multi-Shop branches linked via parentStoreId (non-recursive)
-    function hasParentStoreEntitlement(storeId) {
-      let sp = storeDocPath(storeId);
-      return exists(sp)
-        && get(sp).data.get('status', 'Active') != 'Suspended'
-        && get(sp).data.get('parentStoreId', '') is string
-        && get(sp).data.get('parentStoreId', '').size() > 0
-        && get(sp).data.get('parentStoreId', '') != storeId
+    function hasParentStoreEntitlement(s) {
+      let sp = storeDocPath(s);
+      return exists(sp) && get(sp).data.get('status', 'Active') != 'Suspended'
+        && get(sp).data.get('parentStoreId', '') is string && get(sp).data.get('parentStoreId', '').size() > 0
+        && get(sp).data.get('parentStoreId', '') != s
         && exists(storeDocPath(get(sp).data.parentStoreId))
         && get(storeDocPath(get(sp).data.parentStoreId)).data.get('ownerUid', '') == get(sp).data.get('ownerUid', null)
         && hasDirectStoreEntitlement(get(sp).data.parentStoreId);
     }
+    function hasStoreEntitlement(s) { return isSuperAdmin() || hasDirectStoreEntitlement(s) || hasParentStoreEntitlement(s); }
 
-    function hasStoreEntitlement(storeId) {
-      return isSuperAdmin()
-        || hasDirectStoreEntitlement(storeId)
-        || hasParentStoreEntitlement(storeId);
-    }
-
-    // =========================
-    // 4. MIGRATION & INVITATION HELPERS
-    // =========================
-    function migrationOwner(storeId) {
-      let sp = storeDocPath(storeId);
+    // 4. MIGRATION & INVITATIONS
+    function migrationOwner(s) {
+      let sp = storeDocPath(s);
       let up = /databases/$(database)/documents/users/$(request.auth.uid);
-      return signedIn()
-        && storeId == request.auth.uid
-        && exists(sp)
-        && get(sp).data.ownerUid == request.auth.uid
-        && get(sp).data.migrationStatus == 'in_progress'
-        && exists(up)
-        && get(up).data.migrationStoreId == request.auth.uid
-        && get(up).data.migrationStatus == 'in_progress';
+      return signedIn() && s == request.auth.uid && exists(sp) && get(sp).data.ownerUid == request.auth.uid
+        && get(sp).data.migrationStatus == 'in_progress' && exists(up)
+        && get(up).data.migrationStoreId == request.auth.uid && get(up).data.migrationStatus == 'in_progress';
     }
-
-    function acceptedInvitationMatches(storeId, userId, invitationId, role, email) {
-      let ip = /databases/$(database)/documents/storeInvitations/$(invitationId);
-      return invitationId is string
-        && invitationId.size() == 64
-        && existsAfter(ip)
-        && getAfter(ip).data.storeId == storeId
-        && getAfter(ip).data.status == 'accepted'
-        && getAfter(ip).data.acceptedUid == userId
-        && getAfter(ip).data.role == role
+    function acceptedInvitationMatches(s, u, invId, role, email) {
+      let ip = /databases/$(database)/documents/storeInvitations/$(invId);
+      return invId is string && invId.size() == 64 && existsAfter(ip)
+        && getAfter(ip).data.storeId == s && getAfter(ip).data.status == 'accepted'
+        && getAfter(ip).data.acceptedUid == u && getAfter(ip).data.role == role
         && getAfter(ip).data.get('permissions', {}) == request.resource.data.get('permissions', {})
-        && getAfter(ip).data.email.lower() == email.lower()
-        && getAfter(ip).data.expiresAt > request.time;
+        && getAfter(ip).data.email.lower() == email.lower() && getAfter(ip).data.expiresAt > request.time;
     }
-
-    function membershipAfterMatches(userId) {
-      let storeId = request.resource.data.get('storeId', '');
-      let memberRef = memberPath(storeId, userId);
-      return storeId is string
-        && storeId.size() > 0
-        && existsAfter(memberRef)
-        && getAfter(memberRef).data.uid == userId
-        && getAfter(memberRef).data.status == 'active'
-        && getAfter(memberRef).data.role == request.resource.data.role
-        && emailMatches(getAfter(memberRef).data.email);
+    function membershipAfterMatches(u) {
+      let s = request.resource.data.get('storeId', '');
+      let mp = memberPath(s, u);
+      return s is string && s.size() > 0 && existsAfter(mp)
+        && getAfter(mp).data.uid == u && getAfter(mp).data.status == 'active'
+        && getAfter(mp).data.role == request.resource.data.role && emailMatches(getAfter(mp).data.email);
     }
-
-    function legacyReadAllowed(userId) {
-      let up = /databases/$(database)/documents/users/$(userId);
-      return signedIn() && request.auth.uid == userId
-        && (!exists(up)
-          || !('storeId' in get(up).data)
-          || get(up).data.migrationStatus == 'in_progress');
+    function legacyReadAllowed(u) {
+      let up = /databases/$(database)/documents/users/$(u);
+      return signedIn() && request.auth.uid == u && (!exists(up) || !('storeId' in get(up).data) || get(up).data.migrationStatus == 'in_progress');
     }
-
-    function legacyWriteAllowed(userId) {
-      let up = /databases/$(database)/documents/users/$(userId);
-      return signedIn() && request.auth.uid == userId
-        && (!exists(up)
-          || (!('storeId' in get(up).data)
-            && get(up).data.migrationStatus != 'in_progress'));
+    function legacyWriteAllowed(u) {
+      let up = /databases/$(database)/documents/users/$(u);
+      return signedIn() && request.auth.uid == u && (!exists(up) || (!('storeId' in get(up).data) && get(up).data.migrationStatus != 'in_progress'));
     }
-
-    // Protected billing/subscription fields clients can NEVER spoof or edit
     function touchesProtectedPlanFields(keys) {
-      return keys.hasAny([
-        'status', 'plan', 'planName', 'planType', 'price', 'durationDays',
-        'createdAt', 'expiryDate', 'subscriptionEndsAt', 'subscriptionStatus',
-        'subscription', 'planStartedAt', 'hasPaidSubscription',
-        'razorpayPaymentId', 'lifetime', 'entitlement', 'verifiedAt'
-      ]);
+      return keys.hasAny(['status', 'plan', 'planName', 'planType', 'price', 'durationDays', 'createdAt', 'expiryDate', 'subscriptionEndsAt', 'subscriptionStatus', 'subscription', 'planStartedAt', 'hasPaidSubscription', 'razorpayPaymentId', 'lifetime', 'entitlement', 'verifiedAt']);
     }
 
-    // =========================
     // 5. SERVER-ONLY ENTITLEMENTS
-    // =========================
     match /storeEntitlements/{storeId} {
       allow get: if isSuperAdmin() || isStoreOwner(storeId) || isStoreMember(storeId);
-      allow list, write: if false;
+      allow list: if isSuperAdmin();
+      allow write: if false;
     }
 
-    // =========================
-    // 6. USERS COLLECTION
-    // =========================
+    // 6. USERS
     match /users/{userId} {
       function ownerBootstrapProfile() {
-        return !('storeId' in request.resource.data)
-          && request.resource.data.migrationStoreId == userId
-          && request.resource.data.migrationStatus == 'in_progress';
+        return !('storeId' in request.resource.data) && request.resource.data.migrationStoreId == userId && request.resource.data.migrationStatus == 'in_progress';
       }
-
-      function safeTrialProfile(data) {
-        return data.get('plan', '') == '7 Days Free Trial'
-          && data.get('planName', '') == '7 Days Free Trial'
-          && data.get('planType', '') == 'trial'
-          && data.get('durationDays', 0) == 7
-          && data.get('price', -1) == 0
-          && data.get('status', '') == 'Active'
-          && data.get('createdAt', null) == request.time
-          && !data.keys().hasAny([
-            'expiryDate', 'subscriptionEndsAt', 'subscription', 'subscriptionStatus',
-            'lifetime', 'hasPaidSubscription', 'razorpayPaymentId', 'entitlement'
-          ]);
+      function safeTrialProfile(d) {
+        return d.get('plan', '') == '7 Days Free Trial' && d.get('planName', '') == '7 Days Free Trial'
+          && d.get('planType', '') == 'trial' && d.get('durationDays', 0) == 7 && d.get('price', -1) == 0
+          && d.get('status', '') == 'Active' && d.get('createdAt', null) == request.time
+          && !d.keys().hasAny(['expiryDate', 'subscriptionEndsAt', 'subscription', 'subscriptionStatus', 'lifetime', 'hasPaidSubscription', 'razorpayPaymentId', 'entitlement']);
       }
-
       allow get: if isSuperAdmin() || (signedIn() && request.auth.uid == userId);
-      allow list: if isSuperAdmin() || (signedIn() && request.auth.token.admin == true);
-
-      allow create: if isSuperAdmin() || (signedIn()
-        && request.auth.uid == userId
-        && request.resource.data.keys().size() <= 35
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() || (signedIn() && request.auth.uid == userId && request.resource.data.keys().size() <= 35
         && emailMatches(request.resource.data.get('email', ''))
-        && (
-          (ownerBootstrapProfile() && safeTrialProfile(request.resource.data))
-          || (membershipAfterMatches(userId) && !touchesProtectedPlanFields(request.resource.data.keys()))
-        ));
-
-      allow update: if isSuperAdmin() || (signedIn()
-        && request.auth.uid == userId
+        && ((ownerBootstrapProfile() && safeTrialProfile(request.resource.data)) || (membershipAfterMatches(userId) && !touchesProtectedPlanFields(request.resource.data.keys()))));
+      allow update: if isSuperAdmin() || (signedIn() && request.auth.uid == userId
         && !touchesProtectedPlanFields(request.resource.data.diff(resource.data).affectedKeys())
         && (
-          // Safe profile & preferences update (cannot change storeId/role/plan)
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'email', 'name', 'displayName', 'photoURL', 'storeName', 'storeType', 'phone',
-            'pendingInvitationCode', 'migrationStoreId', 'migrationStatus',
-            'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt'
-          ])
-          // Multi-Shop: safely switch activeStoreId only to a store user belongs to
-          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStoreId', 'updatedAt'])
-            && request.resource.data.activeStoreId is string
-            && (isStoreOwner(request.resource.data.activeStoreId) || isStoreMember(request.resource.data.activeStoreId)))
-          // Onboarding / invitation completion
-          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'storeId', 'activeStoreId', 'role', 'migrationStoreId', 'migrationStatus',
-            'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'pendingInvitationCode'
-          ]) && membershipAfterMatches(userId))
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'name', 'displayName', 'photoURL', 'storeName', 'storeType', 'phone', 'pendingInvitationCode', 'migrationStoreId', 'migrationStatus', 'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt'])
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeStoreId', 'updatedAt']) && request.resource.data.activeStoreId is string && (isStoreOwner(request.resource.data.activeStoreId) || isStoreMember(request.resource.data.activeStoreId)))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['storeId', 'activeStoreId', 'role', 'migrationStoreId', 'migrationStatus', 'migrationError', 'migrationFailedAt', 'migrationCompletedAt', 'updatedAt', 'pendingInvitationCode']) && membershipAfterMatches(userId))
         ));
-
       allow delete: if isSuperAdmin();
 
       match /payments/{paymentId} {
         allow read: if isSuperAdmin() || (signedIn() && request.auth.uid == userId);
         allow write: if isSuperAdmin();
       }
-
       match /{legacyCollection}/{legacyDocument}/{legacyPath=**} {
         allow read: if legacyCollection != 'payments' && (isSuperAdmin() || legacyReadAllowed(userId));
         allow write: if legacyCollection != 'payments' && (isSuperAdmin() || legacyWriteAllowed(userId));
       }
     }
 
-    // Public storefront catalog contains only explicitly approved product fields.
+    // 7. PUBLIC CATALOGS
     match /public_catalogs/{storeId} {
       allow get: if resource.data.get('enabled', false) == true;
       allow list: if false;
-      allow create, update: if hasStoreEntitlement(storeId)
-        && isOwnerOrManager(storeId)
+      allow create, update: if hasStoreEntitlement(storeId) && isOwnerOrManager(storeId)
         && request.resource.data.keys().hasOnly(['enabled', 'storeName', 'products', 'deliveryFee', 'minOrderAmount', 'updatedAt'])
-        && request.resource.data.enabled is bool
-        && request.resource.data.storeName is string
-        && request.resource.data.products is list
-        && request.resource.data.products.size() <= 2000
-        && request.resource.data.deliveryFee is number
-        && request.resource.data.minOrderAmount is number;
+        && request.resource.data.enabled is bool && request.resource.data.storeName is string
+        && request.resource.data.products is list && request.resource.data.products.size() <= 2000
+        && request.resource.data.deliveryFee is number && request.resource.data.minOrderAmount is number;
       allow delete: if hasStoreEntitlement(storeId) && isOwnerOrManager(storeId);
     }
 
-    // =========================
-    // 7. STORES COLLECTION
-    // =========================
+    // 8. STORES
     match /stores/{storeId} {
       function safeNewPrimaryStore() {
-        return storeId == request.auth.uid
-          && request.resource.data.ownerUid == request.auth.uid
-          && request.resource.data.keys().size() <= 35
-          && request.resource.data.status == 'Active'
-          && request.resource.data.plan == '7 Days Free Trial'
-          && request.resource.data.planName == '7 Days Free Trial'
-          && request.resource.data.planType == 'trial'
-          && request.resource.data.durationDays == 7
-          && request.resource.data.price == 0
-          && request.resource.data.createdAt == request.time
-          && !request.resource.data.keys().hasAny([
-            'expiryDate', 'subscriptionEndsAt', 'subscriptionStatus', 'subscription',
-            'planStartedAt', 'hasPaidSubscription', 'razorpayPaymentId', 'lifetime',
-            'entitlement', 'verifiedAt'
-          ]);
+        return storeId == request.auth.uid && request.resource.data.ownerUid == request.auth.uid && request.resource.data.keys().size() <= 35
+          && request.resource.data.status == 'Active' && request.resource.data.plan == '7 Days Free Trial'
+          && request.resource.data.planName == '7 Days Free Trial' && request.resource.data.planType == 'trial'
+          && request.resource.data.durationDays == 7 && request.resource.data.price == 0 && request.resource.data.createdAt == request.time
+          && !request.resource.data.keys().hasAny(['expiryDate', 'subscriptionEndsAt', 'subscriptionStatus', 'subscription', 'planStartedAt', 'hasPaidSubscription', 'razorpayPaymentId', 'lifetime', 'entitlement', 'verifiedAt']);
       }
-
-      // Phase 1 Multi-Shop: create additional branch only if primary store is active
       function safeNewBranchStore() {
-        return storeId != request.auth.uid
-          && request.resource.data.ownerUid == request.auth.uid
-          && request.resource.data.get('parentStoreId', '') == request.auth.uid
-          && hasDirectStoreEntitlement(request.auth.uid)
-          && request.resource.data.keys().size() <= 35
-          && request.resource.data.get('status', 'Active') == 'Active'
+        return storeId != request.auth.uid && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.get('parentStoreId', '') == request.auth.uid && hasDirectStoreEntitlement(request.auth.uid)
+          && request.resource.data.keys().size() <= 35 && request.resource.data.get('status', 'Active') == 'Active'
           && request.resource.data.createdAt == request.time
-          && !request.resource.data.keys().hasAny([
-            'expiryDate', 'subscriptionEndsAt', 'subscriptionStatus', 'subscription',
-            'planStartedAt', 'hasPaidSubscription', 'razorpayPaymentId', 'lifetime',
-            'entitlement', 'verifiedAt', 'plan', 'planName', 'planType', 'price', 'durationDays'
-          ]);
+          && !request.resource.data.keys().hasAny(['expiryDate', 'subscriptionEndsAt', 'subscriptionStatus', 'subscription', 'planStartedAt', 'hasPaidSubscription', 'razorpayPaymentId', 'lifetime', 'entitlement', 'verifiedAt', 'plan', 'planName', 'planType', 'price', 'durationDays']);
       }
 
-      allow get: if isSuperAdmin()
-        || isStoreOwner(storeId)
-        || isStoreMember(storeId)
-        || (signedIn() && request.auth.token.admin == true)
-        || (signedIn() && storeId == request.auth.uid);
+      allow get: if isSuperAdmin() || isStoreOwner(storeId) || isStoreMember(storeId) || (signedIn() && storeId == request.auth.uid);
       allow list: if isSuperAdmin();
-
-      allow create: if isSuperAdmin()
-        || (signedIn() && (safeNewPrimaryStore() || safeNewBranchStore()));
-
+      allow create: if isSuperAdmin() || (signedIn() && (safeNewPrimaryStore() || safeNewBranchStore()));
       allow update: if isSuperAdmin()
-        // Repair broken/legacy owner store record safely
-        || (signedIn() && storeId == request.auth.uid
-          && request.resource.data.ownerUid == request.auth.uid
-          && (resource.data.get('ownerUid', '') == ''
-            || (verifiedEmail() && resource.data.get('ownerEmail', resource.data.get('email', '')).lower() == request.auth.token.email.lower()))
+        || (signedIn() && storeId == request.auth.uid && request.resource.data.ownerUid == request.auth.uid
+          && (resource.data.get('ownerUid', '') == '' || (verifiedEmail() && resource.data.get('ownerEmail', resource.data.get('email', '')).lower() == request.auth.token.email.lower()))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUid', 'ownerEmail', 'name', 'storeType', 'migrationStatus', 'updatedAt']))
-        // Normal owner updates (name, storeType, address, gstin, settings, etc. — billing locked)
-        || (isStoreOwner(storeId)
-          && !touchesProtectedPlanFields(request.resource.data.diff(resource.data).affectedKeys())
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-            'ownerUid', 'ownerEmail', 'parentStoreId', 'referralCode'
-          ]))
-        // Migration completion
-        || (migrationOwner(storeId)
-          && request.resource.data.ownerUid == resource.data.ownerUid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'migrationStatus', 'migrationError', 'migrationFailedAt', 'migratedAt', 'updatedAt'
-          ]));
-
+        || (isStoreOwner(storeId) && !touchesProtectedPlanFields(request.resource.data.diff(resource.data).affectedKeys())
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerUid', 'ownerEmail', 'parentStoreId', 'referralCode']))
+        || (migrationOwner(storeId) && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['migrationStatus', 'migrationError', 'migrationFailedAt', 'migratedAt', 'updatedAt']));
       allow delete: if isSuperAdmin();
 
-      // -------------------------
-      // 7A. STORE MEMBERS (RBAC)
-      // -------------------------
+      // 8A. MEMBERS
       match /members/{memberId} {
         function canCreateOwnerMembership() {
           let sp = storeDocPath(storeId);
-          return request.auth.uid == memberId
-            && request.resource.data.role == 'owner'
-            && request.resource.data.joinedAt == request.time
-            && existsAfter(sp)
-            && getAfter(sp).data.ownerUid == request.auth.uid;
+          return request.auth.uid == memberId && request.resource.data.role == 'owner' && request.resource.data.joinedAt == request.time
+            && existsAfter(sp) && getAfter(sp).data.ownerUid == request.auth.uid;
         }
-
         function canCreateInvitedMembership() {
-          return request.auth.uid == memberId
-            && request.resource.data.role in ['manager', 'worker', 'accountant']
-            && acceptedInvitationMatches(
-              storeId,
-              memberId,
-              request.resource.data.get('invitationId', ''),
-              request.resource.data.role,
-              request.resource.data.email
-            )
-            && emailMatches(request.resource.data.email)
-            && request.resource.data.joinedAt == request.time;
+          return request.auth.uid == memberId && request.resource.data.role in ['manager', 'worker', 'accountant']
+            && acceptedInvitationMatches(storeId, memberId, request.resource.data.get('invitationId', ''), request.resource.data.role, request.resource.data.email)
+            && emailMatches(request.resource.data.email) && request.resource.data.joinedAt == request.time;
         }
-
-        allow get: if isSuperAdmin()
-          || (signedIn() && (request.auth.uid == memberId || isOwnerOrManager(storeId) || hasRole(storeId, ['accountant'])));
+        allow get: if isSuperAdmin() || (signedIn() && (request.auth.uid == memberId || isOwnerOrManager(storeId) || hasRole(storeId, ['accountant'])));
         allow list: if isSuperAdmin() || isOwnerOrManager(storeId) || hasRole(storeId, ['accountant']);
-
-        allow create: if isSuperAdmin() || (signedIn()
-          && request.resource.data.uid == memberId
-          && request.resource.data.status == 'active'
+        allow create: if isSuperAdmin() || (signedIn() && request.resource.data.uid == memberId && request.resource.data.status == 'active'
           && emailMatches(request.resource.data.get('email', ''))
-          && request.resource.data.keys().hasOnly([
-            'uid', 'email', 'name', 'displayName', 'role', 'status', 'joinedAt', 'invitationId', 'invitedBy', 'permissions'
-          ])
+          && request.resource.data.keys().hasOnly(['uid', 'email', 'name', 'displayName', 'role', 'status', 'joinedAt', 'invitationId', 'invitedBy', 'permissions'])
           && (canCreateOwnerMembership() || canCreateInvitedMembership()));
-
-        allow update: if isSuperAdmin() || (signedIn()
-          && hasStoreEntitlement(storeId)
-          && isStoreOwner(storeId)
-          && memberId != request.auth.uid
-          && resource.data.role != 'owner'
+        allow update: if isSuperAdmin() || (signedIn() && hasStoreEntitlement(storeId) && isStoreOwner(storeId)
+          && memberId != request.auth.uid && resource.data.role != 'owner'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'permissions', 'status', 'name', 'updatedAt'])
           && request.resource.data.role in ['manager', 'worker', 'accountant']);
-
-        allow delete: if isSuperAdmin() || (signedIn()
-          && hasStoreEntitlement(storeId)
-          && isStoreOwner(storeId)
-          && memberId != request.auth.uid
-          && resource.data.role != 'owner');
+        allow delete: if isSuperAdmin() || (signedIn() && hasStoreEntitlement(storeId) && isStoreOwner(storeId) && memberId != request.auth.uid && resource.data.role != 'owner');
       }
 
-      // -------------------------
-      // 7B. STORE BUSINESS DATA
-      // (Current + Phase 1 Multi-Shop, Khatabook/Udhaari, Store-Type Sections, Returns, Expenses)
-      // -------------------------
+      // 8B. STORE BUSINESS DATA
       match /{collectionName}/{documentId} {
         function isAllowedCollection() {
-          return collectionName in [
-            // Store-owned data only; new tenant collections must be added here and assigned role checks below.
-            'settings', 'inventory', 'bills', 'billEvents', 'customers', 'suppliers',
-            'purchases', 'transactions', 'supplier_transactions', 'payments',
-            // Phase 1 & Future ERP Upgrades (Khatabook/Udhaari, Sections, Returns, Expenses, Multi-Shop)
-            'khata', 'khata_entries', 'udhaari', 'ledger', 'reminders', 'payment_reminders',
-            'categories', 'sections', 'brands', 'units', 'batches', 'stock_adjustments',
-            'returns', 'sales_returns', 'purchase_returns', 'quotations', 'estimates',
-            'expenses', 'cashbook', 'daybook', 'branches', 'stock_transfers', 'shifts', 'attendance',
-            'payroll', 'deliveries', 'online_orders', 'crm_reminders'
-          ];
+          return collectionName in ['settings', 'inventory', 'bills', 'billEvents', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions', 'payments', 'khata', 'khata_entries', 'udhaari', 'ledger', 'reminders', 'payment_reminders', 'categories', 'sections', 'brands', 'units', 'batches', 'stock_adjustments', 'returns', 'sales_returns', 'purchase_returns', 'quotations', 'estimates', 'expenses', 'cashbook', 'daybook', 'branches', 'stock_transfers', 'shifts', 'attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders'];
         }
-
         function isKhataCollection() {
-          return collectionName in [
-            'customers', 'transactions', 'supplier_transactions',
-            'khata', 'khata_entries', 'udhaari', 'ledger', 'reminders', 'payment_reminders',
-            'expenses', 'cashbook', 'daybook'
-          ];
+          return collectionName in ['customers', 'transactions', 'supplier_transactions', 'khata', 'khata_entries', 'udhaari', 'ledger', 'reminders', 'payment_reminders', 'expenses', 'cashbook', 'daybook'];
         }
-
         function isStockCollection() {
-          return collectionName in [
-            'inventory', 'categories', 'sections', 'brands', 'units', 'batches', 'stock_adjustments'
-          ];
+          return collectionName in ['inventory', 'categories', 'sections', 'brands', 'units', 'batches', 'stock_adjustments'];
         }
-
-        function isBillOrReturnCollection() {
-          return collectionName in ['bills', 'returns', 'sales_returns', 'quotations', 'estimates'];
-        }
-
         function validOnlineOrderBill() {
           let orderId = request.resource.data.get('onlineOrderId', '');
-          let orderPath = /databases/$(database)/documents/stores/$(storeId)/online_orders/$(orderId);
-          return collectionName == 'bills'
-            && request.resource.data.get('source', '') == 'online_order'
-            && orderId is string && orderId.size() > 0
-            && request.resource.data.get('createdBy', '') == request.auth.uid
-            && request.resource.data.get('status', '') == 'final'
-            && request.resource.data.get('items', []) is list
-            && request.resource.data.items.size() > 0
-            && request.resource.data.items.size() <= 30
-            && request.resource.data.get('inventoryIds', []) is list
-            && request.resource.data.get('totals', {}).get('grandTotal', -1) is number
-            && request.resource.data.totals.grandTotal >= 0
-            && hasRole(storeId, ['owner', 'manager', 'accountant'])
-            && existsAfter(orderPath)
-            && getAfter(orderPath).data.get('status', '') == 'Converted'
-            && getAfter(orderPath).data.get('convertedToBillId', '') == documentId
-            && request.resource.data.get('items', []) == getAfter(orderPath).data.get('items', [])
-            && request.resource.data.get('inventoryIds', []) == getAfter(orderPath).data.get('inventoryIds', [])
-            && request.resource.data.totals.grandTotal == getAfter(orderPath).data.total
-            && request.resource.data.buyerDetails.name == getAfter(orderPath).data.customerName
-            && request.resource.data.buyerDetails.phone == getAfter(orderPath).data.customerPhone
-            && request.resource.data.buyerDetails.address == getAfter(orderPath).data.address;
+          let op = /databases/$(database)/documents/stores/$(storeId)/online_orders/$(orderId);
+          return collectionName == 'bills' && request.resource.data.get('source', '') == 'online_order'
+            && orderId is string && orderId.size() > 0 && request.resource.data.get('createdBy', '') == request.auth.uid
+            && request.resource.data.get('status', '') == 'final' && request.resource.data.get('items', []) is list
+            && request.resource.data.items.size() > 0 && request.resource.data.items.size() <= 30
+            && request.resource.data.get('inventoryIds', []) is list && request.resource.data.get('totals', {}).get('grandTotal', -1) is number
+            && request.resource.data.totals.grandTotal >= 0 && hasRole(storeId, ['owner', 'manager', 'accountant'])
+            && existsAfter(op) && getAfter(op).data.get('status', '') == 'Converted' && getAfter(op).data.get('convertedToBillId', '') == documentId
+            && request.resource.data.get('items', []) == getAfter(op).data.get('items', [])
+            && request.resource.data.get('inventoryIds', []) == getAfter(op).data.get('inventoryIds', [])
+            && request.resource.data.totals.grandTotal == getAfter(op).data.total
+            && request.resource.data.buyerDetails.name == getAfter(op).data.customerName
+            && request.resource.data.buyerDetails.phone == getAfter(op).data.customerPhone
+            && request.resource.data.buyerDetails.address == getAfter(op).data.address;
         }
-
         function validOrderStockDeduction() {
           let orderId = request.resource.data.get('phase3OrderId', '');
           let billId = request.resource.data.get('phase3BillId', '');
-          let orderPath = /databases/$(database)/documents/stores/$(storeId)/online_orders/$(orderId);
-          let billPath = /databases/$(database)/documents/stores/$(storeId)/bills/$(billId);
-          return collectionName == 'inventory'
-            && hasRole(storeId, ['owner', 'manager', 'accountant'])
+          let op = /databases/$(database)/documents/stores/$(storeId)/online_orders/$(orderId);
+          let bp = /databases/$(database)/documents/stores/$(storeId)/bills/$(billId);
+          return collectionName == 'inventory' && hasRole(storeId, ['owner', 'manager', 'accountant'])
             && orderId is string && billId is string
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'updatedAt', 'phase3OrderId', 'phase3BillId'])
-            && request.resource.data.get('qty', -1) is number
-            && request.resource.data.qty >= 0
-            && request.resource.data.qty < resource.data.get('qty', 0)
-            && existsAfter(orderPath)
-            && getAfter(orderPath).data.get('convertedToBillId', '') == billId
-            && existsAfter(billPath)
-            && getAfter(billPath).data.get('source', '') == 'online_order'
-            && getAfter(billPath).data.get('onlineOrderId', '') == orderId
-            && getAfter(billPath).data.get('inventoryIds', []).hasAny([documentId]);
+            && request.resource.data.get('qty', -1) is number && request.resource.data.qty >= 0 && request.resource.data.qty < resource.data.get('qty', 0)
+            && existsAfter(op) && getAfter(op).data.get('convertedToBillId', '') == billId
+            && existsAfter(bp) && getAfter(bp).data.get('source', '') == 'online_order' && getAfter(bp).data.get('onlineOrderId', '') == orderId
+            && getAfter(bp).data.get('inventoryIds', []).hasAny([documentId]);
         }
-
         function validPublicOnlineOrder() {
-          let catalog = /databases/$(database)/documents/public_catalogs/$(storeId);
-          return collectionName == 'online_orders'
-            && exists(catalog)
-            && get(catalog).data.get('enabled', false) == true
-            && request.resource.data.keys().hasOnly([
-              'customerName', 'customerPhone', 'address', 'paymentPreference',
-              'items', 'subtotal', 'deliveryFee', 'total', 'status', 'createdAt'
-            ])
+          let cat = /databases/$(database)/documents/public_catalogs/$(storeId);
+          return collectionName == 'online_orders' && exists(cat) && get(cat).data.get('enabled', false) == true
+            && request.resource.data.keys().hasOnly(['customerName', 'customerPhone', 'address', 'paymentPreference', 'items', 'subtotal', 'deliveryFee', 'total', 'status', 'createdAt'])
             && request.resource.data.keys().hasAll(['customerName', 'customerPhone', 'address', 'items', 'total', 'status'])
-            && request.resource.data.customerName is string
-            && request.resource.data.customerName.size() > 0
-            && request.resource.data.customerName.size() <= 100
-            && request.resource.data.customerPhone is string
-            && request.resource.data.customerPhone.matches('^[0-9]{10,15}$')
-            && request.resource.data.address is string
-            && request.resource.data.address.size() > 0
-            && request.resource.data.address.size() <= 500
+            && request.resource.data.customerName is string && request.resource.data.customerName.size() > 0 && request.resource.data.customerName.size() <= 100
+            && request.resource.data.customerPhone is string && request.resource.data.customerPhone.matches('^[0-9]{10,15}$')
+            && request.resource.data.address is string && request.resource.data.address.size() > 0 && request.resource.data.address.size() <= 500
             && request.resource.data.paymentPreference in ['Cash on Delivery', 'Pay via UPI']
-            && request.resource.data.items is list
-            && request.resource.data.items.size() > 0
-            && request.resource.data.items.size() <= 30
-            && request.resource.data.total is number
-            && request.resource.data.total > 0
-            && request.resource.data.total <= 1000000
+            && request.resource.data.items is list && request.resource.data.items.size() > 0 && request.resource.data.items.size() <= 30
+            && request.resource.data.total is number && request.resource.data.total > 0 && request.resource.data.total <= 1000000
             && request.resource.data.status == 'New';
         }
-
         function roleCanRead() {
           return isAllowedCollection() && (
             isStoreOwner(storeId)
@@ -560,106 +287,62 @@ service cloud.firestore {
               && (!(collectionName in ['branches', 'stock_transfers', 'shifts', 'attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders']) || hasRole(storeId, ['owner', 'manager', 'accountant'])))
           );
         }
-
         function billDiscountWithinLimit() {
-          let member = get(memberPath(storeId, request.auth.uid)).data;
-          let maxDiscount = member.get('permissions', {}).get('maxDiscountPercent', member.role == 'manager' ? 10 : 5);
-          let totals = request.resource.data.get('totals', {});
-          let gross = totals.get('gross', 0);
-          let discounts = totals.get('discount', 0) + totals.get('extraDiscount', 0);
-          return isStoreOwner(storeId)
-            || (hasRole(storeId, ['manager', 'worker'])
-              && maxDiscount is number
-              && maxDiscount >= 0
-              && maxDiscount <= 100
-              && gross is number
-              && gross >= 0
-              && discounts is number
-              && discounts >= 0
-              && (gross == 0 ? discounts == 0 : discounts <= gross * maxDiscount / 100));
+          let m = get(memberPath(storeId, request.auth.uid)).data;
+          let maxD = m.get('permissions', {}).get('maxDiscountPercent', m.role == 'manager' ? 10 : 5);
+          let t = request.resource.data.get('totals', {});
+          let gross = t.get('gross', 0);
+          let disc = t.get('discount', 0) + t.get('extraDiscount', 0);
+          return isStoreOwner(storeId) || (hasRole(storeId, ['manager', 'worker']) && maxD is number && maxD >= 0 && maxD <= 100
+            && gross is number && gross >= 0 && disc is number && disc >= 0 && (gross == 0 ? disc == 0 : disc <= gross * maxD / 100));
         }
-
         function roleCanCreate() {
-          // NOTE: 'payments' is strictly excluded from client create/update/delete
           return collectionName != 'payments' && isAllowedCollection() && (
-            validPublicOnlineOrder()
-            || validOnlineOrderBill()
-            || isStoreOwner(storeId)
+            validPublicOnlineOrder() || validOnlineOrderBill() || isStoreOwner(storeId)
             || (collectionName == 'expenses' && request.resource.data.get('type', '') == 'Staff Salary' && hasRole(storeId, ['owner', 'manager', 'accountant']))
             || (collectionName == 'cashbook' && request.resource.data.get('type', '') == 'staff_salary' && hasRole(storeId, ['owner', 'manager', 'accountant']))
             || (collectionName in ['attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders'] && hasRole(storeId, ['owner', 'manager', 'accountant']))
-            || (collectionName == 'bills' && billDiscountWithinLimit()
-              && hasPermission(storeId, 'canCreateBill', true)
-              && hasRole(storeId, ['manager', 'worker'])
-              && request.resource.data.createdBy == request.auth.uid
-              && request.resource.data.status in ['draft', 'final'])
-            || (collectionName in ['returns', 'sales_returns', 'quotations', 'estimates']
-              && hasPermission(storeId, 'canCreateBill', true)
-              && hasRole(storeId, ['manager', 'worker']))
+            || (collectionName == 'bills' && billDiscountWithinLimit() && hasPermission(storeId, 'canCreateBill', true) && hasRole(storeId, ['manager', 'worker']) && request.resource.data.createdBy == request.auth.uid && request.resource.data.status in ['draft', 'final'])
+            || (collectionName in ['returns', 'sales_returns', 'quotations', 'estimates'] && hasPermission(storeId, 'canCreateBill', true) && hasRole(storeId, ['manager', 'worker']))
             || (collectionName == 'billEvents' && hasRole(storeId, ['manager', 'worker']))
             || (isKhataCollection() && hasPermission(storeId, 'canManageKhata', false))
             || (isStockCollection() && hasPermission(storeId, 'canAddOrImportStock', false))
             || (collectionName == 'suppliers' && (hasPermission(storeId, 'canManageKhata', false) || hasPermission(storeId, 'canAddOrImportStock', false)))
-            || (collectionName in ['purchases', 'purchase_returns']
-              && hasPermission(storeId, 'canAddOrImportStock', false)
-              && request.resource.data.get('createdBy', '') == request.auth.uid
-              && request.resource.data.get('createdByUid', '') == request.auth.uid
-              && request.resource.data.get('createdByName', '') is string)
-            || (collectionName in ['settings', 'branches', 'stock_transfers', 'shifts', 'attendance'] && isOwnerOrManager(storeId))
-            || (collectionName in ['attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders'] && hasRole(storeId, ['owner', 'manager', 'accountant']))
+            || (collectionName in ['purchases', 'purchase_returns'] && hasPermission(storeId, 'canAddOrImportStock', false) && request.resource.data.get('createdBy', '') == request.auth.uid && request.resource.data.get('createdByUid', '') == request.auth.uid && request.resource.data.get('createdByName', '') is string)
+            || (collectionName in ['settings', 'branches', 'stock_transfers', 'shifts'] && isOwnerOrManager(storeId))
           );
         }
-
         function workerCanUpdateOwnBill() {
-          return hasPermission(storeId, 'canEditOrDeleteBill', false)
-            && hasRole(storeId, ['worker'])
-            && resource.data.createdBy == request.auth.uid
-            && request.resource.data.createdBy == request.auth.uid
-            && resource.data.status in ['draft', 'final']
-            && request.resource.data.status in ['draft', 'final'];
+          return hasPermission(storeId, 'canEditOrDeleteBill', false) && hasRole(storeId, ['worker'])
+            && resource.data.createdBy == request.auth.uid && request.resource.data.createdBy == request.auth.uid
+            && resource.data.status in ['draft', 'final'] && request.resource.data.status in ['draft', 'final'];
         }
-
         function workerCanUpdateOwnBillTransaction() {
-          return hasRole(storeId, ['worker'])
-            && resource.data.billId is string
-            && exists(/databases/$(database)/documents/stores/$(storeId)/bills/$(resource.data.billId))
-            && get(/databases/$(database)/documents/stores/$(storeId)/bills/$(resource.data.billId)).data.createdBy == request.auth.uid
-            && request.resource.data.billId == resource.data.billId
+          let bp = /databases/$(database)/documents/stores/$(storeId)/bills/$(resource.data.billId);
+          return hasRole(storeId, ['worker']) && resource.data.billId is string && exists(bp)
+            && get(bp).data.createdBy == request.auth.uid && request.resource.data.billId == resource.data.billId
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['amount', 'customerId', 'customerName']);
         }
-
         function roleCanUpdate() {
           return collectionName != 'payments' && isAllowedCollection() && (
             isStoreOwner(storeId)
-            || (collectionName == 'bills' && billDiscountWithinLimit() && (
-              (hasRole(storeId, ['manager']) && hasPermission(storeId, 'canEditOrDeleteBill', true))
-              || workerCanUpdateOwnBill()
-            ))
-            || (collectionName in ['returns', 'sales_returns', 'quotations', 'estimates']
-              && hasRole(storeId, ['manager']) && hasPermission(storeId, 'canEditOrDeleteBill', true))
+            || (collectionName == 'bills' && billDiscountWithinLimit() && ((hasRole(storeId, ['manager']) && hasPermission(storeId, 'canEditOrDeleteBill', true)) || workerCanUpdateOwnBill()))
+            || (collectionName in ['returns', 'sales_returns', 'quotations', 'estimates'] && hasRole(storeId, ['manager']) && hasPermission(storeId, 'canEditOrDeleteBill', true))
             || validOrderStockDeduction()
             || (collectionName == 'inventory' && (
               (hasPermission(storeId, 'canDeleteOrAdjustStock', false) && hasRole(storeId, ['manager', 'worker']))
-              || (hasPermission(storeId, 'canAddOrImportStock', false)
-                && hasRole(storeId, ['manager', 'worker'])
-                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'rate', 'sellingPrice', 'mrp', 'gstPercent', 'expiryDate', 'updatedAt'])
-                && request.resource.data.qty >= resource.data.qty)
-              || (hasRole(storeId, ['worker'])
-                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty'])
-                && request.resource.data.qty >= 0
-                && request.resource.data.qty < resource.data.qty)
+              || (hasPermission(storeId, 'canAddOrImportStock', false) && hasRole(storeId, ['manager', 'worker']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty', 'rate', 'sellingPrice', 'mrp', 'gstPercent', 'expiryDate', 'updatedAt']) && request.resource.data.qty >= resource.data.qty)
+              || (hasRole(storeId, ['worker']) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty']) && request.resource.data.qty >= 0 && request.resource.data.qty < resource.data.qty)
             ))
-            || (collectionName in ['categories', 'sections', 'brands', 'units', 'batches', 'stock_adjustments']
-              && hasPermission(storeId, 'canAddOrImportStock', false))
+            || (collectionName in ['categories', 'sections', 'brands', 'units', 'batches', 'stock_adjustments'] && hasPermission(storeId, 'canAddOrImportStock', false))
             || (collectionName == 'transactions' && (hasPermission(storeId, 'canManageKhata', false) || workerCanUpdateOwnBillTransaction()))
             || (isKhataCollection() && collectionName != 'transactions' && hasPermission(storeId, 'canManageKhata', false))
             || (collectionName == 'suppliers' && hasPermission(storeId, 'canManageKhata', false))
             || (collectionName in ['purchases', 'purchase_returns'] && hasPermission(storeId, 'canAddOrImportStock', false))
-            || (collectionName in ['settings', 'branches', 'stock_transfers', 'shifts', 'attendance'] && isOwnerOrManager(storeId))
+            || (collectionName in ['settings', 'branches', 'stock_transfers', 'shifts'] && isOwnerOrManager(storeId))
             || (collectionName in ['attendance', 'payroll', 'deliveries', 'online_orders', 'crm_reminders'] && hasRole(storeId, ['owner', 'manager', 'accountant']))
           );
         }
-
         function roleCanDelete() {
           return collectionName != 'payments' && isAllowedCollection() && (
             isStoreOwner(storeId)
@@ -672,39 +355,21 @@ service cloud.firestore {
         }
 
         allow read: if hasStoreEntitlement(storeId) && roleCanRead();
-
         allow create: if validPublicOnlineOrder()
-          || (migrationOwner(storeId)
-            && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions'])
+          || (migrationOwner(storeId) && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions'])
           || (hasStoreEntitlement(storeId) && roleCanCreate());
-
-        allow update: if (migrationOwner(storeId)
-            && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions'])
+        allow update: if (migrationOwner(storeId) && collectionName in ['settings', 'inventory', 'bills', 'customers', 'suppliers', 'purchases', 'transactions', 'supplier_transactions'])
           || (hasStoreEntitlement(storeId) && roleCanUpdate()
             && (collectionName != 'inventory' || request.resource.data.get('qty', 0) >= 0)
-            && (collectionName != 'bills' || (
-              request.resource.data.get('revision', 0) == resource.data.get('revision', 0) + 1
-              && request.resource.data.get('createdBy', request.auth.uid) == resource.data.get('createdBy', request.auth.uid)
-              && (resource.data.get('status', 'final') == 'draft' || request.resource.data.status == 'final')
-            )));
-
+            && (collectionName != 'bills' || (request.resource.data.get('revision', 0) == resource.data.get('revision', 0) + 1 && request.resource.data.get('createdBy', request.auth.uid) == resource.data.get('createdBy', request.auth.uid) && (resource.data.get('status', 'final') == 'draft' || request.resource.data.status == 'final'))));
         allow delete: if hasStoreEntitlement(storeId) && roleCanDelete();
 
-        // Immutable audit events subcollection (e.g., bills/{billId}/events/{eventId})
         match /events/{eventId} {
           allow read: if isAllowedCollection() && hasStoreEntitlement(storeId) && (
-            isStoreOwner(storeId)
-            || (isStoreMember(storeId)
-              && (hasRole(storeId, ['manager', 'accountant'])
-                || (collectionName == 'bills'
-                  && hasRole(storeId, ['worker'])
-                  && get(/databases/$(database)/documents/stores/$(storeId)/bills/$(documentId)).data.get('createdBy', '') == request.auth.uid)))
+            isStoreOwner(storeId) || (isStoreMember(storeId) && (hasRole(storeId, ['manager', 'accountant']) || (collectionName == 'bills' && hasRole(storeId, ['worker']) && get(/databases/$(database)/documents/stores/$(storeId)/bills/$(documentId)).data.get('createdBy', '') == request.auth.uid)))
           );
-          allow create: if collectionName == 'bills'
-            && hasStoreEntitlement(storeId)
-            && hasRole(storeId, ['owner', 'manager', 'worker'])
-            && request.resource.data.actorUid == request.auth.uid
-            && request.resource.data.changedAt == request.time
+          allow create: if collectionName == 'bills' && hasStoreEntitlement(storeId) && hasRole(storeId, ['owner', 'manager', 'worker'])
+            && request.resource.data.actorUid == request.auth.uid && request.resource.data.changedAt == request.time
             && getAfter(/databases/$(database)/documents/stores/$(storeId)/bills/$(documentId)).data.updatedAt == request.time
             && getAfter(/databases/$(database)/documents/stores/$(storeId)/bills/$(documentId)).data.lastEditedBy == request.auth.uid;
           allow update, delete: if false;
@@ -712,118 +377,51 @@ service cloud.firestore {
       }
     }
 
-    // =========================
-    // 8. ADMIN & SUBSCRIPTIONS
-    // =========================
-    match /admin/{document=**} {
-      allow read, write: if isSuperAdmin() || (signedIn() && request.auth.token.admin == true);
-    }
+    // 9. ADMIN & SUBSCRIPTIONS
+    match /admin/{document=**} { allow read, write: if isSuperAdmin(); }
+    match /users/{userId}/{nestedDocument=**} { allow read, write: if isSuperAdmin(); }
+    match /stores/{storeId}/{nestedDocument=**} { allow read, write: if isSuperAdmin(); }
+    match /subscriptions/{document=**} { allow read, write: if isSuperAdmin(); }
 
-    match /users/{userId}/{nestedDocument=**} {
-      allow read, write: if isSuperAdmin();
-    }
-
-    match /stores/{storeId}/{nestedDocument=**} {
-      allow read, write: if isSuperAdmin();
-    }
-
-    match /subscriptions/{document=**} {
-      allow read, write: if isSuperAdmin();
-    }
-
-    // =========================
-    // 9. STAFF INVITATIONS
-    // =========================
+    // 10. STAFF INVITATIONS
     match /storeInvitations/{invitationId} {
-      allow get: if signedIn()
-        && emailMatches(resource.data.get('email', ''))
-        && (resource.data.status == 'pending'
-          || (resource.data.status == 'accepted' && resource.data.acceptedUid == request.auth.uid));
+      allow get: if signedIn() && emailMatches(resource.data.get('email', '')) && (resource.data.status == 'pending' || (resource.data.status == 'accepted' && resource.data.acceptedUid == request.auth.uid));
       allow list: if signedIn() && resource.data.createdBy == request.auth.uid;
       allow delete: if false;
-
-      allow create: if signedIn()
-        && invitationId.matches('^[a-f0-9]{64}$')
-        && request.resource.data.keys().hasOnly([
-          'storeId', 'email', 'role', 'permissions', 'status', 'createdBy', 'createdAt', 'expiresAt'
-        ])
-        && request.resource.data.storeId is string
-        && request.resource.data.storeId.size() > 0
-        && hasStoreEntitlement(request.resource.data.storeId)
-        && isStoreOwner(request.resource.data.storeId)
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.email is string
-        && request.resource.data.email.size() > 0
-        && request.resource.data.email.size() <= 254
-        && request.resource.data.role in ['manager', 'worker', 'accountant']
-        && request.resource.data.status == 'pending'
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.expiresAt is timestamp
-        && request.resource.data.expiresAt > request.time
-        && request.resource.data.expiresAt <= request.time + duration.value(14, 'd');
-
-      allow update: if (signedIn()
-          && emailMatches(resource.data.get('email', ''))
-          && resource.data.status == 'pending'
-          && resource.data.expiresAt > request.time
-          && request.resource.data.status == 'accepted'
-          && request.resource.data.acceptedUid == request.auth.uid
-          && request.resource.data.acceptedAt == request.time
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedUid', 'acceptedAt']))
-        || (isStoreOwner(resource.data.storeId)
-          && resource.data.status == 'pending'
-          && request.resource.data.status == 'revoked'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+      allow create: if signedIn() && invitationId.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['storeId', 'email', 'role', 'permissions', 'status', 'createdBy', 'createdAt', 'expiresAt'])
+        && request.resource.data.storeId is string && request.resource.data.storeId.size() > 0
+        && hasStoreEntitlement(request.resource.data.storeId) && isStoreOwner(request.resource.data.storeId)
+        && request.resource.data.createdBy == request.auth.uid && request.resource.data.email is string
+        && request.resource.data.email.size() > 0 && request.resource.data.email.size() <= 254
+        && request.resource.data.role in ['manager', 'worker', 'accountant'] && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time && request.resource.data.expiresAt <= request.time + duration.value(14, 'd');
+      allow update: if (signedIn() && emailMatches(resource.data.get('email', '')) && resource.data.status == 'pending' && resource.data.expiresAt > request.time && request.resource.data.status == 'accepted' && request.resource.data.acceptedUid == request.auth.uid && request.resource.data.acceptedAt == request.time && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'acceptedUid', 'acceptedAt']))
+        || (isStoreOwner(resource.data.storeId) && resource.data.status == 'pending' && request.resource.data.status == 'revoked' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
     }
 
-    // =========================
-    // 10. B2B SHARED BILLS
-    // =========================
+    // 11. B2B SHARED BILLS
     match /sharedBills/{shareCode} {
       allow get: if signedIn() && shareCode.matches('^B2B-[A-HJ-NP-Z2-9]{6}$')
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && (isStoreOwner(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('storeId', ''))
-          || isStoreMember(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('storeId', '')))
+        && (isStoreOwner(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('storeId', '')) || isStoreMember(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('storeId', '')))
         && hasStoreEntitlement(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('storeId', ''));
       allow list: if false;
-
-      allow create: if signedIn()
-        && shareCode.matches('^B2B-[A-HJ-NP-Z2-9]{6}$')
-        && request.resource.data.keys().hasOnly([
-          'shareCode', 'sellerStoreId', 'createdBy', 'invoiceNumber', 'invoiceDate',
-          'placeOfSupply', 'taxMode', 'buyer', 'seller', 'totals', 'items', 'createdAt'
-        ])
-        && request.resource.data.shareCode == shareCode
-        && request.resource.data.sellerStoreId is string
+      allow create: if signedIn() && shareCode.matches('^B2B-[A-HJ-NP-Z2-9]{6}$')
+        && request.resource.data.keys().hasOnly(['shareCode', 'sellerStoreId', 'createdBy', 'invoiceNumber', 'invoiceDate', 'placeOfSupply', 'taxMode', 'buyer', 'seller', 'totals', 'items', 'createdAt'])
+        && request.resource.data.shareCode == shareCode && request.resource.data.sellerStoreId is string
         && (isStoreOwner(request.resource.data.sellerStoreId) || isStoreMember(request.resource.data.sellerStoreId))
-        && hasStoreEntitlement(request.resource.data.sellerStoreId)
-        && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.items is list
-        && request.resource.data.items.size() > 0
-        && request.resource.data.items.size() <= 200
+        && hasStoreEntitlement(request.resource.data.sellerStoreId) && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.items is list && request.resource.data.items.size() > 0 && request.resource.data.items.size() <= 200
         && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
     }
 
-    // =========================
-    // 11. PUBLIC APP CONFIG (App Update) & SERVER-ONLY REFERRALS
-    // =========================
-    match /appConfig/{configId} {
-      allow read: if true;
-      allow write: if isSuperAdmin();
-    }
-
-    match /referrals/{document=**} {
-      allow read, write: if false;
-    }
-
-    match /referralStats/{document=**} {
-      allow read, write: if false;
-    }
-
-    // Default deny everything else
-    match /{document=**} {
-      allow read, write: if false;
-    }
+    // 12. PUBLIC APP CONFIG, REFERRALS & DEFAULT DENY
+    match /appConfig/{configId} { allow read: if true; allow write: if isSuperAdmin(); }
+    match /referrals/{document=**} { allow read, write: if false; }
+    match /referralStats/{document=**} { allow read, write: if false; }
+    match /{document=**} { allow read, write: if false; }
   }
 }
