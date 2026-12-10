@@ -6,10 +6,10 @@ service cloud.firestore {
     function verifiedEmail() { return signedIn() && request.auth.token.email is string && request.auth.token.email_verified == true; }
     function emailMatches(t) { return signedIn() && request.auth.token.email is string && t is string && t.lower() == request.auth.token.email.lower(); }
     function isSuperAdmin() {
-      return signedIn() && (
-        request.auth.token.admin == true
-        || (request.auth.token.email is string && request.auth.token.email.lower() == 'admin@mediveu.com')
-      );
+      return (signedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'admin@mediveu.com')
+        || (signedIn() && request.auth.token.admin == true);
     }
 
     // 2. STORE OWNERSHIP & ROLES

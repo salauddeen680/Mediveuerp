@@ -190,7 +190,7 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
   const online = useOnline();
   const role = user?.role || 'worker';
   const permissions = user?.permissions || {};
-  const { plan, timeLeft, isUrgent } = useSubscriptionTimer(userData || {}, role === 'owner');
+  const { plan, timeLeft, isUrgent } = useSubscriptionTimer(userData || {}, role === 'owner', 60000);
   const ViewIcon = siteView === 'mobile' ? Monitor : Smartphone;
 
   useEffect(() => {
