@@ -1,24 +1,31 @@
-import React, { useEffect, useState } from 'react';
-import { addDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import React, { useCallback, useEffect, useState } from 'react';
+import { addDoc, getDocs, serverTimestamp } from 'firebase/firestore';
 import { storeCollection } from '../lib/storeAccess';
 import { readableFirebaseError } from '../lib/firebaseError';
 
 export function useSections(storeId) {
   const [sections, setSections] = useState([]);
   const [error, setError] = useState('');
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => setVersion((current) => current + 1), []);
   useEffect(() => {
     setSections([]);
     setError('');
     if (!storeId) return undefined;
-    return onSnapshot(storeCollection(storeId, 'sections'), (snapshot) => {
-      setSections(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })).filter((item) => item.name).sort((a, b) => a.name.localeCompare(b.name)));
-      setError('');
-    }, (failure) => setError(readableFirebaseError(failure, 'Sections could not be loaded.')));
-  }, [storeId]);
-  return { sections, error };
+    let active = true;
+    getDocs(storeCollection(storeId, 'sections'))
+      .then((snapshot) => {
+        if (!active) return;
+        setSections(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })).filter((item) => item.name).sort((a, b) => a.name.localeCompare(b.name)));
+        setError('');
+      })
+      .catch((failure) => { if (active) setError(readableFirebaseError(failure, 'Sections could not be loaded.')); });
+    return () => { active = false; };
+  }, [storeId, version]);
+  return { sections, error, reload };
 }
 
-export default function Sections({ storeId, sections, error, value, onChange, canManage, showToast }) {
+export default function Sections({ storeId, sections, error, value, onChange, canManage, showToast, onSaved }) {
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const add = async (event) => {
@@ -33,6 +40,7 @@ export default function Sections({ storeId, sections, error, value, onChange, ca
     try {
       await addDoc(storeCollection(storeId, 'sections'), { name: trimmed, createdAt: serverTimestamp() });
       setName('');
+      onSaved?.();
       showToast?.('Section added');
     } catch (failure) {
       showToast?.(readableFirebaseError(failure, 'Section could not be added.'), 'error');

@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
 import { storeCollection, storeDocument } from '../lib/storeAccess';
-import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, increment, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, increment, serverTimestamp } from 'firebase/firestore';
 import ConfirmDialog from './ConfirmDialog';
 import { Package, Plus, Search, AlertTriangle, Trash2, Edit2, ShieldAlert, ScanLine, Loader2, X, Printer } from 'lucide-react';
 import BarcodeLabels from './BarcodeLabels';
@@ -51,7 +51,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
   const [retryKey, setRetryKey] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
   const [sectionFilter, setSectionFilter] = useState('');
-  const { sections, error: sectionsError } = useSections(user?.storeId);
+  const { sections, error: sectionsError, reload: reloadSections } = useSections(user?.storeId);
   const [scanBusy, setScanBusy] = useState(false);
   const [scanError, setScanError] = useState('');
   const [duplicateLabel, setDuplicateLabel] = useState(null);
@@ -123,13 +123,17 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
     if (!user?.uid || !user?.storeId) return undefined;
     setLoading(true);
     setLoadError('');
-    return onSnapshot(storeCollection(user.storeId, 'inventory'), (snapshot) => {
+    let active = true;
+    getDocs(storeCollection(user.storeId, 'inventory')).then((snapshot) => {
+      if (!active) return;
       setItems(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
       setLoading(false);
-    }, (error) => {
+    }).catch((error) => {
+      if (!active) return;
       setLoadError(readableFirebaseError(error, 'Inventory could not be loaded.'));
       setLoading(false);
     });
+    return () => { active = false; };
   }, [user?.uid, user?.storeId, retryKey]);
 
   // Form Submit (Add ya Edit)
@@ -173,6 +177,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       setShowModal(false);
       setEditItemId(null);
       setFormData(emptyInventoryForm());
+      setRetryKey((key) => key + 1);
       showToast?.(`${itemLabel} saved successfully.`, 'success');
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'Inventory item could not be saved.'), 'error');
@@ -326,6 +331,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
     setDeleteBusy(true);
     try {
       await deleteDoc(storeDocument(user.storeId, 'inventory', pendingDeleteId));
+      setRetryKey((key) => key + 1);
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'Inventory item could not be deleted.'), 'error');
     } finally {
@@ -385,6 +391,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
           <FastProductSearch inventory={items} retailMode={retailMode} canEdit={canDeleteOrAdjust} canQuickStock={canEdit} onEdit={handleEdit} onQuickStock={async (item, amount) => {
             try {
               await updateDoc(storeDocument(user.storeId, 'inventory', item.id), { qty: increment(amount), updatedAt: serverTimestamp() });
+              setRetryKey((key) => key + 1);
               showToast?.(`${amount} added to ${item.name}.`);
             } catch (error) {
               showToast?.(readableFirebaseError(error, 'Stock could not be updated.'), 'error');
@@ -403,7 +410,7 @@ export default function Inventory({ user, storeType = 'pharmacy', canEdit = true
       </div>
 
       {showInventoryUpgrades && <Suspense fallback={<div className="mx-auto mb-4 max-w-7xl rounded-xl border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400">Loading catalog tools…</div>}><InventoryUpgrades storeId={user.storeId} storeType={storeType} canEdit={canEdit} showToast={showToast} onAdded={() => setRetryKey((key) => key + 1)} /></Suspense>}
-      <div className="mx-auto mb-4 max-w-7xl"><Sections storeId={user.storeId} sections={sections} error={sectionsError} value={sectionFilter} onChange={setSectionFilter} canManage={user.role === 'owner'} showToast={showToast} /></div>
+      <div className="mx-auto mb-4 max-w-7xl"><Sections storeId={user.storeId} sections={sections} error={sectionsError} value={sectionFilter} onChange={setSectionFilter} canManage={user.role === 'owner'} showToast={showToast} onSaved={reloadSections} /></div>
       {scanError && <p role="alert" className="mx-auto mb-4 max-w-7xl rounded-lg border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">{scanError}</p>}
       {duplicateLabel && <section role="status" className="mx-auto mb-4 flex max-w-7xl flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4"><div><p className="font-bold text-amber-100">Barcode already in inventory: {duplicateLabel.item.name}</p><p className="mt-1 text-xs text-amber-100/70">Choose whether to update the existing record or add the scanned product as a new batch.</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => applyScannedLabel(duplicateLabel.label, duplicateLabel.item)} className="rounded-lg bg-amber-300 px-3 py-2 text-sm font-bold text-slate-950">Update Existing Stock</button><button type="button" onClick={() => applyScannedLabel(duplicateLabel.label)} className="rounded-lg border border-amber-200/30 px-3 py-2 text-sm font-bold text-amber-100">Add New Batch</button><button type="button" onClick={() => setDuplicateLabel(null)} className="rounded-lg px-3 py-2 text-sm text-slate-300">Dismiss</button></div></section>}
       {/* INVENTORY TABLE */}

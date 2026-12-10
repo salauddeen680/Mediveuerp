@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
-import { collection, onSnapshot, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
 import { Truck, Plus, FileText, Search, ShoppingCart } from 'lucide-react';
 import { readableFirebaseError } from '../lib/firebaseError';
 import { lockBodyScroll } from './ui';
@@ -28,16 +28,17 @@ export default function Suppliers({ user, onNavigate, canEdit = true, showToast 
     if (!user?.uid || !user?.storeId) return undefined;
     setLoading(true);
     setLoadError('');
-    const unsubscribe = onSnapshot(storeCollection(user.storeId, 'suppliers'), (snapshot) => {
-      const suppData = [];
-      snapshot.forEach(doc => suppData.push({ id: doc.id, ...doc.data() }));
-      setSuppliers(suppData);
+    let active = true;
+    getDocs(storeCollection(user.storeId, 'suppliers')).then((snapshot) => {
+      if (!active) return;
+      setSuppliers(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
       setLoading(false);
-    }, (error) => {
+    }).catch((error) => {
+      if (!active) return;
       setLoadError(readableFirebaseError(error, 'Supplier records could not be loaded.'));
       setLoading(false);
     });
-    return () => unsubscribe();
+    return () => { active = false; };
   }, [user?.uid, user?.storeId, retryKey]);
 
   // Naya Supplier save karna
@@ -51,6 +52,7 @@ export default function Suppliers({ user, onNavigate, canEdit = true, showToast 
       });
       setShowAddModal(false);
       setNewSupplier({ name: '', phone: '', gstin: '', address: '' });
+      setRetryKey((key) => key + 1);
       showToast?.('Supplier added');
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'Supplier could not be added.'), 'error');

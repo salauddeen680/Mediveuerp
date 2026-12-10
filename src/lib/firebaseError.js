@@ -15,7 +15,7 @@ export function readableFirebaseError(error, fallback = 'The action could not be
   const genericPermission = /missing or insufficient permissions|error \((?:firestore\/|functions\/)?permission-denied\)/i.test(message);
   const genericFirebaseFailure = /^error \((?:firestore\/|functions\/|auth\/)[^)]+\)\.?$/i.test(message);
   if (/INTERNAL ASSERTION FAILED|unexpected state|indexeddb.*(?:corrupt|invalid)|object store.*not found/i.test(message)) {
-    return 'Firestore could not read its local cache safely. Refresh the app to recover; saved store data remains unchanged.';
+    return 'The live data connection was interrupted. Retry to reload; your saved records were not changed.';
   }
 
   if (genericPermission) return FRIENDLY_MESSAGES['permission-denied'];

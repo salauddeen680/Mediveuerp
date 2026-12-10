@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { collection, doc, increment, onSnapshot, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDocs, increment, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { Save, Printer, FileDown, Share2, LayoutTemplate, FilePlus2, Lock, PencilLine, Keyboard, Mic, FileText, Maximize2, ZoomIn, ZoomOut, X, ScanLine } from 'lucide-react';
 import { db } from '../../firebase';
 import { storeCollection, storeDocument } from '../../lib/storeAccess';
@@ -165,9 +165,14 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
       setBillEvents([]);
       return undefined;
     }
-    return onSnapshot(collection(storeDocument(user.storeId, 'bills', savedId), 'events'), (snapshot) => {
-      setBillEvents(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })).sort((a, b) => (b.changedAt?.toMillis?.() || 0) - (a.changedAt?.toMillis?.() || 0)));
-    }, (error) => console.error('Invoice history could not be loaded:', error));
+    let active = true;
+    getDocs(collection(storeDocument(user.storeId, 'bills', savedId), 'events'))
+      .then((snapshot) => {
+        if (!active) return;
+        setBillEvents(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })).sort((a, b) => (b.changedAt?.toMillis?.() || 0) - (a.changedAt?.toMillis?.() || 0)));
+      })
+      .catch((error) => console.error('Invoice history could not be loaded:', error));
+    return () => { active = false; };
   }, [savedId, user?.storeId]);
 
   useEffect(() => {

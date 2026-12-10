@@ -55,7 +55,7 @@ function createDb() {
   try {
     firestore = initializeFirestore(app, {
       localCache: memoryLocalCache(),
-      experimentalAutoDetectLongPolling: true,
+      experimentalForceLongPolling: true,
     });
   } catch (error) {
     console.warn('Firestore was already initialized; reusing the existing instance:', error?.message);

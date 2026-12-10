@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db } from '../firebase';
 import { storeCollection, storeDocument } from '../lib/storeAccess';
-import { collection, onSnapshot, doc, serverTimestamp, query, where, runTransaction } from 'firebase/firestore';
+import { collection, getDocs, doc, serverTimestamp, query, where, runTransaction } from 'firebase/firestore';
 import { readableFirebaseError } from '../lib/firebaseError';
 import { ShoppingCart, Save, Plus, Trash2, ArrowLeft } from 'lucide-react';
 import ImportPurchaseBill from './ImportPurchaseBill';
@@ -38,13 +38,16 @@ export default function PurchaseEntry({ user, storeType = 'pharmacy', onNavigate
   // 1. Fetch Suppliers Dropdown
   useEffect(() => {
     if (!user?.uid || !user?.storeId) return undefined;
+    let active = true;
     setSupplierError('');
-    return onSnapshot(storeCollection(user.storeId, 'suppliers'), (snapshot) => {
-      const suppData = snapshot.docs.map((document) => ({ id: document.id, ...document.data() }));
-      setSuppliers(suppData);
-    }, (error) => {
-      setSupplierError(readableFirebaseError(error, 'Supplier list could not be loaded.'));
-    });
+    getDocs(storeCollection(user.storeId, 'suppliers'))
+      .then((snapshot) => {
+        if (active) setSuppliers(snapshot.docs.map((document) => ({ id: document.id, ...document.data() })));
+      })
+      .catch((error) => {
+        if (active) setSupplierError(readableFirebaseError(error, 'Supplier list could not be loaded.'));
+      });
+    return () => { active = false; };
   }, [user?.uid, user?.storeId, supplierRetry]);
 
   // 2. Auto-Calculate Totals

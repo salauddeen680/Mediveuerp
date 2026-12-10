@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { collection, doc, onSnapshot, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { Plus, Store } from 'lucide-react';
 import { db } from '../../firebase';
 import { readableFirebaseError } from '../../lib/firebaseError';
@@ -10,16 +10,26 @@ export default function StoreSwitcher({ user, activeStoreId, onSwitchStore, show
   const [loadError, setLoadError] = useState('');
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [shopsVersion, setShopsVersion] = useState(0);
   const [name, setName] = useState('');
   const [storeType, setStoreType] = useState('pharmacy');
   const dialogRef = useRef(null);
 
   useEffect(() => {
-    const onError = (error) => setLoadError(readableFirebaseError(error, 'Shops could not be loaded.'));
-    const stopPrimary = onSnapshot(doc(db, 'stores', user.uid), (snapshot) => setPrimary(snapshot.exists() ? { storeId: snapshot.id, ...snapshot.data() } : null), onError);
-    const stopBranches = onSnapshot(collection(db, 'stores', user.uid, 'branches'), (snapshot) => setBranches(snapshot.docs.map((entry) => ({ ...entry.data(), storeId: entry.id })).filter((entry) => entry.parentStoreId === user.uid && entry.status === 'Active')), onError);
-    return () => { stopPrimary(); stopBranches(); };
-  }, [user.uid]);
+    let active = true;
+    Promise.all([
+      getDoc(doc(db, 'stores', user.uid)),
+      getDocs(collection(db, 'stores', user.uid, 'branches')),
+    ]).then(([primarySnapshot, branchSnapshot]) => {
+      if (!active) return;
+      setPrimary(primarySnapshot.exists() ? { storeId: primarySnapshot.id, ...primarySnapshot.data() } : null);
+      setBranches(branchSnapshot.docs.map((entry) => ({ ...entry.data(), storeId: entry.id })).filter((entry) => entry.parentStoreId === user.uid && entry.status === 'Active'));
+      setLoadError('');
+    }).catch((error) => {
+      if (active) setLoadError(readableFirebaseError(error, 'Shops could not be loaded.'));
+    });
+    return () => { active = false; };
+  }, [user.uid, shopsVersion]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -48,6 +58,7 @@ export default function StoreSwitcher({ user, activeStoreId, onSwitchStore, show
       batch.set(doc(db, 'stores', user.uid, 'branches', branch.id), { storeId: branch.id, name: trimmed, storeType, parentStoreId: user.uid, status: 'Active', createdAt: serverTimestamp() });
       await batch.commit();
       created = true;
+      setShopsVersion((version) => version + 1);
       await setDoc(doc(db, 'stores', branch.id, 'settings', 'general'), { storeName: trimmed, storeType, businessType: storeType });
       setOpen(false);
       setName('');

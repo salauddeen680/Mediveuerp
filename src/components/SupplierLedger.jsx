@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDocs, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { ArrowLeft, IndianRupee } from 'lucide-react';
 import { db } from '../firebase';
 import { storeCollection, storeDocument } from '../lib/storeAccess';
@@ -18,11 +18,13 @@ export default function SupplierLedger({ user, supplier, onBack, showToast, canE
 
   useEffect(() => {
     if (!user?.uid || !user?.storeId || !supplier?.id) return undefined;
+    let active = true;
     setLoadError('');
     const q = query(storeCollection(user.storeId, 'supplier_transactions'), where('supplierId', '==', supplier.id));
-    return onSnapshot(q, (snapshot) => setTxns(snapshot.docs.map((document) => ({ id: document.id, ...document.data() }))), (error) => {
-      setLoadError(readableFirebaseError(error, 'Supplier transactions could not be loaded.'));
-    });
+    getDocs(q)
+      .then((snapshot) => { if (active) setTxns(snapshot.docs.map((document) => ({ id: document.id, ...document.data() }))); })
+      .catch((error) => { if (active) setLoadError(readableFirebaseError(error, 'Supplier transactions could not be loaded.')); });
+    return () => { active = false; };
   }, [user?.uid, user?.storeId, supplier?.id, retryKey]);
 
   const rows = useMemo(() => {
@@ -54,6 +56,7 @@ export default function SupplierLedger({ user, supplier, onBack, showToast, canE
       setAmount('');
       setNote('');
       setPaymentMode('Cash');
+      setRetryKey((key) => key + 1);
       showToast('Payment recorded');
     } catch (error) {
       showToast(readableFirebaseError(error, 'The supplier payment could not be saved.'), 'error');

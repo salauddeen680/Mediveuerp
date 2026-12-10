@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
-import { onSnapshot } from 'firebase/firestore';
+import { getDocs } from 'firebase/firestore';
 import { Clipboard, MessageCircle, X } from 'lucide-react';
 import { storeCollection } from '../lib/storeAccess';
 import { buildDailyClosingReport, formatDailyClosingReport } from '../lib/dailyClosing';
@@ -23,9 +23,13 @@ export default function DailyClosingReport({ activeStoreId, storeName, data = {}
       return undefined;
     }
     setPendingDeliveries(0);
-    return onSnapshot(storeCollection(activeStoreId, 'deliveries'), (snapshot) => {
-      setPendingDeliveries(snapshot.docs.filter((entry) => !['delivered', 'completed', 'cancelled', 'canceled'].includes(String(entry.data().status || '').toLowerCase())).length);
-    }, () => setPendingDeliveries(0));
+    let active = true;
+    getDocs(storeCollection(activeStoreId, 'deliveries'))
+      .then((snapshot) => {
+        if (active) setPendingDeliveries(snapshot.docs.filter((entry) => !['delivered', 'completed', 'cancelled', 'canceled'].includes(String(entry.data().status || '').toLowerCase())).length);
+      })
+      .catch(() => { if (active) setPendingDeliveries(0); });
+    return () => { active = false; };
   }, [activeStoreId]);
 
   const report = useMemo(() => buildDailyClosingReport({
