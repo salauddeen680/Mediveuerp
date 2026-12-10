@@ -20,7 +20,7 @@ const HELP_BY_CODE = {
 const RETRYABLE = new Set(['internal', 'not-found', 'unavailable', 'deadline-exceeded', 'failed-precondition', 'aborted', 'unknown']);
 
 export function describeSetupError(error) {
-  const code = String(error?.code || 'unknown').replace(/^functions\//, '');
+  const code = String(error?.code || 'unknown').replace(/^(firestore|functions|auth)\//, '');
   const assertionFailure = /INTERNAL ASSERTION FAILED|unexpected state|indexeddb.*(?:corrupt|invalid)|object store.*not found/i.test(String(error?.message || ''));
   const help = assertionFailure ? {
     title: 'Live data connection interrupted',
@@ -38,7 +38,7 @@ export function describeSetupError(error) {
       ? 'Reconnect to the internet, then retry. Your existing records were not changed.'
       : help.message,
     technical: '',
-    retryable: offline || RETRYABLE.has(code),
+    retryable: offline || assertionFailure || RETRYABLE.has(code),
     autoRetry: code === 'unavailable' || code === 'deadline-exceeded' || code === 'aborted',
   };
 }
