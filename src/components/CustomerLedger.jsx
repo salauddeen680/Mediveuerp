@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
-import { collection, addDoc, query, where, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
 import { ArrowLeft, Plus, IndianRupee, FileText, Download } from 'lucide-react';
 import { readableFirebaseError } from '../lib/firebaseError';
 import { lockBodyScroll } from './ui';
@@ -34,15 +34,19 @@ export default function CustomerLedger({ user, customer, onBack, canEdit = true,
       where('customerId', '==', customer.id)
     );
 
-    return onSnapshot(q, (snapshot) => {
+    let active = true;
+    getDocs(q).then((snapshot) => {
+      if (!active) return;
       const transData = snapshot.docs.map((document) => ({ id: document.id, ...document.data() }));
       transData.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
       setTransactions(transData);
       setLoading(false);
-    }, (error) => {
+    }).catch((error) => {
+      if (!active) return;
       setLoadError(readableFirebaseError(error, 'Customer transactions could not be loaded.'));
       setLoading(false);
     });
+    return () => { active = false; };
   }, [user?.uid, user?.storeId, customer?.id, retryKey]);
 
   // Naya Payment (Jama) add karne ka function
@@ -67,6 +71,7 @@ export default function CustomerLedger({ user, customer, onBack, canEdit = true,
       setPaymentAmount('');
       setPaymentNote('');
       setPaymentMode('Cash');
+      setRetryKey((key) => key + 1);
       showToast?.('Payment recorded');
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'The customer payment could not be saved.'), 'error');

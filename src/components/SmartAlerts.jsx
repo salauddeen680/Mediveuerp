@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { AlertTriangle, PackageOpen } from 'lucide-react';
 
 export default function SmartAlerts({ user, onNavigate }) {
@@ -14,7 +14,9 @@ export default function SmartAlerts({ user, onNavigate }) {
     if (!user?.uid) return;
 
     // Sirf Inventory fetch karenge alerts ke liye
-    const unsubscribeInventory = onSnapshot(storeCollection(user.storeId, 'inventory'), (snapshot) => {
+    let active = true;
+    getDocs(storeCollection(user.storeId, 'inventory')).then((snapshot) => {
+      if (!active) return;
       const lowStock = [];
       const expiring = [];
       const today = new Date();
@@ -38,11 +40,11 @@ export default function SmartAlerts({ user, onNavigate }) {
       });
 
       setAlerts({ lowStockItems: lowStock, expiringItems: expiring });
-    }, (error) => {
-      console.warn('Smart alerts inventory listener failed:', error?.code || error?.message);
+    }).catch((error) => {
+      console.warn('Smart alerts inventory read failed:', error?.code || error?.message);
     });
 
-    return () => unsubscribeInventory();
+    return () => { active = false; };
   }, [user?.uid, user?.storeId]);
 
   // Agar dono alert khali hain toh kuch mat dikhao

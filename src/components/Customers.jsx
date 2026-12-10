@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
-import { collection, onSnapshot, addDoc, query, where, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, addDoc, query, where, serverTimestamp } from 'firebase/firestore';
 import { formatMoney, formatDate, toNumber } from '../lib/format';
 import { Users, Plus, FileText, Search } from 'lucide-react';
 
@@ -37,16 +37,17 @@ export default function Customers({ user, canEdit = true, showToast }) {
     if (!user?.uid || !user?.storeId) return undefined;
     setLoading(true);
     setLoadError('');
-    const unsubscribe = onSnapshot(storeCollection(user.storeId, 'customers'), (snapshot) => {
-      const custData = [];
-      snapshot.forEach(doc => custData.push({ id: doc.id, ...doc.data() }));
-      setCustomers(custData);
+    let active = true;
+    getDocs(storeCollection(user.storeId, 'customers')).then((snapshot) => {
+      if (!active) return;
+      setCustomers(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
       setLoading(false);
-    }, (error) => {
+    }).catch((error) => {
+      if (!active) return;
       setLoadError(readableFirebaseError(error, 'Customer records could not be loaded.'));
       setLoading(false);
     });
-    return () => unsubscribe();
+    return () => { active = false; };
   }, [user?.uid, user?.storeId, retryKey]);
 
   // Naya customer save karna
@@ -60,6 +61,7 @@ export default function Customers({ user, canEdit = true, showToast }) {
       });
       setShowAddModal(false);
       setNewCustomer({ name: '', phone: '', gstin: '', address: '' });
+      setRetryKey((key) => key + 1);
       showToast?.('Customer added');
     } catch (error) {
       showToast?.(readableFirebaseError(error, 'Customer could not be added.'), 'error');

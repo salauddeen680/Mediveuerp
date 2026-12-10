@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, ArrowDownUp, BarChart3, Bell, Check, ChevronRight, Clock3, CreditCard, Download, FileText, LogOut, Mail, MessageCircle, Package, RefreshCw, Search, Send, Shield, Store, Users, X } from 'lucide-react';
-import { collection, doc, getDoc, getDocs, onSnapshot } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import logo from '../logo.webp';
 import { getApiUrl } from '../lib/api';
@@ -93,9 +93,8 @@ export default function AdminPanel({ navigate, showToast }) {
     getDoc(doc(db, 'admin', 'broadcast')).then((snap) => { if (snap.exists()) setBroadcast((previous) => ({ ...previous, ...snap.data() })); }).catch((error) => console.error('Broadcast fetch error:', error));
     requestEmailTools('', 'GET').then(setEmailStatus).catch((error) => console.error('Email status fetch failed:', error));
     setLoading(true);
-    const unsubscribe = onSnapshot(collection(db, 'users'), loadDirectory, (error) => { console.error('Admin store listener failed:', error); setLoading(false); showToast?.('Live store data could not be loaded.', 'error'); });
+    getDocs(collection(db, 'users')).then(loadDirectory).catch((error) => { console.error('Admin store read failed:', error); setLoading(false); showToast?.('Store data could not be loaded.', 'error'); });
     return () => {
-      unsubscribe();
       directoryRequestRef.current += 1;
     };
   }, [refreshKey]);

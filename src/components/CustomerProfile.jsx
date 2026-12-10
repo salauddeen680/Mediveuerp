@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
 import { formatDate, formatMoney, toNumber } from '../lib/format';
@@ -10,10 +10,15 @@ export default function CustomerProfile({ user, customer, onBack, onLedger }) {
   const [transactions, setTransactions] = useState([]);
   useEffect(() => {
     if (!user?.storeId || !customer?.id) return undefined;
-    const onListenerError = (label) => (error) => console.warn(`Customer ${label} listener failed:`, error?.code || error?.message);
-    const billUnsub = onSnapshot(query(storeCollection(user.storeId, 'bills'), where('customerId', '==', customer.id)), (snapshot) => setBills(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), onListenerError('bills'));
-    const ledgerUnsub = onSnapshot(query(storeCollection(user.storeId, 'transactions'), where('customerId', '==', customer.id)), (snapshot) => setTransactions(snapshot.docs.map((entry) => entry.data())), onListenerError('ledger'));
-    return () => { billUnsub(); ledgerUnsub(); };
+    let active = true;
+    const onReadError = (label) => (error) => console.warn(`Customer ${label} read failed:`, error?.code || error?.message);
+    getDocs(query(storeCollection(user.storeId, 'bills'), where('customerId', '==', customer.id)))
+      .then((snapshot) => { if (active) setBills(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))); })
+      .catch(onReadError('bills'));
+    getDocs(query(storeCollection(user.storeId, 'transactions'), where('customerId', '==', customer.id)))
+      .then((snapshot) => { if (active) setTransactions(snapshot.docs.map((entry) => entry.data())); })
+      .catch(onReadError('ledger'));
+    return () => { active = false; };
   }, [user?.storeId, customer?.id]);
   const finalized = bills.filter((bill) => bill.status !== 'draft' && !['estimate', 'proforma'].includes(bill.invoiceDetails?.docType));
   const spend = finalized.reduce((sum, bill) => sum + toNumber(bill.totals?.grandTotal ?? bill.total), 0);

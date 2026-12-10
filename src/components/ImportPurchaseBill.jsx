@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { CameraSource, compressImage, pickImage } from '../lib/imageScan';
-import { collection, doc, getDocs, onSnapshot, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDocs, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { Camera, Check, FileSpreadsheet, FileText, Loader2, Plus, ScanLine, Trash2, Upload, X } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { storeCollection } from '../lib/storeAccess';
@@ -131,9 +131,11 @@ export default function ImportPurchaseBill({ user, storeType = 'pharmacy', showT
 
   useEffect(() => {
     if (!open || !user?.storeId) return undefined;
-    return onSnapshot(storeCollection(user.storeId, 'suppliers'), (snapshot) => {
-      setSuppliers(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
-    }, (loadError) => setError(readableFirebaseError(loadError, 'Suppliers could not be loaded.')));
+    let active = true;
+    getDocs(storeCollection(user.storeId, 'suppliers'))
+      .then((snapshot) => { if (active) setSuppliers(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))); })
+      .catch((loadError) => { if (active) setError(readableFirebaseError(loadError, 'Suppliers could not be loaded.')); });
+    return () => { active = false; };
   }, [open, user?.storeId]);
 
   const totals = useMemo(() => items.reduce((sum, item) => {

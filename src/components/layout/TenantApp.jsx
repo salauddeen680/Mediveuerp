@@ -5,7 +5,7 @@ import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } fr
 import { checkForUpdates, getUpdateState } from '../../lib/otaUpdates';
 import { BrandMark, Spinner, cn, lockBodyScroll } from '../ui';
 import { useSubscriptionTimer } from '../../lib/plan';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { canAccessView, canEditInventory, canManageBills, canManageStore, ROLE_LABELS } from '../../lib/storeAccess';
 import LegalDocuments from '../LegalDocuments';
@@ -176,10 +176,17 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
     }
   };
 
-  useEffect(() => onSnapshot(doc(db, 'admin', 'broadcast'), (snapshot) => {
-    const data = snapshot.data();
-    setBroadcast(snapshot.exists() && data?.enabled ? data : null);
-  }, (error) => console.warn('Announcement could not be loaded:', error)), []);
+  useEffect(() => {
+    let active = true;
+    getDoc(doc(db, 'admin', 'broadcast'))
+      .then((snapshot) => {
+        if (!active) return;
+        const data = snapshot.data();
+        setBroadcast(snapshot.exists() && data?.enabled ? data : null);
+      })
+      .catch((error) => console.warn('Announcement could not be loaded:', error));
+    return () => { active = false; };
+  }, []);
   const online = useOnline();
   const role = user?.role || 'worker';
   const permissions = user?.permissions || {};

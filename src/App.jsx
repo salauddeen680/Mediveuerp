@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { Monitor, Smartphone, X } from 'lucide-react';
-import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { StatusBar } from '@capacitor/status-bar';
@@ -214,13 +214,6 @@ function AuthenticatedApp() {
   useEffect(() => {
     if (!user || view !== 'tenant') return undefined;
     let active = true;
-    const unsubs = [];
-    const onErr = (label) => (error) => {
-      console.error(`Listener ${label} failed`, error);
-      if (!active) return;
-      const described = describeSetupError(error);
-      setStoreSetupError({ ...described, title: `Could not load ${label}`, retryable: true });
-    };
 
     const accessError = (error, message) => {
       const described = describeSetupError(error);
@@ -328,23 +321,23 @@ function AuthenticatedApp() {
         setSelectedStoreId(storeId);
         const entitlementStoreId = isPrimaryOwner ? user.uid : context.storeId;
 
-        unsubs.push(onSnapshot(doc(db, 'users', user.uid), (snapshot) => setUserDoc(snapshot.exists() ? snapshot.data() : {}), onErr('account')));
-        unsubs.push(onSnapshot(storeDocument(storeId, 'members', user.uid), (snapshot) => {
-          if (!active) return;
-          const member = snapshot.data();
-          if (member?.status === 'active' && ['owner','manager','worker','accountant'].includes(member.role)) {
-            setMembership(member);
-            const staffPermissions = permissionsFor(member);
-            if (member.role !== 'owner' && !staffPermissions.isActive) setAccessBlocked('disabled');
-            else setAccessBlocked('');
-          } else { setMembership(null); setAccessBlocked(''); setStoreSetupError(accessError(null, 'Your store membership is not active. Contact the store owner.')); }
-        }, (error) => {
-          console.error('Membership listener failed', error);
-          if (active) { setMembership(null); setStoreSetupError(accessError(error)); }
-        }));
-        unsubs.push(onSnapshot(doc(db, 'stores', storeId), (snapshot) => setStoreData(snapshot.exists() ? snapshot.data() : null), onErr('store')));
-        unsubs.push(onSnapshot(doc(db, 'stores', entitlementStoreId), (snapshot) => setPrimaryStore(snapshot.exists() ? snapshot.data() : null), onErr('primary store')));
-        unsubs.push(onSnapshot(doc(db, 'storeEntitlements', entitlementStoreId), (snapshot) => setEntitlement(snapshot.exists() ? snapshot.data() : null), onErr('plan verification')));
+        setUserDoc(profile);
+        const memberSnapshot = await getDoc(storeDocument(storeId, 'members', user.uid));
+        if (!active) return;
+        const member = memberSnapshot.data();
+        if (member?.status === 'active' && ['owner','manager','worker','accountant'].includes(member.role)) {
+          setMembership(member);
+          const staffPermissions = permissionsFor(member);
+          if (member.role !== 'owner' && !staffPermissions.isActive) setAccessBlocked('disabled');
+          else setAccessBlocked('');
+        } else { setMembership(null); setAccessBlocked(''); setStoreSetupError(accessError(null, 'Your store membership is not active. Contact the store owner.')); }
+        setStoreData(selectedSnapshot.data() ?? null);
+        const primarySnapshot = await getDoc(doc(db, 'stores', entitlementStoreId));
+        if (!active) return;
+        setPrimaryStore(primarySnapshot.exists() ? primarySnapshot.data() : null);
+        const entitlementSnapshot = await getDoc(doc(db, 'storeEntitlements', entitlementStoreId));
+        if (!active) return;
+        setEntitlement(entitlementSnapshot.exists() ? entitlementSnapshot.data() : null);
       } catch (error) {
         const described = describeSetupError(error);
         console.error('Store setup failed', { code: described.code, details: error?.details, message: error?.message });
@@ -355,7 +348,7 @@ function AuthenticatedApp() {
     };
 
     bootstrap();
-    return () => { active = false; unsubs.forEach((unsubscribe) => unsubscribe()); };
+    return () => { active = false; };
   }, [user?.uid, view, bootstrapAttempt]);
 
   const effectiveEntitlement = useMemo(() => resolveStoreEntitlement(entitlement, primaryStore, primaryStore?.ownerUid === user?.uid ? userDoc : null, primaryStore?.ownerUid, accessClock), [entitlement, primaryStore, userDoc, user?.uid, accessClock]);
@@ -375,32 +368,49 @@ function AuthenticatedApp() {
       setSettings({}); setInventory([]); setBills([]); setCustomers([]); setSuppliers([]); setExpenses([]); setCashbook([]); setReturns([]); setQuotations([]); setSupplierTransactions([]); setCustomerTransactions([]);
       return undefined;
     }
-    // A failed secondary listener must not replace the whole workspace; the last good data
-    // stays on screen and the failure is logged for diagnosis.
-    const onError = (label) => (error) => {
-      console.warn(`Listener ${label} failed`, error?.code || error?.message);
-    };
-    const unsubscribers = [
-      onSnapshot(storeCollection(storeId, 'settings'), (snapshot) => {
-        const next = {}; snapshot.docs.forEach((entry) => { next[entry.id] = entry.data(); }); setSettings(next);
-      }, onError('settings')),
-      onSnapshot(storeCollection(storeId, 'inventory'), (snapshot) => setInventory(docsOf(snapshot)), onError('inventory')),
-      onSnapshot(membership.role === 'worker' ? query(storeCollection(storeId, 'bills'), where('createdBy', '==', user.uid)) : storeCollection(storeId, 'bills'), (snapshot) => setBills(docsOf(snapshot)), onError('bills')),
-    ];
     const permissions = permissionsFor(membership);
-    if (membership.role === 'owner' || membership.role === 'accountant' || permissions.canManageKhata) {
-      unsubscribers.push(onSnapshot(storeCollection(storeId, 'customers'), (snapshot) => setCustomers(docsOf(snapshot)), onError('customers')));
-    }
-    if (['owner', 'manager', 'accountant'].includes(membership.role)) {
-      unsubscribers.push(onSnapshot(storeCollection(storeId, 'expenses'), (snapshot) => setExpenses(docsOf(snapshot)), onError('expenses')));
-      unsubscribers.push(onSnapshot(storeCollection(storeId, 'cashbook'), (snapshot) => setCashbook(docsOf(snapshot)), onError('cashbook')));
-      unsubscribers.push(onSnapshot(storeCollection(storeId, 'supplier_transactions'), (snapshot) => setSupplierTransactions(docsOf(snapshot)), onError('supplier transactions')));
-      unsubscribers.push(onSnapshot(storeCollection(storeId, 'transactions'), (snapshot) => setCustomerTransactions(docsOf(snapshot)), onError('customer transactions')));
-      unsubscribers.push(onSnapshot(storeCollection(storeId, 'returns'), (snapshot) => setReturns(docsOf(snapshot)), onError('returns')));
-    } else { setExpenses([]); setCashbook([]); setReturns([]); setSupplierTransactions([]); setCustomerTransactions([]); }
-    unsubscribers.push(onSnapshot(storeCollection(storeId, 'quotations'), (snapshot) => setQuotations(docsOf(snapshot)), onError('quotations')));
-    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [user?.uid, view, selectedStoreId, membershipRole, membershipPermissionsKey, accessAllowed]);
+    const canReadFinance = ['owner', 'manager', 'accountant'].includes(membership.role);
+    const canReadCustomers = membership.role === 'owner' || membership.role === 'accountant' || permissions.canManageKhata;
+    const canReadSuppliers = membership.role === 'owner' || membership.role === 'accountant' || permissions.canManageKhata || permissions.canAddOrImportStock;
+    const billsSource = membership.role === 'worker' ? query(storeCollection(storeId, 'bills'), where('createdBy', '==', user.uid)) : storeCollection(storeId, 'bills');
+    const financeCollections = ['expenses', 'cashbook', 'supplier_transactions', 'transactions', 'returns'];
+
+    // Store data is read once per screen change instead of kept in live listeners. A failed
+    // read keeps the last good data on screen and is logged for diagnosis.
+    const loadStoreData = async () => {
+      const [settingsSnap, inventorySnap, billsSnap, quotationsSnap, customersSnap, suppliersSnap, financeSnaps] = await Promise.all([
+        getDocs(storeCollection(storeId, 'settings')),
+        getDocs(storeCollection(storeId, 'inventory')),
+        getDocs(billsSource),
+        getDocs(storeCollection(storeId, 'quotations')),
+        canReadCustomers ? getDocs(storeCollection(storeId, 'customers')) : null,
+        canReadSuppliers ? getDocs(storeCollection(storeId, 'suppliers')) : null,
+        canReadFinance ? Promise.all(financeCollections.map((name) => getDocs(storeCollection(storeId, name)))) : null,
+      ]);
+      if (!active) return;
+      const nextSettings = {};
+      settingsSnap.docs.forEach((entry) => { nextSettings[entry.id] = entry.data(); });
+      setSettings(nextSettings);
+      setInventory(docsOf(inventorySnap));
+      setBills(docsOf(billsSnap));
+      setQuotations(docsOf(quotationsSnap));
+      setCustomers(customersSnap ? docsOf(customersSnap) : []);
+      setSuppliers(suppliersSnap ? docsOf(suppliersSnap) : []);
+      if (financeSnaps) {
+        const [expenseSnap, cashbookSnap, supplierTxSnap, customerTxSnap, returnSnap] = financeSnaps;
+        setExpenses(docsOf(expenseSnap));
+        setCashbook(docsOf(cashbookSnap));
+        setSupplierTransactions(docsOf(supplierTxSnap));
+        setCustomerTransactions(docsOf(customerTxSnap));
+        setReturns(docsOf(returnSnap));
+      } else { setExpenses([]); setCashbook([]); setReturns([]); setSupplierTransactions([]); setCustomerTransactions([]); }
+    };
+    let active = true;
+    loadStoreData().catch((error) => {
+      if (active) console.warn('Store data could not be loaded:', error?.code || error?.message);
+    });
+    return () => { active = false; };
+  }, [user?.uid, view, selectedStoreId, membershipRole, membershipPermissionsKey, accessAllowed, path]);
 
   const navigate = useCallback((nextView, nextPath) => {
     const v = nextView === 'app' ? 'tenant' : nextView;
@@ -480,19 +490,6 @@ function AuthenticatedApp() {
       showToast(readableFirebaseError(error, 'Could not sign out. Please retry.'), 'error');
     }
   }, [navigate, showToast]);
-
-  useEffect(() => {
-    const canReadSuppliers = !!membership && (membership.role === 'owner' || membership.role === 'accountant' || permissionsFor(membership).canManageKhata || permissionsFor(membership).canAddOrImportStock);
-    if (!user || view !== 'tenant' || !selectedStoreId || !membership || !canReadSuppliers || !accessAllowed) {
-      setSuppliers([]);
-      return undefined;
-    }
-    return onSnapshot(
-      storeCollection(selectedStoreId, 'suppliers'),
-      (snapshot) => setSuppliers(docsOf(snapshot)),
-      (error) => console.warn('Listener suppliers failed', error?.code || error?.message),
-    );
-  }, [user?.uid, view, selectedStoreId, membershipRole, membershipPermissionsKey, accessAllowed]);
 
   const userData = useMemo(() => {
     const subscription = storeData?.subscription || userDoc?.subscription || {};
