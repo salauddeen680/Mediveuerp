@@ -2,9 +2,9 @@ import React, { useState } from 'react';
 import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { Shield, AlertTriangle, ArrowRight } from 'lucide-react';
 import { auth } from '../firebase';
+import { isSuperAdminUser, superAdminRejection } from '../lib/superAdmin';
 import { Button, Card, Field, BrandMark } from './ui';
 
-const ADMIN_EMAIL = 'admin@mediveu.com';
 
 export default function AdminLogin({ navigate }) {
   const [email, setEmail] = useState('');
@@ -15,16 +15,13 @@ export default function AdminLogin({ navigate }) {
   const submit = async (e) => {
     e.preventDefault();
     setError('');
-    if (email.trim().toLowerCase() !== ADMIN_EMAIL) {
-      setError('Sign in with the configured Super Admin email address.');
-      return;
-    }
     setSubmitting(true);
     try {
       const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-      if (credential.user.email?.toLowerCase() !== ADMIN_EMAIL) {
+      if (!(await isSuperAdminUser(credential.user, { forceRefresh: true }))) {
+        const rejection = superAdminRejection(credential.user);
         await signOut(auth);
-        setError('This Firebase account is not authorized for Super Admin access.');
+        setError(rejection);
         return;
       }
     } catch (authError) {

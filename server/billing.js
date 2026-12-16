@@ -27,28 +27,61 @@ const firebaseApp = getApps()[0] || initializeApp({
 });
 export const db = getFirestore(firebaseApp);
 
-function configuredAppOrigin() {
-  const defaultUrl = 'https://www.mediveu.site';
+const DEFAULT_APP_URL = 'https://www.mediveu.site';
+
+function originOf(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
   try {
-    const appUrl = new URL(process.env.APP_BASE_URL || defaultUrl);
-    return ['http:', 'https:'].includes(appUrl.protocol) ? appUrl.origin : defaultUrl;
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    return ['http:', 'https:'].includes(url.protocol) ? url.origin : null;
   } catch {
-    return defaultUrl;
+    return null;
   }
 }
 
-const allowedOrigins = new Set([
-  'https://localhost',
-  'http://localhost',
-  'capacitor://localhost',
-  configuredAppOrigin(),
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-]);
+// Adds the origin plus its apex/www counterpart so a domain change or www redirect never breaks CORS.
+function addWithWwwVariants(set, value) {
+  const origin = originOf(value);
+  if (!origin) return;
+  set.add(origin);
+  const url = new URL(origin);
+  if (url.hostname === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)) return;
+  url.hostname = url.hostname.startsWith('www.') ? url.hostname.slice(4) : `www.${url.hostname}`;
+  set.add(url.origin);
+}
+
+function buildAllowedOrigins() {
+  const set = new Set(['https://localhost', 'http://localhost', 'capacitor://localhost']);
+  addWithWwwVariants(set, process.env.APP_BASE_URL || DEFAULT_APP_URL);
+  addWithWwwVariants(set, process.env.VERCEL_PROJECT_PRODUCTION_URL);
+  addWithWwwVariants(set, process.env.VERCEL_URL);
+  String(process.env.ALLOWED_ORIGINS || '').split(',').forEach((entry) => addWithWwwVariants(set, entry));
+  const production = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
+  if (!production) ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173'].forEach((o) => set.add(o));
+  return set;
+}
+
+const allowedOrigins = buildAllowedOrigins();
+
+function isSameOrigin(req, origin) {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  if (!host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
 
 export function handleCors(req, res) {
   const origin = req.headers.origin;
-  if (typeof origin === 'string' && allowedOrigins.has(origin)) {
+  if (typeof origin === 'string' && origin) {
+    if (!allowedOrigins.has(origin) && !isSameOrigin(req, origin)) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({ error: 'Request origin is not allowed.' });
+      return true;
+    }
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
@@ -110,7 +143,8 @@ export async function authenticateSuperAdmin(req) {
   if (!token) throw Object.assign(new Error('Sign in with the Super Admin Firebase account to continue.'), { statusCode: 401 });
   const decoded = await (await import('firebase-admin/auth')).getAuth(firebaseApp).verifyIdToken(token);
   if (!isSuperAdminClaims(decoded)) {
-    throw Object.assign(new Error('This Firebase account is not authorized for Super Admin access.'), { statusCode: 403 });
+    const shownEmail = String(decoded.email || 'unknown email').slice(0, 120);
+    throw Object.assign(new Error(`This Firebase account (${shownEmail}) is not authorized for Super Admin access. It needs the admin custom claim or the ${SUPER_ADMIN_EMAIL} email.`), { statusCode: 403 });
   }
   return decoded;
 }

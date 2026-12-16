@@ -4,6 +4,7 @@ import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import logo from '../logo.webp';
 import { getApiUrl } from '../lib/api';
+import { isSuperAdminUser, superAdminRejection } from '../lib/superAdmin';
 
 const DAY = 86400000;
 const asMillis = (value) => value?.toMillis?.() || (value?.seconds ? value.seconds * 1000 : typeof value === 'string' ? Date.parse(value) || 0 : Number(value) || 0);
@@ -15,7 +16,7 @@ const getExpiry = (source, plan, createdAt) => { const expiry = asMillis(source?
 
 async function sendAdminRequest(action, payload = {}) {
   const user = auth.currentUser;
-  if (!user || user.email?.toLowerCase() !== 'admin@mediveu.com') throw new Error('Sign in with the Super Admin Firebase account before making changes.');
+  if (!(await isSuperAdminUser(user))) throw new Error(user ? superAdminRejection(user) : 'Sign in with the Super Admin Firebase account before making changes.');
   const token = await user.getIdToken();
   const response = await fetch(getApiUrl('/api/admin?action=operations'), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action, ...payload }) });
   const result = await response.json().catch(() => ({}));
@@ -25,7 +26,7 @@ async function sendAdminRequest(action, payload = {}) {
 
 async function requestEmailTools(action, method = 'POST') {
   const user = auth.currentUser;
-  if (!user || user.email?.toLowerCase() !== 'admin@mediveu.com') throw new Error('Sign in with the Super Admin Firebase account before managing email.');
+  if (!(await isSuperAdminUser(user))) throw new Error(user ? superAdminRejection(user) : 'Sign in with the Super Admin Firebase account before managing email.');
   const token = await user.getIdToken();
   const emailAction = method === 'GET' ? 'status' : action === 'send-test' ? 'test' : action;
   const response = await fetch(getApiUrl(`/api/email?action=${encodeURIComponent(emailAction)}`), {

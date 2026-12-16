@@ -420,8 +420,12 @@ service cloud.firestore {
 
     // 12. PUBLIC APP CONFIG, REFERRALS & DEFAULT DENY
     match /appConfig/{configId} { allow read: if true; allow write: if isSuperAdmin(); }
-    match /referrals/{document=**} { allow read, write: if false; }
-    match /referralStats/{document=**} { allow read, write: if false; }
+    match /referrals/{document=**} { allow read, write: if isSuperAdmin(); }
+    match /referralStats/{document=**} { allow read, write: if isSuperAdmin(); }
+    match /storeInvitations/{invitationId} { allow read, write: if isSuperAdmin(); }
+    match /sharedBills/{shareCode} { allow read, write: if isSuperAdmin(); }
+    match /public_catalogs/{storeId} { allow read, write: if isSuperAdmin(); }
+    match /storeEntitlements/{storeId} { allow read: if isSuperAdmin(); }
     match /{document=**} { allow read, write: if false; }
   }
 }

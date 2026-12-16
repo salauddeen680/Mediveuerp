@@ -16,12 +16,22 @@ window.addEventListener('unhandledrejection', (event) => {
 
 if (!Capacitor.isNativePlatform() && import.meta.env.PROD && 'serviceWorker' in navigator) {
   const hadServiceWorkerController = Boolean(navigator.serviceWorker.controller);
+  const reloadFlag = 'mediveu:sw-reloaded';
   let reloadedForServiceWorkerUpdate = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadServiceWorkerController || reloadedForServiceWorkerUpdate) return;
+    try {
+      if (sessionStorage.getItem(reloadFlag)) return;
+      sessionStorage.setItem(reloadFlag, '1');
+    } catch {
+      // sessionStorage unavailable: the in-memory flag still prevents a loop within this page load.
+    }
     reloadedForServiceWorkerUpdate = true;
     window.location.reload();
   });
+  window.addEventListener('load', () => {
+    try { sessionStorage.removeItem(reloadFlag); } catch { /* ignore */ }
+  }, { once: true });
   window.addEventListener('load', () => {
     void navigator.serviceWorker.register('/sw.js').catch((error) => console.warn('Web offline support could not be enabled:', error))
   }, { once: true })

@@ -29,6 +29,7 @@ import { initializeAndroidUpdates } from './lib/androidUpdates';
 import { initializeOtaUpdates } from './lib/otaUpdates';
 
 const PromotionHub = lazy(() => import('./components/PromotionHub'));
+import { isSuperAdminUser } from './lib/superAdmin';
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const AdminLogin = lazy(() => import('./components/AdminLogin'));
 const SubscriptionPlans = lazy(() => import('./components/SubscriptionPlans'));
@@ -66,6 +67,18 @@ function AuthenticatedApp() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [authObserverError, setAuthObserverError] = useState('');
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [superAdminChecked, setSuperAdminChecked] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    if (!user) { setIsSuperAdmin(false); setSuperAdminChecked(''); return undefined; }
+    void isSuperAdminUser(user).then((allowed) => {
+      if (cancelled) return;
+      setIsSuperAdmin(allowed);
+      setSuperAdminChecked(user.uid);
+    });
+    return () => { cancelled = true; };
+  }, [user]);
   const [view, setView] = useState(isAdminRoute() ? 'admin' : 'public');
   const [path, setPath] = useState('home');
   const [toast, setToast] = useState(null);
@@ -554,8 +567,7 @@ function AuthenticatedApp() {
     const storeId = decodeURIComponent(window.location.pathname.split('/')[2] || '');
     content = <OnlineStore storeId={storeId} />;
   } else if (view === 'admin') {
-    const isSuperAdmin = user?.email?.toLowerCase() === 'admin@mediveu.com';
-    content = !authReady
+    content = !authReady || (user && superAdminChecked !== user.uid)
       ? <FullScreenLoader />
       : isSuperAdmin
         ? <AdminPanel navigate={navigate} showToast={showToast} />
