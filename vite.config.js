@@ -1,9 +1,18 @@
+import path from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
   server: { allowedHosts: true },
+  resolve: {
+    alias: [
+      {
+        find: /^firebase\/firestore$/,
+        replacement: path.resolve(process.cwd(), 'src/lib/firestoreLiteShim.js'),
+      },
+    ],
+  },
   plugins: [
     react(),
     VitePWA({
@@ -42,7 +51,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
+          firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore/lite'],
           react: ['react', 'react-dom'],
         },
       },
