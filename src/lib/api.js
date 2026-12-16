@@ -1,11 +1,23 @@
 import { Capacitor } from '@capacitor/core';
 
-const apiOrigin = 'https://www.mediveu.site';
+const NATIVE_FALLBACK_ORIGIN = 'https://www.mediveu.site';
 
+function nativeApiOrigin() {
+  const configured = String(import.meta.env?.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (!configured) return NATIVE_FALLBACK_ORIGIN;
+  try {
+    const url = new URL(configured);
+    return ['http:', 'https:'].includes(url.protocol) ? url.origin : NATIVE_FALLBACK_ORIGIN;
+  } catch {
+    return NATIVE_FALLBACK_ORIGIN;
+  }
+}
+
+// Browsers always call same-origin relative paths so the API follows whichever
+// host serves the app. Only Capacitor (no web origin) needs an absolute base URL.
 export function getApiUrl(path) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  if (normalizedPath.startsWith('/api/')) return `${apiOrigin}${normalizedPath}`;
-  return Capacitor.isNativePlatform() ? `${apiOrigin}${normalizedPath}` : normalizedPath;
+  return Capacitor.isNativePlatform() ? `${nativeApiOrigin()}${normalizedPath}` : normalizedPath;
 }
 
 export const apiUrl = getApiUrl;

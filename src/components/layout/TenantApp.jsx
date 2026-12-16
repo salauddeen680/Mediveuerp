@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import useConnectivity from '../../lib/useConnectivity';
 import { Capacitor } from '@capacitor/core';
 import { Home, Receipt, Package, Users, Truck, BarChart3, Crown, Settings, LogOut, Menu, X, Wifi, WifiOff, ShoppingCart, Gift, Monitor, Smartphone, RefreshCw, FileText, IndianRupee, BookOpen, ClipboardCheck, Wallet, Store, Search, Plus } from 'lucide-react';
 import { checkAndroidUpdate, getAndroidUpdateState, subscribeAndroidUpdates } from '../../lib/androidUpdates';
@@ -53,17 +54,6 @@ const NAV = [
   { id: 'referrals', label: 'Referral rewards', icon: Gift },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
-function useOnline() {
-  const [online, setOnline] = useState(() => navigator.onLine);
-  useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    window.addEventListener('online', on);
-    window.addEventListener('offline', off);
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
-  }, []);
-  return online;
-}
 
 function useVirtualKeyboardOpen() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -187,7 +177,9 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
       .catch((error) => console.warn('Announcement could not be loaded:', error));
     return () => { active = false; };
   }, []);
-  const online = useOnline();
+  const connectivity = useConnectivity(activeStoreId || user?.storeId);
+  const online = connectivity !== 'offline';
+  const syncIssue = connectivity === 'sync-issue';
   const role = user?.role || 'worker';
   const permissions = user?.permissions || {};
   const { plan, timeLeft, isUrgent } = useSubscriptionTimer(userData || {}, role === 'owner', 60000);
@@ -339,8 +331,8 @@ export default function TenantApp({ user = {}, userData = {}, primaryOwner = fal
             )}
             <GlobalQuickSearch data={safeData} go={go} />
             <span className={cn('inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-full border sm:gap-1.5 sm:px-2.5 sm:text-xs',
-              online ? 'text-brand-green border-brand-green/30 bg-brand-green/10' : 'text-amber-300 border-amber-400/30 bg-amber-400/10')} role="status" aria-live="polite" aria-label={online ? 'Online and synced' : 'Offline mode; changes sync when online'}>
-              {online ? <Wifi size={13} /> : <WifiOff size={13} />} <span className="hidden sm:inline">{online ? 'Online · Synced' : 'Offline Mode'}</span>
+              online && !syncIssue ? 'text-brand-green border-brand-green/30 bg-brand-green/10' : 'text-amber-300 border-amber-400/30 bg-amber-400/10')} role="status" aria-live="polite" aria-label={!online ? 'Offline mode; changes sync when online' : syncIssue ? 'Online but the store data service could not be reached' : 'Online and synced'}>
+              {online ? <Wifi size={13} /> : <WifiOff size={13} />} <span className="hidden sm:inline">{!online ? 'Offline Mode' : syncIssue ? 'Online · Sync issue' : 'Online · Synced'}</span>
             </span>
             <Suspense fallback={null}><OfflineQueueStatus storeId={activeStoreId || user.storeId} /></Suspense>
             <span className="hidden sm:inline-flex rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-slate-300">{ROLE_LABELS[role] || ROLE_LABELS.worker}</span>
