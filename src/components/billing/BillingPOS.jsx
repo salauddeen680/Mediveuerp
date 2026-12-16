@@ -10,7 +10,7 @@ import VoiceBillingAssistant from './VoiceBillingAssistant';
 import TemplatePicker from './TemplatePicker';
 import InvoicePreview from '../invoice-templates/InvoicePreview';
 import { getTemplate, ACCENTS } from '../invoice-templates';
-import { calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, documentLabel, normalizeBuyerDetails, normalizeGstRate } from '../../lib/invoice';
+import { calcLine, calcTotals, emptyItem, nextInvoiceNumber, nextOfflineInvoiceNumber, documentLabel, normalizeBuyerDetails, normalizeGstRate } from '../../lib/invoice';
 import { stockChanges, validateLines } from '../../lib/billRevision';
 import { calculateLoyaltyPoints } from '../../lib/phase3';
 import { formatMoney, todayISO, toNumber } from '../../lib/format';
@@ -195,8 +195,18 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
   const findSubstitutes = () => {
     const lineIndex = [...items.keys()].reverse().find((index) => items[index].inventoryId);
     const line = lineIndex == null ? null : items[lineIndex];
-    const source = inventory.find((entry) => entry.id === line?.inventoryId) || line;
-    const matches = findSaltSubstitutes(source, inventory);
+    if (!line) {
+      showToast('Add a stock item to the bill first, then find its substitutes.', 'error');
+      return;
+    }
+    const source = inventory.find((entry) => entry.id === line.inventoryId) || line;
+    let matches = [];
+    try {
+      matches = findSaltSubstitutes(source, inventory) || [];
+    } catch (error) {
+      showToast(error?.message || 'Substitutes could not be searched.', 'error');
+      return;
+    }
     setSubstitutes(matches.map((item) => ({ ...item, lineIndex })));
     if (!matches.length) showToast('No in-stock medicine with the same salt was found.', 'error');
   };
@@ -278,7 +288,12 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
   }, [userData?.storeType]);
 
   const applyFullBillScan = (scan) => {
-    const scannedItems = scan.items.map((entry) => {
+    if (!scan || !Array.isArray(scan.items)) {
+      showToast?.('The scanned bill had no readable items.', 'error');
+      return;
+    }
+    const scannedItems = scan.items.filter(Boolean).map((entry) => {
+      entry = { ...entry, name: String(entry.name || '') };
       const match = inventory.find((product) => String(product.name || '').trim().toLowerCase() === entry.name.trim().toLowerCase());
       return {
         ...(match ? fromInventory(match, userData?.storeType !== 'pharmacy') : emptyItem()),
@@ -357,7 +372,11 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
   };
 
   const savePackItemAndBill = async () => {
-    if (!packDraft || !String(packDraft.name || '').trim() || !user?.storeId) return;
+    if (!packDraft) return;
+    if (!String(packDraft.name || '').trim()) { showToast?.('Enter the item name before saving it to inventory.', 'error'); return; }
+    if (!user?.storeId) { showToast?.('Select a store before saving this item.', 'error'); return; }
+    if (!canWrite) { showToast?.('Your role cannot add inventory items.', 'error'); return; }
+    if (saveInFlightRef.current) return;
     const qty = Math.max(1, Math.min(9999, Math.floor(Number(packDraft.qty) || 1)));
     const mrp = Number.isFinite(Number(packDraft.mrp)) ? Number(packDraft.mrp) : 0;
     const itemRef = doc(storeCollection(user.storeId, 'inventory'));
@@ -495,7 +514,7 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
     return true;
   };
 
-  const handleSave = useCallback(async () => {
+  const saveInvoice = useCallback(async () => {
     if (!user || locked) return null;
     if (!user.storeId) {
       showToast('Select a store before saving this invoice.', 'error');
@@ -692,8 +711,29 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
     return billRef.id;
   }, [user, role, locked, canWrite, items, bills, savedId, invoice, buyer, customers, totals, templateId, accent, taxMode, extraDiscount, inventory, showToast, resetBill, validateDiscountLimit, general, storeOverrides, showPaymentDetails, b2bMode, pointsRedeemed, loyaltyConfig, homeDelivery]);
 
+  const handleSave = useCallback(async () => {
+    try {
+      return await saveInvoice();
+    } catch (error) {
+      fail(error);
+      return null;
+    }
+  }, [saveInvoice]);
+
   const handleSaveDraft = async () => {
-    if (!user || locked || !canWrite) return;
+    try {
+      await saveDraft();
+    } catch (error) {
+      fail(error);
+    }
+  };
+
+  const saveDraft = async () => {
+    if (!user || locked) return;
+    if (!canWrite) {
+      showToast('This role cannot save drafts.', 'error');
+      return;
+    }
     if (!user.storeId) {
       showToast('Select a store before saving this draft.', 'error');
       return;
@@ -770,8 +810,15 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
   const fileName = `${invoice.invoiceNumber}-${(buyer.name || 'cash').replace(/\W+/g, '_')}`;
 
   const handlePrint = useCallback(() => {
-    requestAnimationFrame(() => printInvoice(template.paper));
-  }, [template.paper]);
+    requestAnimationFrame(() => {
+      try {
+        const result = printInvoice(template.paper);
+        if (result && typeof result.catch === 'function') result.catch((error) => showToast(error?.message || 'Printing failed. Try PDF instead.', 'error'));
+      } catch (error) {
+        showToast(error?.message || 'Printing failed. Try PDF instead.', 'error');
+      }
+    });
+  }, [template.paper, showToast]);
 
   const handleDirectPrint = async () => {
     try {
@@ -791,19 +838,21 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
   };
 
   const handlePdf = async () => {
-    if (!paperRef.current) return;
+    if (!paperRef.current) { showToast('Invoice preview is not ready yet. Try again in a moment.', 'error'); return; }
     setBusy('pdf');
     try {
       await downloadPdf(paperRef.current, fileName);
     } catch (e) {
       console.error(e);
-      showToast('Could not generate PDF', 'error');
+      showToast(e?.message ? `Could not generate PDF: ${e.message}` : 'Could not generate PDF', 'error');
+    } finally {
+      setBusy('');
     }
-    setBusy('');
   };
 
   const handleShare = async () => {
-    if (!paperRef.current) return;
+    if (!paperRef.current) { showToast('Invoice preview is not ready yet. Try again in a moment.', 'error'); return; }
+    if (busy === 'share') return;
     setBusy('share');
     const lines = items.filter((item) => item.description && toNumber(item.qty) > 0);
     const savings = lines.reduce((sum, item) => sum + Math.max(0, toNumber(item.mrp) - toNumber(item.rate)) * toNumber(item.qty), 0);
@@ -852,6 +901,7 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
     } catch (error) { showToast(error.message || 'The bill could not be held on this device.', 'error'); }
   };
   const resumeHeldBill = async (held) => {
+    if (!held || !user?.storeId) { showToast('Select a store before resuming a held bill.', 'error'); return; }
     setSavedId(null);
     setBuyer({ ...blankBuyer(), ...held.buyer });
     setInvoice((current) => ({ ...current, ...held.invoice }));
@@ -866,16 +916,26 @@ export default function BillingPOS({ user = {}, userData = {}, editBill = null, 
     setTaxMode(held.taxMode || 'intra');
     setShowPaymentDetails(held.showPaymentDetails !== false);
     setB2BMode(Boolean(held.b2bMode));
-    const { removeHeldBill } = await import('../../utils/heldBillsDb.js');
-    await removeHeldBill(user.storeId, held.id);
-    await refreshHeldBills();
-    setShowHeldBills(false);
-    showToast('Held bill resumed.');
+    try {
+      const { removeHeldBill } = await import('../../utils/heldBillsDb.js');
+      await removeHeldBill(user.storeId, held.id);
+      await refreshHeldBills();
+      setShowHeldBills(false);
+      showToast('Held bill resumed.');
+    } catch (error) {
+      setShowHeldBills(false);
+      showToast(error?.message || 'Held bill resumed, but the parked copy could not be cleared from this device.', 'error');
+    }
   };
   const discardHeldBill = async (held) => {
-    const { removeHeldBill } = await import('../../utils/heldBillsDb.js');
-    await removeHeldBill(user.storeId, held.id);
-    await refreshHeldBills();
+    try {
+      const { removeHeldBill } = await import('../../utils/heldBillsDb.js');
+      await removeHeldBill(user.storeId, held.id);
+      await refreshHeldBills();
+      showToast('Held bill discarded.');
+    } catch (error) {
+      showToast(error?.message || 'The held bill could not be discarded.', 'error');
+    }
   };
   const handleSaveAndPrint = async () => {
     const saved = await handleSave();
